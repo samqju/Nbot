@@ -118,6 +118,10 @@ class V5VirtualTradeTests(unittest.TestCase):
             )
             self.assertEqual(engine.active_count, 1)
             self.assertEqual(store.status()["entries"], 1)
+            entry_payload = store.entry_statuses()[0]["payload"]
+            self.assertEqual(entry_payload["risk_budget_quote"], 10.0)
+            self.assertAlmostEqual(entry_payload["risk_quote"], 10.0)
+            self.assertEqual(entry_payload["entry"]["anchor_quote_update_id"], 200)
             deadline = ENTRY_TIME + HORIZON_MS
             engine.ingest(PairedTick(
                 "BTCUSDT", 101, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
