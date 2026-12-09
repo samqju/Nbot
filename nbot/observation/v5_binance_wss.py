@@ -183,6 +183,6 @@ def consume_feed_event(engine, event: PairedTick | FeedGap) -> None:
     if isinstance(event, PairedTick):
         engine.ingest(event)
     elif isinstance(event, FeedGap):
-        engine.invalidate_symbol(event.symbol, reason=event.reason)
+        engine.invalidate_symbol(event.symbol, reason=event.reason, at_ms=event.at_ms)
     else:
         raise ValueError("V5_WSS_EVENT_TYPE_INVALID")
