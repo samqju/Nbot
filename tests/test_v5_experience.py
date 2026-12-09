@@ -3,12 +3,14 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from nbot.observation.models import Candle, SourceCapture
 from nbot.observation.v5_experience import (
     LOOKBACK, V5ExperienceLedger, build_candle_batch, build_decision_batch,
-    submit_order,
+    run_v5_experience_cycle, submit_order,
 )
+from nbot.observation.v5_universe_capture import V5UniverseLedger
 from nbot.observation.v5_universe_capture import build_universe_snapshot
 
 
@@ -135,6 +137,29 @@ class V5ExperienceTests(unittest.TestCase):
             ledger.initialize()
             with self.assertRaises(sqlite3.IntegrityError):
                 ledger.record_decisions(decisions)
+
+    def test_explicit_cycle_persists_inventory_candles_and_decisions(self):
+        universe, candles = self.make_batch()
+        with tempfile.TemporaryDirectory() as td:
+            universe_store = V5UniverseLedger(Path(td)/"v5"/"universe.db")
+            experience_store = V5ExperienceLedger(Path(td)/"v5"/"experience.db")
+            with patch("nbot.observation.v5_experience.capture_full_universe",
+                       return_value=universe), patch(
+                "nbot.observation.v5_experience.capture_full_universe_candles",
+                return_value=candles,
+            ):
+                result = run_v5_experience_cycle(
+                    object(), event_open_ms=universe.event_open_ms,
+                    universe_ledger=universe_store,
+                    experience_ledger=experience_store,
+                )
+            self.assertEqual(result.eligible_symbols, 2)
+            self.assertEqual(result.complete_candle_symbols, 1)
+            self.assertEqual(result.incomplete_candle_symbols, 1)
+            self.assertEqual(result.rejected_decisions, 2)
+            self.assertEqual(result.unscorable_decisions, 2)
+            self.assertEqual(universe_store.status()["scans"], 1)
+            self.assertEqual(experience_store.status()["decisions"], 4)
 
     def test_path_and_order_authority_are_restricted(self):
         with tempfile.TemporaryDirectory() as td:
