@@ -69,7 +69,7 @@ class V5VirtualTradeTests(unittest.TestCase):
     def test_short_entry_uses_bid_and_stop_above_entry(self):
         result = build_virtual_entry(
             decision(side="SHORT"), instrument(), anchor(), now_ms=ENTRY_TIME,
-            decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+            decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
             risk_budget_quote=10.0,
         )
         self.assertEqual(result.entry.entry_price, 99.99)
@@ -80,18 +80,18 @@ class V5VirtualTradeTests(unittest.TestCase):
             build_virtual_entry(
                 replace(decision(), status="REJECTED"), instrument(), anchor(),
                 now_ms=ENTRY_TIME, decision_as_of_ms=DECISION_AS_OF,
-                market_refresh_digest="m" * 64, risk_budget_quote=10.0,
+                market_refresh_digest="c" * 64, risk_budget_quote=10.0,
             )
         with self.assertRaisesRegex(ValueError, "ANCHOR_STALE"):
             build_virtual_entry(
                 decision(), instrument(), replace(anchor(), quote_time_ms=DECISION_AS_OF - 1),
                 now_ms=ENTRY_TIME, decision_as_of_ms=DECISION_AS_OF,
-                market_refresh_digest="m" * 64, risk_budget_quote=10.0,
+                market_refresh_digest="c" * 64, risk_budget_quote=10.0,
             )
         with self.assertRaisesRegex(ValueError, "INSTRUMENT_OR_SYMBOL"):
             build_virtual_entry(
                 decision(), instrument("ETHUSDT"), anchor(), now_ms=ENTRY_TIME,
-                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                 risk_budget_quote=10.0,
             )
 
@@ -100,7 +100,7 @@ class V5VirtualTradeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NOTIONAL_OR_RISK"):
             build_virtual_entry(
                 decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                 risk_budget_quote=10.0,
                 policy=VirtualEntryPolicy(max_notional_quote=100.0),
             )
@@ -113,7 +113,7 @@ class V5VirtualTradeTests(unittest.TestCase):
             self.assertEqual(engine.recover_after_restart(now_ms=ENTRY_TIME), 0)
             admission = engine.admit(
                 decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                 risk_budget_quote=10.0,
             )
             self.assertEqual(engine.active_count, 1)
@@ -140,7 +140,7 @@ class V5VirtualTradeTests(unittest.TestCase):
                 engine.admit(
                     decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
                     decision_as_of_ms=DECISION_AS_OF,
-                    market_refresh_digest="m" * 64, risk_budget_quote=10.0,
+                    market_refresh_digest="c" * 64, risk_budget_quote=10.0,
                 )
             with sqlite3.connect(store.path) as db:
                 with self.assertRaisesRegex(sqlite3.DatabaseError, "IMMUTABLE_V5_ENTRY"):
@@ -156,7 +156,7 @@ class V5VirtualTradeTests(unittest.TestCase):
             engine.recover_after_restart(now_ms=ENTRY_TIME)
             engine.admit(
                 decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                 risk_budget_quote=10.0,
             )
             deadline = ENTRY_TIME + HORIZON_MS
@@ -180,7 +180,7 @@ class V5VirtualTradeTests(unittest.TestCase):
             first.recover_after_restart(now_ms=ENTRY_TIME)
             first.admit(
                 decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                 risk_budget_quote=10.0,
             )
             restarted = V5VirtualTradeEngine(store)
@@ -196,7 +196,7 @@ class V5VirtualTradeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "RECOVERY_CHECK_REQUIRED"):
                 engine.admit(
                     decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-                    decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+                    decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
                     risk_budget_quote=10.0,
                 )
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
