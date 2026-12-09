@@ -18,7 +18,10 @@ from typing import Mapping
 from .binance_public import BinanceUsdMPublicClient
 from .models import Candle, SourceCapture
 from .v5_selection import Bar, Candidate, Observation, SelectionPolicy, evaluate
-from .v5_universe_capture import UniverseSnapshot, VERSION as UNIVERSE_VERSION
+from .v5_universe_capture import (
+    UniverseSnapshot, V5UniverseLedger, capture_full_universe,
+    VERSION as UNIVERSE_VERSION,
+)
 
 VERSION = "NBOT_V5_FULL_CANDLE_EXPERIENCE_V1"
 ORDER_AUTHORITY = "NONE"
@@ -288,6 +291,57 @@ def build_decision_batch(
     }
     return DecisionBatch(universe.event_open_ms, universe.digest, candles.digest,
                          policy.version, tuple(records), _digest(payload))
+
+
+
+@dataclass(frozen=True)
+class ExperienceCycleResult:
+    event_open_ms: int
+    universe_digest: str
+    candle_batch_digest: str
+    decision_batch_digest: str
+    eligible_symbols: int
+    complete_candle_symbols: int
+    incomplete_candle_symbols: int
+    qualified_decisions: int
+    rejected_decisions: int
+    unscorable_decisions: int
+    order_authority: str = ORDER_AUTHORITY
+
+
+def run_v5_experience_cycle(
+    client: BinanceUsdMPublicClient,
+    *,
+    event_open_ms: int,
+    universe_ledger: V5UniverseLedger | None = None,
+    experience_ledger: "V5ExperienceLedger | None" = None,
+    policy: SelectionPolicy = SelectionPolicy(),
+) -> ExperienceCycleResult:
+    """Run one explicit V5 capture-to-decision cycle; never schedules itself."""
+    universe_store = universe_ledger or V5UniverseLedger()
+    experience_store = experience_ledger or V5ExperienceLedger()
+    universe_store.initialize()
+    experience_store.initialize()
+
+    universe = capture_full_universe(client, event_open_ms=event_open_ms)
+    universe_store.record(universe)
+
+    candles = capture_full_universe_candles(client, universe=universe)
+    experience_store.record_candles(candles)
+
+    decisions = build_decision_batch(universe=universe, candles=candles, policy=policy)
+    experience_store.record_decisions(decisions)
+
+    return ExperienceCycleResult(
+        event_open_ms=event_open_ms, universe_digest=universe.digest,
+        candle_batch_digest=candles.digest, decision_batch_digest=decisions.digest,
+        eligible_symbols=len(universe.eligible_symbols),
+        complete_candle_symbols=len(candles.complete_symbols),
+        incomplete_candle_symbols=len(candles.incomplete_symbols),
+        qualified_decisions=len(decisions.qualified),
+        rejected_decisions=len(decisions.rejected),
+        unscorable_decisions=len(decisions.unscorable),
+    )
 
 
 class V5ExperienceLedger:
