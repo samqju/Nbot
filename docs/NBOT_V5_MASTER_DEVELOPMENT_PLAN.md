@@ -562,3 +562,23 @@ diagnostics if tests fail. **No masking errors to achieve cosmetic silence.**
   installed, started and observed.
 - Treat both RESEARCH and PAPER as no-order-authority, even if a Champion exists.
 - If a PR changed a V5 contract, update this document **in the same PR**.
+
+
+## PR #51 addendum — 2026-12-10: durable replay and WSS adapter (not CI-verified)
+
+The draft branch now adds:
+- [x] Append-only, hash-chained per-decision replay journal for tick and feed-gap events, immutable rows, exact retry handling, source digests and contiguous aggregate-trade IDs.
+- [x] Bind first replay event to the entry's original aggregate-trade anchor; reject gaps, altered payloads, changed retries and post-gap ticks.
+- [x] Optional virtual-engine recovery: rebuild the paired three-exit state by replaying verified events. Without an explicitly supplied/initialized journal, preserve the existing fail-closed unscorable restart behaviour.
+- [x] Read-only Binance USD-M combined WSS adapter for bookTicker + aggTrade, limited to 20 symbols, fresh quote/trade pairing, SHA-256 source evidence, explicit stale/missing-quote and disconnect gaps, and bounded reconnect delay.
+- [x] Explicit async feed-to-engine bridge; it starts only when a caller invokes it. No scheduler, private API or order authority.
+- [ ] Latest-head full CI and independent code review. The prior 1,508-test run applies only to commit `58c4eddd5276891004e230e699e18cc0d080624f`; no status checks are currently reported for the newer replay/WSS commits.
+- [ ] Live exchange connection smoke test in a controlled read-only environment, reconnect/aggregate-ID continuity tests, resource tests and operational handover.
+- [ ] Funding settlement collector and coverage verification remain separate outstanding work.
+
+This addendum is not evidence of a running feed or deployed V5 service. The adapter and journal remain opt-in prototypes; no VPS or legacy V3/V4 component was changed.
+
+| Date | Decision | Why / implication |
+|---|---|---|
+| 2026-12-10 | Persist V5 virtual replay events before in-memory processing; recover only from a verified event chain | A restart can reconstruct the exact observed path without inventing missed events; sequence or feed gaps remain unscorable. |
+| 2026-12-10 | Use a read-only combined Binance USD-M bookTicker/aggTrade stream, bounded to the current shortlist cap | Pair actual trades with a fresh preceding quote; explicit disconnects and quote gaps invalidate affected paths. |
