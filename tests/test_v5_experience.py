@@ -1,11 +1,20 @@
 """Full-universe V5 candle coverage and decision ledger tests."""
 from pathlib import Path
+import hashlib
+import json
+from types import SimpleNamespace
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from nbot.observation.models import Candle, SourceCapture
+from nbot.observation.v5_selection import Instrument
+from nbot.observation.v5_market_quality_capture import (
+    FullUniverseQualityBatch, SymbolQualityCoverage,
+)
+from nbot.observation.v5_preliminary_screen import PreliminaryScreenBatch
+from nbot.observation.v5_shortlist_refresh import ShortlistMarketRefresh
 from nbot.observation.v5_experience import (
     LOOKBACK, V5ExperienceLedger, build_candle_batch, build_decision_batch,
     run_v5_experience_cycle, submit_order,
@@ -140,6 +149,44 @@ class V5ExperienceTests(unittest.TestCase):
 
     def test_explicit_cycle_persists_inventory_candles_and_decisions(self):
         universe, candles = self.make_batch()
+        instrument_capture = SourceCapture("v5_full_universe_exchange_info", 15_301_100, 15_301_200)
+        instruments = tuple(
+            Instrument(s, 0.01, 0.001, 5.0, True, 15_301_200,
+                       min_qty=0.001, max_qty=1_000_000, source_digest=("a" if s=="BTCUSDT" else "b")*64)
+            for s in ("BTCUSDT", "ETHUSDT")
+        )
+        quality = FullUniverseQualityBatch(
+            universe.event_open_ms, universe.captured_at_ms, instrument_capture,
+            instruments, (), tuple(SymbolQualityCoverage(
+                s, "CAPTURED", None, instruments[i].source_digest,
+                "NOT_REQUESTED", None, None,
+            ) for i, s in enumerate(("BTCUSDT", "ETHUSDT"))),
+            (), "q"*64,
+        )
+        screen = PreliminaryScreenBatch(
+            universe.event_open_ms, universe.digest, candles.digest, "i"*64,
+            "policy", "UPTREND", (), (), "s"*64,
+        )
+        refresh_payload = {
+            "version": "NBOT_V5_SHORTLIST_MARKET_REFRESH_V1",
+            "event": universe.event_open_ms, "screen_digest": screen.digest,
+            "screen_finished_at_ms": 15_301_300, "finished_at_ms": 15_301_400,
+            "records": [],
+        }
+        refresh_digest = hashlib.sha256(json.dumps(
+            refresh_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()).hexdigest()
+        refresh = ShortlistMarketRefresh(
+            universe.event_open_ms, screen.digest, 15_301_300, 15_301_400,
+            (), refresh_digest,
+        )
+        class DummyStore:
+            def initialize(self): pass
+            def record(self, *_args): pass
+        client = SimpleNamespace(
+            local_time_ms=lambda: 15_301_300,
+            server_time_ms=lambda: 15_301_300,
+        )
         with tempfile.TemporaryDirectory() as td:
             universe_store = V5UniverseLedger(Path(td)/"v5"/"universe.db")
             experience_store = V5ExperienceLedger(Path(td)/"v5"/"experience.db")
@@ -147,15 +194,30 @@ class V5ExperienceTests(unittest.TestCase):
                        return_value=universe), patch(
                 "nbot.observation.v5_experience.capture_full_universe_candles",
                 return_value=candles,
+            ), patch(
+                "nbot.observation.v5_experience.capture_full_universe_quality",
+                return_value=quality,
+            ), patch(
+                "nbot.observation.v5_experience.build_preliminary_screen",
+                return_value=screen,
+            ), patch(
+                "nbot.observation.v5_experience.capture_shortlist_market_refresh",
+                return_value=refresh,
+            ), patch(
+                "nbot.observation.v5_experience.attach_shortlist_depths",
+                return_value=quality,
             ):
                 result = run_v5_experience_cycle(
-                    object(), event_open_ms=universe.event_open_ms,
+                    client, event_open_ms=universe.event_open_ms,
                     universe_ledger=universe_store,
                     experience_ledger=experience_store,
+                    market_quality_ledger=DummyStore(),
+                    preliminary_ledger=DummyStore(),
                 )
             self.assertEqual(result.eligible_symbols, 2)
             self.assertEqual(result.complete_candle_symbols, 1)
             self.assertEqual(result.incomplete_candle_symbols, 1)
+            self.assertEqual(result.shortlisted_symbols, 0)
             self.assertEqual(result.rejected_decisions, 2)
             self.assertEqual(result.unscorable_decisions, 2)
             self.assertEqual(universe_store.status()["scans"], 1)
