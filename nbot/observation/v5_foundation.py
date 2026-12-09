@@ -256,6 +256,29 @@ class V5EvidenceStore:
                     digest=digest,
                 )
 
+    def entry_count_for_event(self, event_open_ms: int) -> int:
+        if not self.path.is_file():
+            return 0
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM v5_entries e JOIN v5_decisions d "
+                "ON e.decision_id=d.decision_id WHERE d.event_open_ms=?",
+                (event_open_ms,),
+            ).fetchone()
+        return int(row[0])
+
+    def has_symbol_entry_for_event(self, symbol: str, event_open_ms: int) -> bool:
+        if not self.path.is_file():
+            return False
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM v5_entries e JOIN v5_decisions d "
+                "ON e.decision_id=d.decision_id "
+                "WHERE d.symbol=? AND d.event_open_ms=? LIMIT 1",
+                (symbol, event_open_ms),
+            ).fetchone()
+        return row is not None
+
     def has_entry(self, decision_id: str) -> bool:
         if not self.path.is_file():
             return False
