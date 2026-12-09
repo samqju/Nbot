@@ -265,6 +265,9 @@ def build_decision_batch(
     screen_ranks = ({row.symbol: row.shortlist_rank for row in screen_batch.records
                      if row.shortlist_rank is not None}
                     if screen_batch is not None else {})
+    screen_sides = ({row.symbol: row.side for row in screen_batch.records
+                     if row.shortlist_rank is not None}
+                    if screen_batch is not None else {})
     shortlist = set(screen_batch.shortlist_symbols) if screen_batch is not None else set()
     records: list[DecisionRecord] = []
     rank_by_symbol = {symbol: index + 1
@@ -295,6 +298,17 @@ def build_decision_batch(
                 ])[:32]
                 feature_digest = _digest([
                     VERSION, "NOT_SHORTLISTED", screen_batch.digest, symbol, side,
+                ])
+                cost_r, stop = None, None
+            elif screen_batch is not None and side != screen_sides.get(symbol):
+                status, reason, setup, regime = (
+                    "REJECTED", "OTHER_SIDE_WON_PRELIMINARY_RANKING", None, "NOT_EVALUATED",
+                )
+                decision_id = _digest([
+                    VERSION, universe.event_open_ms, symbol, side, screen_batch.digest,
+                ])[:32]
+                feature_digest = _digest([
+                    VERSION, "OTHER_SIDE_NOT_SHORTLISTED", screen_batch.digest, symbol, side,
                 ])
                 cost_r, stop = None, None
             elif screen_batch is not None and (
