@@ -543,6 +543,18 @@ class V5ExperienceLedger:
                     PRIMARY KEY(batch_digest,decision_id),
                     FOREIGN KEY(batch_digest) REFERENCES decision_batches(digest)
                 );
+                CREATE TABLE IF NOT EXISTS market_refresh_batches(
+                    digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
+                    screen_digest TEXT NOT NULL, record_count INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS market_refresh_records(
+                    batch_digest TEXT NOT NULL, symbol TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('COMPLETE','INCOMPLETE')),
+                    digest TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,symbol),
+                    FOREIGN KEY(batch_digest) REFERENCES market_refresh_batches(digest)
+                );
                 CREATE TRIGGER IF NOT EXISTS experience_metadata_no_update
                   BEFORE UPDATE ON v5_experience_metadata
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
@@ -568,6 +580,18 @@ class V5ExperienceLedger:
                 CREATE TRIGGER IF NOT EXISTS decision_records_no_update BEFORE UPDATE ON decision_records
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
                 CREATE TRIGGER IF NOT EXISTS decision_records_no_delete BEFORE DELETE ON decision_records
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS market_refresh_batches_no_update
+                  BEFORE UPDATE ON market_refresh_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS market_refresh_batches_no_delete
+                  BEFORE DELETE ON market_refresh_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS market_refresh_records_no_update
+                  BEFORE UPDATE ON market_refresh_records
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS market_refresh_records_no_delete
+                  BEFORE DELETE ON market_refresh_records
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
             """)
             for key, value in (("version", VERSION), ("order_authority", ORDER_AUTHORITY)):
@@ -649,6 +673,72 @@ class V5ExperienceLedger:
                         (batch.digest,row.symbol,candle.open_time_ms,candle_digest,candle_payload),
                         ("batch_digest","symbol","open_time_ms"),
                         (batch.digest,row.symbol,candle.open_time_ms),candle_digest)
+        return batch.digest
+
+    def record_shortlist_refresh(self, batch: ShortlistMarketRefresh) -> str:
+        if (not isinstance(batch, ShortlistMarketRefresh)
+                or batch.version != "NBOT_V5_SHORTLIST_MARKET_REFRESH_V1"
+                or batch.order_authority != ORDER_AUTHORITY):
+            raise ValueError("V5_SHORTLIST_REFRESH_BATCH_INVALID")
+        symbols = [row.symbol for row in batch.records]
+        if len(symbols) != len(set(symbols)) or len(symbols) > 20:
+            raise ValueError("V5_SHORTLIST_REFRESH_COVERAGE_INVALID")
+        expected = _digest({
+            "version": batch.version, "event": batch.event_open_ms,
+            "screen_digest": batch.screen_digest,
+            "screen_finished_at_ms": batch.screen_finished_at_ms,
+            "finished_at_ms": batch.finished_at_ms,
+            "records": [asdict(row) for row in batch.records],
+        })
+        if expected != batch.digest:
+            raise ValueError("V5_SHORTLIST_REFRESH_DIGEST_INVALID")
+        for row in batch.records:
+            if row.status not in ("COMPLETE", "INCOMPLETE"):
+                raise ValueError("V5_SHORTLIST_REFRESH_STATUS_INVALID")
+            if row.status == "COMPLETE" and (
+                row.depth is None or row.decision_as_of_ms is None
+                or row.ticker_capture is None or row.book_capture is None
+                or row.premium_capture is None or row.bid_price is None
+                or row.ask_price is None or row.quote_volume_24h_usd is None
+                or row.funding_rate is None
+            ):
+                raise ValueError("V5_SHORTLIST_REFRESH_COMPLETE_EVIDENCE_MISSING")
+            payload = json.dumps(asdict(row), sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False)
+            if not row.digest or len(row.digest) != 64:
+                raise ValueError("V5_SHORTLIST_REFRESH_ROW_DIGEST_INVALID")
+        summary = {
+            "version": batch.version, "event_open_ms": batch.event_open_ms,
+            "screen_digest": batch.screen_digest,
+            "screen_finished_at_ms": batch.screen_finished_at_ms,
+            "finished_at_ms": batch.finished_at_ms, "digest": batch.digest,
+            "record_count": len(batch.records), "order_authority": batch.order_authority,
+        }
+        encoded = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO market_refresh_batches VALUES(?,?,?,?,?)", (
+                batch.digest, batch.event_open_ms, batch.screen_digest,
+                len(batch.records), encoded,
+            ))
+            stored = db.execute(
+                "SELECT payload_json FROM market_refresh_batches WHERE digest=?",
+                (batch.digest,),
+            ).fetchone()
+            if stored is None or stored[0] != encoded:
+                raise ValueError("V5_SHORTLIST_REFRESH_BATCH_COLLISION")
+            for row in batch.records:
+                payload = json.dumps(asdict(row), sort_keys=True,
+                                     separators=(",", ":"), allow_nan=False)
+                db.execute("INSERT OR IGNORE INTO market_refresh_records VALUES(?,?,?,?,?)", (
+                    batch.digest, row.symbol, row.status, row.digest, payload,
+                ))
+                stored_row = db.execute(
+                    "SELECT digest,payload_json FROM market_refresh_records "
+                    "WHERE batch_digest=? AND symbol=?",
+                    (batch.digest, row.symbol),
+                ).fetchone()
+                if stored_row != (row.digest, payload):
+                    raise ValueError("V5_SHORTLIST_REFRESH_RECORD_COLLISION")
         return batch.digest
 
     def record_decisions(self, batch: DecisionBatch) -> str:
