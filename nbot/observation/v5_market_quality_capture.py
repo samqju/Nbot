@@ -322,12 +322,29 @@ class V5MarketQualityLedger:
                 raise ValueError("V5_QUALITY_INSTRUMENT_STATUS_INVALID")
             if ((row.instrument_status == "CAPTURED") != (row.symbol in instruments)):
                 raise ValueError("V5_QUALITY_INSTRUMENT_COVERAGE_MISMATCH")
+            if row.instrument_status == "CAPTURED":
+                if (row.instrument_reason is not None
+                        or row.instrument_digest != instruments[row.symbol].source_digest
+                        or len(row.instrument_digest) != 64):
+                    raise ValueError("V5_QUALITY_INSTRUMENT_PROVENANCE_MISMATCH")
+            elif not row.instrument_reason or row.instrument_digest is not None:
+                raise ValueError("V5_QUALITY_INSTRUMENT_FAILURE_REASON_MISSING")
             expected_depth_status = (
                 "CAPTURED" if row.symbol in depths else
                 "FAILED" if row.symbol in requested else "NOT_REQUESTED"
             )
             if row.depth_status != expected_depth_status:
                 raise ValueError("V5_QUALITY_DEPTH_COVERAGE_MISMATCH")
+            if row.depth_status == "CAPTURED":
+                if (row.depth_reason is not None
+                        or row.depth_digest != depths[row.symbol].source_digest
+                        or len(row.depth_digest) != 64):
+                    raise ValueError("V5_QUALITY_DEPTH_PROVENANCE_MISMATCH")
+            elif row.depth_status == "FAILED":
+                if not row.depth_reason or row.depth_digest is not None:
+                    raise ValueError("V5_QUALITY_DEPTH_FAILURE_REASON_MISSING")
+            elif row.depth_reason is not None or row.depth_digest is not None:
+                raise ValueError("V5_QUALITY_UNREQUESTED_DEPTH_HAS_EVIDENCE")
         expected_digest = _digest({
             "version": VERSION, "event": batch.event_open_ms,
             "market_capture": batch.market_captured_at_ms,
