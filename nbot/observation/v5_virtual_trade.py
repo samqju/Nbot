@@ -349,6 +349,8 @@ class V5VirtualTradeEngine:
                 anchor_digest=admission.anchor_digest,
                 market_refresh_digest=admission.market_refresh_digest,
                 decision_as_of_ms=admission.decision_as_of_ms,
+                risk_budget_quote=admission.risk_budget_quote,
+                risk_quote=admission.risk_quote,
                 admission_digest=admission.digest,
                 admission_policy_id=admission.policy_id,
             )
