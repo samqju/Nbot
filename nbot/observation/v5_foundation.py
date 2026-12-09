@@ -151,7 +151,8 @@ class V5EvidenceStore:
         self, *, entry, decision_digest: str, experience_decision_digest: str,
         instrument_digest: str,
         anchor_digest: str, market_refresh_digest: str,
-        decision_as_of_ms: int, admission_digest: str, admission_policy_id: str,
+        decision_as_of_ms: int, risk_budget_quote: float, risk_quote: float,
+        admission_digest: str, admission_policy_id: str,
     ) -> None:
         from .v5_paired_exits import PairedEntry
 
@@ -162,7 +163,10 @@ class V5EvidenceStore:
                     market_refresh_digest, admission_digest))
                 or not admission_policy_id
                 or type(decision_as_of_ms) is not int
-                or decision_as_of_ms > entry.entry_time_ms):
+                or decision_as_of_ms > entry.entry_time_ms
+                or not isinstance(risk_budget_quote, (int, float))
+                or not isinstance(risk_quote, (int, float))
+                or not (0 < float(risk_quote) <= float(risk_budget_quote))):
             raise ValueError("V5_ENTRY_EVIDENCE_INVALID")
         with self._connect() as conn:
             row = conn.execute(
@@ -187,6 +191,8 @@ class V5EvidenceStore:
                 "anchor_digest": anchor_digest,
                 "market_refresh_digest": market_refresh_digest,
                 "decision_as_of_ms": decision_as_of_ms,
+                "risk_budget_quote": float(risk_budget_quote),
+                "risk_quote": float(risk_quote),
                 "admission_digest": admission_digest,
                 "admission_policy_id": admission_policy_id,
             }
