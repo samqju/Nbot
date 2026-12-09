@@ -62,6 +62,7 @@ class UniverseSnapshot:
     ticker_digest: str
     book_digest: str
     premium_digest: str
+    source_captures: tuple[SourceCapture, ...]
     records: tuple[UniverseInstrument, ...]
     digest: str
     version: str = VERSION
@@ -108,6 +109,7 @@ def build_universe_snapshot(
     ticker_24h: object,
     book_ticker: object,
     premium_index: object,
+    source_captures: tuple[SourceCapture, ...],
 ) -> UniverseSnapshot:
     """Build a complete exchange-contract inventory with explicit data gaps."""
     if (type(event_open_ms) is not int or event_open_ms < 0
@@ -117,6 +119,14 @@ def build_universe_snapshot(
         raise ValueError("V5_UNIVERSE_EVENT_OR_CAPTURE_TIME_INVALID")
     if not isinstance(exchange_info, dict) or not isinstance(exchange_info.get("symbols"), list):
         raise ValueError("V5_UNIVERSE_EXCHANGE_INFO_INVALID")
+    required_sources = {"v5_full_exchange_info", "v5_full_ticker_24h",
+                        "v5_full_book_ticker", "v5_full_premium_index"}
+    if (len(source_captures) != 4
+            or {x.source for x in source_captures if isinstance(x, SourceCapture)} != required_sources
+            or any(not isinstance(x, SourceCapture) for x in source_captures)
+            or min(x.started_at_ms for x in source_captures) < event_open_ms + FIVE_MINUTES_MS - 1
+            or max(x.finished_at_ms for x in source_captures) > captured_at_ms):
+        raise ValueError("V5_UNIVERSE_SOURCE_PROVENANCE_INVALID")
 
     tickers = _index(ticker_24h, "TICKER")
     books = _index(book_ticker, "BOOK")
@@ -182,12 +192,14 @@ def build_universe_snapshot(
         "captured_at_ms": captured_at_ms,
         "exchange_info": exchange_info, "ticker_24h": ticker_24h,
         "book_ticker": book_ticker, "premium_index": premium_index,
+        "source_captures": [asdict(x) for x in source_captures],
         "records": [asdict(x) for x in records],
     }
     return UniverseSnapshot(
         event_open_ms=event_open_ms, captured_at_ms=captured_at_ms,
         exchange_info_digest=_sha(exchange_info), ticker_digest=_sha(ticker_24h),
         book_digest=_sha(book_ticker), premium_digest=_sha(premium_index),
+        source_captures=tuple(source_captures),
         records=tuple(records), digest=_sha(payload),
     )
 
@@ -224,7 +236,7 @@ def capture_full_universe(
     return build_universe_snapshot(
         event_open_ms=event_open_ms, captured_at_ms=finish,
         exchange_info=info, ticker_24h=ticker, book_ticker=book,
-        premium_index=premium,
+        premium_index=premium, source_captures=captures,
     )
 
 
@@ -291,6 +303,7 @@ class V5UniverseLedger:
             "exchange_info_digest": snapshot.exchange_info_digest,
             "ticker_digest": snapshot.ticker_digest, "book_digest": snapshot.book_digest,
             "premium_digest": snapshot.premium_digest,
+            "source_captures": [asdict(x) for x in snapshot.source_captures],
             "eligible_count": len(snapshot.eligible_symbols),
             "ready_count": len(snapshot.scan_ready_symbols),
             "complete": snapshot.complete,
