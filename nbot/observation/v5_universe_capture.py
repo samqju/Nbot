@@ -200,17 +200,27 @@ def capture_full_universe(
         raise ValueError("V5_UNIVERSE_PUBLIC_BINANCE_CLIENT_REQUIRED")
     if type(event_open_ms) is not int or event_open_ms < 0 or event_open_ms % FIVE_MINUTES_MS:
         raise ValueError("V5_UNIVERSE_EVENT_INVALID")
+    local_before = client.local_time_ms()
+    server_before = client.server_time_ms()
+    if (abs(local_before - server_before) > client.config.max_server_clock_skew_ms
+            or server_before < event_open_ms + FIVE_MINUTES_MS - 1):
+        raise ValueError("V5_UNIVERSE_CLOCK_OR_EVENT_NOT_READY")
     info, info_capture = client._get_timed("v5_full_exchange_info", "/fapi/v1/exchangeInfo")
     ticker, ticker_capture = client._get_timed("v5_full_ticker_24h", "/fapi/v1/ticker/24hr")
     book, book_capture = client._get_timed("v5_full_book_ticker", "/fapi/v1/ticker/bookTicker")
     premium, premium_capture = client._get_timed("v5_full_premium_index", "/fapi/v1/premiumIndex")
+    server_after = client.server_time_ms()
+    local_after = client.local_time_ms()
     captures = (info_capture, ticker_capture, book_capture, premium_capture)
     if any(not isinstance(x, SourceCapture) for x in captures):
         raise ValueError("V5_UNIVERSE_CAPTURE_PROVENANCE_INVALID")
     start = min(x.started_at_ms for x in captures)
-    finish = max(x.finished_at_ms for x in captures)
-    if start < event_open_ms + FIVE_MINUTES_MS - 1 or finish < start:
-        raise ValueError("V5_UNIVERSE_CONTEXT_NOT_POST_CLOSE")
+    finish = max(local_after, *(x.finished_at_ms for x in captures))
+    if (server_after < server_before or local_after < local_before
+            or abs(local_after - server_after) > client.config.max_server_clock_skew_ms
+            or start < event_open_ms + FIVE_MINUTES_MS - 1
+            or finish < start or server_after < event_open_ms + FIVE_MINUTES_MS - 1):
+        raise ValueError("V5_UNIVERSE_CONTEXT_OR_CLOCK_INVALID")
     return build_universe_snapshot(
         event_open_ms=event_open_ms, captured_at_ms=finish,
         exchange_info=info, ticker_24h=ticker, book_ticker=book,
