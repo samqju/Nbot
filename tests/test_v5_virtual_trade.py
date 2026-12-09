@@ -179,6 +179,30 @@ class V5VirtualTradeTests(unittest.TestCase):
             self.assertEqual({row.reason for row in rows}, {"FUNDING_COVERAGE_UNPROVEN"})
             self.assertEqual(store.status()["unscorable"], 3)
 
+    def test_undigested_replay_event_invalidates_the_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
+            store.initialize()
+            engine = V5VirtualTradeEngine(store)
+            engine.recover_after_restart(now_ms=ENTRY_TIME)
+            engine.admit(
+                decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
+                risk_budget_quote=10.0,
+            )
+            deadline = ENTRY_TIME + HORIZON_MS
+            engine.ingest(PairedTick(
+                "BTCUSDT", 101, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
+                100.50, ENTRY_TIME + 900, 201, 100.49, 100.51,
+                source_digest="",
+            ))
+            rows = engine.finalize(
+                "d1", now_ms=deadline + 100, funding_events=(),
+                funding_proof=proof(),
+            )
+            self.assertTrue(all(row.status == "UNSCORABLE" for row in rows))
+            self.assertEqual({row.reason for row in rows}, {"FEED_UNCERTAIN"})
+
     def test_restart_marks_uncheckpointed_entry_unscorable(self):
         with tempfile.TemporaryDirectory() as td:
             store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
