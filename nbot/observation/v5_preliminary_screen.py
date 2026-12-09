@@ -329,6 +329,27 @@ class V5PreliminaryScreenLedger:
         if (not isinstance(batch, PreliminaryScreenBatch) or batch.version != VERSION
                 or batch.order_authority != ORDER_AUTHORITY):
             raise ValueError("V5_PRELIMINARY_BATCH_INVALID")
+        if (batch.btc_regime not in {"UPTREND", "DOWNTREND", "RANGE", "UNKNOWN"}
+                or not batch.records or len(batch.records) % 2):
+            raise ValueError("V5_PRELIMINARY_BATCH_SHAPE_INVALID")
+        pairs = {(row.symbol, row.side) for row in batch.records}
+        symbols = {row.symbol for row in batch.records}
+        if (len(pairs) != len(batch.records)
+                or any((symbol, side) not in pairs
+                       for symbol in symbols for side in ("LONG", "SHORT"))
+                or len(batch.shortlist_symbols) > DEFAULT_SHORTLIST_CAP
+                or len(set(batch.shortlist_symbols)) != len(batch.shortlist_symbols)):
+            raise ValueError("V5_PRELIMINARY_CANDIDATE_COVERAGE_INVALID")
+        selected = [row for row in batch.records if row.status == "SHORTLISTED"]
+        if (len(selected) != len(batch.shortlist_symbols)
+                or len({row.symbol for row in selected}) != len(selected)
+                or tuple(row.symbol for row in sorted(
+                    selected, key=lambda row: row.shortlist_rank or 0
+                )) != batch.shortlist_symbols
+                or sorted(row.shortlist_rank for row in selected)
+                   != list(range(1, len(selected) + 1))
+                or any(len(row.feature_digest) != 64 for row in batch.records)):
+            raise ValueError("V5_PRELIMINARY_SHORTLIST_LINEAGE_INVALID")
         expected = _digest({
             "version": VERSION, "event": batch.event_open_ms,
             "universe": batch.universe_digest, "candles": batch.candle_batch_digest,
