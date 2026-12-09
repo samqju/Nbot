@@ -60,8 +60,8 @@ class BinanceUsdMReplayFeedTests(unittest.TestCase):
             def __init__(self):
                 self.gaps = []
                 self.ticks = []
-            def invalidate_symbol(self, symbol, *, reason):
-                self.gaps.append((symbol, reason))
+            def invalidate_symbol(self, symbol, *, reason, at_ms=None):
+                self.gaps.append((symbol, reason, at_ms))
             def ingest(self, tick):
                 self.ticks.append(tick)
         engine = Engine()
