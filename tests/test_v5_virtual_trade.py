@@ -225,6 +225,35 @@ class V5VirtualTradeTests(unittest.TestCase):
             self.assertEqual(store.status()["unscorable"], 3)
             self.assertEqual(store.entry_statuses()[0]["outcome_count"], 3)
 
+    def test_engine_caps_each_event_at_twenty_unique_symbols(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
+            store.initialize()
+            engine = V5VirtualTradeEngine(store)
+            engine.recover_after_restart(now_ms=ENTRY_TIME)
+            for index in range(20):
+                symbol = f"COIN{index}USDT"
+                row = replace(
+                    decision(decision_id=f"decision-{index}", symbol=symbol),
+                    digest=f"{index + 1:064x}",
+                )
+                engine.admit(
+                    row, instrument(symbol), anchor(symbol), now_ms=ENTRY_TIME,
+                    decision_as_of_ms=DECISION_AS_OF,
+                    market_refresh_digest="c" * 64, risk_budget_quote=10.0,
+                )
+            with self.assertRaisesRegex(RuntimeError, "EVENT_ENTRY_CAPACITY_EXCEEDED"):
+                symbol = "COIN20USDT"
+                row = replace(
+                    decision(decision_id="decision-20", symbol=symbol),
+                    digest=f"{21:064x}",
+                )
+                engine.admit(
+                    row, instrument(symbol), anchor(symbol), now_ms=ENTRY_TIME,
+                    decision_as_of_ms=DECISION_AS_OF,
+                    market_refresh_digest="c" * 64, risk_budget_quote=10.0,
+                )
+
     def test_engine_requires_explicit_restart_check_and_no_order_authority(self):
         with tempfile.TemporaryDirectory() as td:
             store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
