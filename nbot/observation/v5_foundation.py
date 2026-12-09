@@ -221,6 +221,7 @@ class V5EvidenceStore:
                 or any(not isinstance(r, ArmResult) for r in results)
                 or len({r.decision_id for r in results}) != 1
                 or len({r.evidence_digest for r in results}) != 1
+                or any(not _valid_digest(r.evidence_digest) for r in results)
                 or any(r.status not in ("SCORED", "UNSCORABLE")
                        or (r.status == "SCORED") != (r.accounting is not None)
                        for r in results)):
