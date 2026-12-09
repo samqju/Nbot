@@ -118,6 +118,7 @@ class BinanceUsdMReplayFeed:
             if (not _positive(bid) or not _positive(ask) or float(ask) <= float(bid)
                     or type(quote_time) is not int or quote_time < 0
                     or type(update_id) is not int or update_id <= 0):
+                self._quotes.pop(symbol, None)
                 return FeedGap(symbol, receipt_time_ms, "QUOTE_GAP")
             self._quotes[symbol] = _Quote(
                 symbol, float(bid), float(ask), quote_time, update_id, data
