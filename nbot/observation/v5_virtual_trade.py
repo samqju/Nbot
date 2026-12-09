@@ -427,7 +427,7 @@ class V5VirtualTradeEngine:
                     self._last_agg_ids[decision_id] = tick.agg_id
             self.lab.ingest(tick)
 
-    def invalidate_symbol(self, symbol: str, *, reason: str) -> None:
+    def invalidate_symbol(self, symbol: str, *, reason: str, at_ms: int | None = None) -> None:
         with self._lock:
             if not self._recovery_checked:
                 raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
@@ -435,7 +435,7 @@ class V5VirtualTradeEngine:
                 for decision_id, admission in tuple(self._active.items()):
                     if admission.entry.symbol == symbol:
                         self.replay_journal.append_gap(
-                            decision_id, symbol, at_ms=0, reason=reason
+                            decision_id, symbol, at_ms=(0 if at_ms is None else at_ms), reason=reason
                         )
             self.lab.invalidate_symbol(symbol, reason=reason)
 
