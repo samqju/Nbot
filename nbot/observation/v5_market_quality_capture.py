@@ -133,11 +133,15 @@ def capture_full_universe_quality(
         raise ValueError("V5_MARKET_QUALITY_EVENT_WINDOW_INVALID")
     raw_eligible = tuple(eligible_symbols)
     raw_requested = tuple(depth_symbols)
+    if (not raw_eligible or any(not isinstance(s, str) or not s or s != s.strip().upper()
+                                for s in raw_eligible)):
+        raise ValueError("V5_MARKET_QUALITY_UNIVERSE_INVALID")
+    if any(not isinstance(s, str) or not s or s != s.strip().upper()
+           for s in raw_requested):
+        raise ValueError("V5_MARKET_QUALITY_DEPTH_SCOPE_INVALID")
     eligible = tuple(sorted(set(raw_eligible)))
     requested = tuple(sorted(set(raw_requested)))
-    if (not eligible or len(eligible) != len(raw_eligible)
-            or any(not isinstance(s, str) or not s or s != s.strip().upper()
-                   for s in eligible)):
+    if len(eligible) != len(raw_eligible):
         raise ValueError("V5_MARKET_QUALITY_UNIVERSE_INVALID")
     if (type(max_depth_symbols) is not int or max_depth_symbols <= 0
             or len(requested) > max_depth_symbols
@@ -297,8 +301,44 @@ class V5MarketQualityLedger:
                 raise ValueError("V5_QUALITY_SCHEMA_CONTRACT_MISMATCH")
 
     def record(self, batch: FullUniverseQualityBatch) -> str:
-        if not isinstance(batch, FullUniverseQualityBatch) or batch.version != VERSION:
+        if (not isinstance(batch, FullUniverseQualityBatch) or batch.version != VERSION
+                or batch.order_authority != ORDER_AUTHORITY):
             raise ValueError("V5_QUALITY_BATCH_INVALID")
+        symbols = tuple(row.symbol for row in batch.coverage)
+        if not symbols or len(symbols) != len(set(symbols)):
+            raise ValueError("V5_QUALITY_COVERAGE_UNIVERSE_INVALID")
+        coverage_symbols = set(symbols)
+        requested = set(batch.requested_depth_symbols)
+        instruments = {x.symbol: x for x in batch.instruments}
+        depths = {x.symbol: x for x in batch.depths}
+        if (len(instruments) != len(batch.instruments)
+                or len(depths) != len(batch.depths)
+                or not set(instruments).issubset(coverage_symbols)
+                or not set(depths).issubset(coverage_symbols)
+                or not requested.issubset(coverage_symbols)):
+            raise ValueError("V5_QUALITY_EVIDENCE_SCOPE_INVALID")
+        for row in batch.coverage:
+            if row.instrument_status not in {"CAPTURED", "INCOMPLETE"}:
+                raise ValueError("V5_QUALITY_INSTRUMENT_STATUS_INVALID")
+            if ((row.instrument_status == "CAPTURED") != (row.symbol in instruments)):
+                raise ValueError("V5_QUALITY_INSTRUMENT_COVERAGE_MISMATCH")
+            expected_depth_status = (
+                "CAPTURED" if row.symbol in depths else
+                "FAILED" if row.symbol in requested else "NOT_REQUESTED"
+            )
+            if row.depth_status != expected_depth_status:
+                raise ValueError("V5_QUALITY_DEPTH_COVERAGE_MISMATCH")
+        expected_digest = _digest({
+            "version": VERSION, "event": batch.event_open_ms,
+            "market_capture": batch.market_captured_at_ms,
+            "instrument_capture": asdict(batch.instrument_capture),
+            "instruments": [asdict(x) for x in batch.instruments],
+            "depths": [asdict(x) for x in batch.depths],
+            "coverage": [asdict(x) for x in batch.coverage],
+            "requested_depth_symbols": batch.requested_depth_symbols,
+        })
+        if expected_digest != batch.digest:
+            raise ValueError("V5_QUALITY_BATCH_DIGEST_INVALID")
         summary = {
             "event_open_ms": batch.event_open_ms,
             "market_captured_at_ms": batch.market_captured_at_ms,
