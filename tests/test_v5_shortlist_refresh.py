@@ -26,8 +26,8 @@ class V5ShortlistMarketRefreshTests(unittest.TestCase):
     def setUp(self):
         self.client = object.__new__(BinanceUsdMPublicClient)
         self.client.config = SimpleNamespace(max_server_clock_skew_ms=1_000)
-        self.client.local_time_ms = lambda: 300_300
-        self.client.server_time_ms = lambda: 300_300
+        self.client.local_time_ms = lambda: 300_400
+        self.client.server_time_ms = lambda: 300_400
 
     def payloads(self, symbol):
         return [
@@ -37,6 +37,8 @@ class V5ShortlistMarketRefreshTests(unittest.TestCase):
              SourceCapture("v5_shortlist_book_ticker", 300_321, 300_330)),
             ({"symbol": symbol, "lastFundingRate": "0.0001"},
              SourceCapture("v5_shortlist_premium_index", 300_331, 300_340)),
+            ({"lastUpdateId": 1, "bids": [["99.99", "2"]], "asks": [["100.01", "2"]]},
+             SourceCapture("v5_shortlist_depth", 300_341, 300_350)),
         ]
 
     def test_refresh_covers_each_shortlisted_symbol_and_three_sources(self):
@@ -45,13 +47,15 @@ class V5ShortlistMarketRefreshTests(unittest.TestCase):
             result = capture_shortlist_market_refresh(
                 self.client, screen=screen(), screen_finished_at_ms=300_250,
             )
-        self.assertEqual(request.call_count, 6)
+        self.assertEqual(request.call_count, 8)
         self.assertEqual(result.complete_symbols, ("BTCUSDT", "ETHUSDT"))
         self.assertEqual(result.incomplete_symbols, ())
         self.assertEqual(result.records[0].quote_volume_24h_usd, 50_000_000)
         self.assertEqual(result.records[0].bid_price, 99.99)
         self.assertEqual(result.records[0].ask_price, 100.01)
         self.assertEqual(result.records[0].funding_rate, 0.0001)
+        self.assertIsNotNone(result.records[0].depth)
+        self.assertEqual(result.depth_complete_symbols, ("BTCUSDT", "ETHUSDT"))
         self.assertEqual(result.order_authority, "NONE")
 
     def test_missing_endpoint_is_explicit_incomplete_not_silently_dropped(self):
@@ -75,11 +79,12 @@ class V5ShortlistMarketRefreshTests(unittest.TestCase):
             {"symbol": "BTCUSDT", "quoteVolume": "100"},
             SourceCapture("v5_shortlist_ticker_24h", 300_200, 300_210),
         )):
-            with self.assertRaisesRegex(ValueError, "PRECEDES_SCREEN"):
-                capture_shortlist_market_refresh(
-                    self.client, screen=screen(("BTCUSDT",)),
-                    screen_finished_at_ms=300_250,
-                )
+            result = capture_shortlist_market_refresh(
+                self.client, screen=screen(("BTCUSDT",)),
+                screen_finished_at_ms=300_250,
+            )
+        self.assertEqual(result.incomplete_symbols, ("BTCUSDT",))
+        self.assertIn("REFRESH_CAPTURE_PRECEDES_SCREEN", result.records[0].reason)
 
     def test_no_order_authority(self):
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
