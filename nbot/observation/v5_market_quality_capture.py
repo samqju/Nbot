@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+from pathlib import Path
+import sqlite3
 from typing import Any, Iterable
 
 from .binance_public import BinanceUsdMPublicClient
@@ -230,3 +232,127 @@ def capture_full_universe_quality(
 
 def submit_order(*_args: Any, **_kwargs: Any) -> None:
     raise RuntimeError("V5_MARKET_QUALITY_CAPTURE_HAS_NO_ORDER_AUTHORITY")
+
+
+class V5MarketQualityLedger:
+    """Append-only V5-only persistence for full-universe quality coverage."""
+
+    def __init__(self, path: str | Path = "data/observation/v5/market_quality.db"):
+        self.path = Path(path)
+        if self.path.resolve().parent.name.lower() != "v5":
+            raise ValueError("V5_MARKET_QUALITY_LEDGER_MUST_LIVE_IN_V5_DIRECTORY")
+
+    def _connect(self):
+        db = sqlite3.connect(str(self.path), timeout=30)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=30000")
+        return db
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS quality_metadata(
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS quality_batches(
+                    digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
+                    market_captured_at_ms INTEGER NOT NULL, version TEXT NOT NULL,
+                    instrument_complete INTEGER NOT NULL,
+                    expected_symbols INTEGER NOT NULL,
+                    requested_depth_symbols INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS quality_coverage(
+                    batch_digest TEXT NOT NULL, symbol TEXT NOT NULL,
+                    digest TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,symbol),
+                    FOREIGN KEY(batch_digest) REFERENCES quality_batches(digest)
+                );
+                CREATE TRIGGER IF NOT EXISTS quality_metadata_no_update
+                  BEFORE UPDATE ON quality_metadata
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS quality_metadata_no_delete
+                  BEFORE DELETE ON quality_metadata
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS quality_batches_no_update
+                  BEFORE UPDATE ON quality_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS quality_batches_no_delete
+                  BEFORE DELETE ON quality_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS quality_coverage_no_update
+                  BEFORE UPDATE ON quality_coverage
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS quality_coverage_no_delete
+                  BEFORE DELETE ON quality_coverage
+                  BEGIN SELECT RAISE(ABORT,'V5_QUALITY_APPEND_ONLY'); END;
+            """)
+            db.execute("INSERT OR IGNORE INTO quality_metadata VALUES('version',?)", (VERSION,))
+            db.execute("INSERT OR IGNORE INTO quality_metadata VALUES('order_authority',?)",
+                       (ORDER_AUTHORITY,))
+            metadata = dict(db.execute("SELECT key,value FROM quality_metadata"))
+            if metadata != {"version": VERSION, "order_authority": ORDER_AUTHORITY}:
+                raise ValueError("V5_QUALITY_SCHEMA_CONTRACT_MISMATCH")
+
+    def record(self, batch: FullUniverseQualityBatch) -> str:
+        if not isinstance(batch, FullUniverseQualityBatch) or batch.version != VERSION:
+            raise ValueError("V5_QUALITY_BATCH_INVALID")
+        summary = {
+            "event_open_ms": batch.event_open_ms,
+            "market_captured_at_ms": batch.market_captured_at_ms,
+            "instrument_capture": asdict(batch.instrument_capture),
+            "instrument_complete": batch.instrument_complete,
+            "expected_symbols": len(batch.coverage),
+            "requested_depth_symbols": len(batch.requested_depth_symbols),
+            "requested_depth": batch.requested_depth_symbols,
+            "digest": batch.digest, "version": batch.version,
+            "order_authority": batch.order_authority,
+        }
+        raw = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO quality_batches VALUES(?,?,?,?,?,?,?,?)", (
+                batch.digest, batch.event_open_ms, batch.market_captured_at_ms,
+                batch.version, int(batch.instrument_complete), len(batch.coverage),
+                len(batch.requested_depth_symbols), raw,
+            ))
+            existing = db.execute(
+                "SELECT payload_json FROM quality_batches WHERE digest=?", (batch.digest,)
+            ).fetchone()
+            if existing is None or existing[0] != raw:
+                raise ValueError("V5_QUALITY_BATCH_DIGEST_COLLISION")
+            instruments = {x.symbol: x for x in batch.instruments}
+            depths = {x.symbol: x for x in batch.depths}
+            for coverage in batch.coverage:
+                payload = {
+                    "coverage": asdict(coverage),
+                    "instrument": asdict(instruments[coverage.symbol])
+                        if coverage.symbol in instruments else None,
+                    "depth": asdict(depths[coverage.symbol])
+                        if coverage.symbol in depths else None,
+                }
+                encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False)
+                row_digest = _digest(payload)
+                db.execute("INSERT OR IGNORE INTO quality_coverage VALUES(?,?,?,?)", (
+                    batch.digest, coverage.symbol, row_digest, encoded,
+                ))
+                stored = db.execute(
+                    "SELECT digest,payload_json FROM quality_coverage "
+                    "WHERE batch_digest=? AND symbol=?",
+                    (batch.digest, coverage.symbol),
+                ).fetchone()
+                if stored != (row_digest, encoded):
+                    raise ValueError("V5_QUALITY_COVERAGE_DIGEST_COLLISION")
+        return batch.digest
+
+    def status(self) -> dict[str, int | str]:
+        if not self.path.is_file():
+            return {"version": VERSION, "batches": 0, "coverage_rows": 0,
+                    "order_authority": ORDER_AUTHORITY}
+        with self._connect() as db:
+            batches = db.execute("SELECT COUNT(*) FROM quality_batches").fetchone()[0]
+            rows = db.execute("SELECT COUNT(*) FROM quality_coverage").fetchone()[0]
+        return {"version": VERSION, "batches": batches, "coverage_rows": rows,
+                "order_authority": ORDER_AUTHORITY}
