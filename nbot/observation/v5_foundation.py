@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS v5_decisions (
     payload_json TEXT NOT NULL,
     digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS v5_entries (
+    decision_id TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    FOREIGN KEY(decision_id) REFERENCES v5_decisions(decision_id)
+);
 CREATE TABLE IF NOT EXISTS v5_outcomes (
     decision_id TEXT NOT NULL,
     exit_policy_id TEXT NOT NULL,
@@ -43,6 +49,10 @@ CREATE TRIGGER IF NOT EXISTS v5_decisions_no_update
 BEFORE UPDATE ON v5_decisions BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_DECISION'); END;
 CREATE TRIGGER IF NOT EXISTS v5_decisions_no_delete
 BEFORE DELETE ON v5_decisions BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_DECISION'); END;
+CREATE TRIGGER IF NOT EXISTS v5_entries_no_update
+BEFORE UPDATE ON v5_entries BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_ENTRY'); END;
+CREATE TRIGGER IF NOT EXISTS v5_entries_no_delete
+BEFORE DELETE ON v5_entries BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_ENTRY'); END;
 CREATE TRIGGER IF NOT EXISTS v5_outcomes_no_update
 BEFORE UPDATE ON v5_outcomes BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_OUTCOME'); END;
 CREATE TRIGGER IF NOT EXISTS v5_outcomes_no_delete
@@ -92,7 +102,7 @@ class V5EvidenceStore:
     @staticmethod
     def _append(conn: sqlite3.Connection, *, table: str, key: tuple, columns: tuple,
                 values: tuple, digest: str) -> None:
-        if table not in {"v5_decisions", "v5_outcomes"}:
+        if table not in {"v5_decisions", "v5_entries", "v5_outcomes"}:
             raise ValueError("V5_TABLE_INVALID")
         column_sql = ",".join(columns)
         marks = ",".join("?" for _ in columns)
@@ -136,6 +146,51 @@ class V5EvidenceStore:
                 values=(decision_id,event_open_ms,symbol,side,raw,digest), digest=digest,
             )
 
+    def record_entry(
+        self, *, entry, decision_digest: str, instrument_digest: str,
+        anchor_digest: str, market_refresh_digest: str,
+        decision_as_of_ms: int, admission_digest: str, admission_policy_id: str,
+    ) -> None:
+        from .v5_paired_exits import PairedEntry
+
+        if (not isinstance(entry, PairedEntry)
+                or not all(isinstance(x, str) and len(x) == 64 for x in (
+                    decision_digest, instrument_digest, anchor_digest,
+                    market_refresh_digest, admission_digest))
+                or not admission_policy_id
+                or type(decision_as_of_ms) is not int
+                or decision_as_of_ms > entry.entry_time_ms):
+            raise ValueError("V5_ENTRY_EVIDENCE_INVALID")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM v5_decisions WHERE decision_id=?",
+                (entry.decision_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("V5_ENTRY_DECISION_NOT_RECORDED")
+            decision = json.loads(row[0])
+            if (decision.get("qualified") is not True
+                    or decision.get("symbol") != entry.symbol
+                    or decision.get("side") != entry.side):
+                raise ValueError("V5_ENTRY_DECISION_NOT_QUALIFIED_OR_MISMATCHED")
+            payload = {
+                "v": VERSION, "decision_id": entry.decision_id,
+                "decision_digest": decision_digest,
+                "entry": asdict(entry),
+                "instrument_digest": instrument_digest,
+                "anchor_digest": anchor_digest,
+                "market_refresh_digest": market_refresh_digest,
+                "decision_as_of_ms": decision_as_of_ms,
+                "admission_digest": admission_digest,
+                "admission_policy_id": admission_policy_id,
+            }
+            raw, digest = _encoded(payload)
+            self._append(
+                conn, table="v5_entries", key=(entry.decision_id,),
+                columns=("decision_id", "payload_json", "digest"),
+                values=(entry.decision_id, raw, digest), digest=digest,
+            )
+
     def record_outcome(
         self, *, decision_id: str, exit_policy_id: str,
         evidence_digest: str, result: TradeAccounting | None,
@@ -171,15 +226,16 @@ class V5EvidenceStore:
 
     def status(self) -> dict:
         if not self.path.is_file():
-            return {"version": VERSION, "decisions": 0, "scored": 0,
-                    "unscorable": 0, "order_authority": ORDER_AUTHORITY}
+            return {"version": VERSION, "decisions": 0, "entries": 0,
+                    "scored": 0, "unscorable": 0, "order_authority": ORDER_AUTHORITY}
         with self._connect() as conn:
             d = conn.execute("SELECT COUNT(*) FROM v5_decisions").fetchone()[0]
+            entries = conn.execute("SELECT COUNT(*) FROM v5_entries").fetchone()[0]
             results = dict(conn.execute(
                 "SELECT status,COUNT(*) FROM v5_outcomes GROUP BY status"
             ))
         return {
-            "version": VERSION, "decisions": d,
+            "version": VERSION, "decisions": d, "entries": entries,
             "scored": results.get("SCORED",0),
             "unscorable": results.get("UNSCORABLE",0),
             "order_authority": ORDER_AUTHORITY,
