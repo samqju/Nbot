@@ -396,7 +396,9 @@ class V5ExperienceLedger:
         )
         where = " AND ".join(f"{name}=?" for name in where_columns)
         row = db.execute(f"SELECT digest FROM {table} WHERE {where}", where_values).fetchone()
-        if row is not None and row[0] != expected_digest:
+        if row is None:
+            raise ValueError("V5_EXPERIENCE_INSERT_NOT_PERSISTED")
+        if row[0] != expected_digest:
             raise ValueError("V5_EXPERIENCE_ID_REUSED_WITH_DIFFERENT_PAYLOAD")
 
     def record_candles(self, batch: CandleBatch) -> str:
