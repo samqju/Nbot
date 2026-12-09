@@ -81,11 +81,12 @@ observations, not future availability guarantees. Do not run another full
 
 ## Design principles and non-negotiable invariants
 
-1. **Entry quality before volume.** Maximum 100 concurrently active V5
-   hypothesis *entries*, but never a quota: zero good opportunities means
-   zero qualified entries. Do not fill vacancies with invented "model only"
-   trades. Separately marked, bounded exploratory samples may observe
-   rejected ideas to learn about false positives/negatives.
+1. **Entry quality before volume.** Each completed observation cycle scans the
+   entire eligible USDT perpetual universe and selects at most 20 unique new
+   symbol/side opportunities; 20 is a hard ceiling, never a quota. Open virtual
+   positions continue to be tracked independently until resolution. Do not fill
+   vacancies with invented "model only" trades. Separately marked, bounded
+   exploratory samples may observe rejected ideas to learn about false positives/negatives.
 2. **Causality.** Features computed using only market evidence captured at
    or before decision time, complete and provably point-in-time 5-minute
    events. Never train on future features, leaked labels or overlapping
@@ -128,6 +129,43 @@ observations, not future availability guarantees. Do not run another full
 14. **Reproducibility.** Every new policy version, trained artifact and
     decision carries stable IDs/digests; repeatable tests and independent
     audit queries, with full diagnostic errors and clean successful CI dots.
+
+## Current branch work — PR #51 (not merged or deployed)
+
+The isolated branch `work/v5-governance-lifecycle` adds an independent
+governance ledger and whole-universe scan planner. PR #51 is still a draft.
+The scanner planner is pure: it does not fetch exchange data or prove scan
+coverage. The following capture increment is also in that PR:
+
+- [x] Add a public, credential-free full exchange inventory capture using
+      Binance USD-M exchangeInfo, 24-hour ticker, book ticker and premium index.
+- [x] Retain every exchange contract row, including non-eligible contracts and
+      explicit exclusion reasons; do not apply the V3 top-N universe truncation.
+- [x] Keep eligible symbols with missing/invalid market context in the inventory
+      and mark them incomplete. A scan is not complete if any eligible symbol
+      lacks required snapshot context.
+- [x] Add a dedicated append-only V5 SQLite universe ledger with per-contract
+      records, source payload digests, idempotent exact retries and immutable
+      update/delete guards.
+- [x] Add fixture tests for completeness, exclusions, data gaps, duplicate
+      contracts, timestamp alignment, ledger immutability and no order authority.
+- [ ] Connect the captured eligible universe to closed-candle acquisition and
+      V5 directional evaluation for every eligible symbol and both sides.
+- [ ] Capture depth/instrument rules at full-universe scale with a bounded,
+      rate-budgeted acquisition strategy; the existing V5 quality bridge has a
+      100-symbol request cap and is not a whole-market solution.
+- [ ] Persist each cycle's full candidate/rejection/selection rows and join
+      them to the universe snapshot digest.
+- [ ] Build the actual decision-to-virtual-trade event/replay pipeline, including
+      open-position continuation, exit-path evidence, funding settlement and
+      immutable scored/unscorable outcomes.
+- [ ] Add scheduling, retry/recovery, operational health and measured Binance
+      request-weight tests before any unattended capture.
+- [ ] Run the complete repository CI suite and review all failures before merge.
+
+This is a **capture and inventory foundation**, not yet an operational
+full-universe scanner or a completed experience-collection system. It does not
+change the deployed collector or any V3/V4 database.
 
 ## Milestone register — start to finish
 
