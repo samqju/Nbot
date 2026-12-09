@@ -212,6 +212,8 @@ class V5EvidenceStore:
         with self._connect() as conn:
             for result in results:
                 if result.accounting is None:
+                    if not result.reason:
+                        raise ValueError("V5_UNSCORABLE_REASON_REQUIRED")
                     status, accounting = "UNSCORABLE", None
                     reason = result.reason
                 else:
@@ -236,6 +238,30 @@ class V5EvidenceStore:
                     values=(result.decision_id, result.policy_id, status, raw, digest),
                     digest=digest,
                 )
+
+    def has_entry(self, decision_id: str) -> bool:
+        if not self.path.is_file():
+            return False
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM v5_entries WHERE decision_id=?", (decision_id,)
+            ).fetchone()
+        return row is not None
+
+    def unresolved_entry_statuses(self) -> tuple[dict, ...]:
+        if not self.path.is_file():
+            return ()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT e.decision_id,e.payload_json,e.digest,COUNT(o.exit_policy_id) "
+                "FROM v5_entries e LEFT JOIN v5_outcomes o "
+                "ON e.decision_id=o.decision_id GROUP BY e.decision_id "
+                "HAVING COUNT(o.exit_policy_id) < 3 ORDER BY e.decision_id"
+            ).fetchall()
+        return tuple({
+            "decision_id": row[0], "payload": json.loads(row[1]),
+            "entry_digest": row[2], "outcome_count": row[3],
+        } for row in rows)
 
     def entry_statuses(self) -> tuple[dict, ...]:
         if not self.path.is_file():
