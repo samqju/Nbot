@@ -9,6 +9,7 @@ from nbot.observation.v5_experience import DecisionRecord
 from nbot.observation.v5_foundation import V5EvidenceStore
 from nbot.observation.v5_paired_exits import HORIZON_MS, PairedTick
 from nbot.observation.v5_selection import Instrument
+from nbot.observation.v5_replay_journal import V5ReplayJournal
 from nbot.observation.v5_virtual_trade import (
     EntryAnchor, FundingCoverageProof, V5VirtualTradeEngine,
     build_virtual_entry, submit_order,
@@ -267,6 +268,73 @@ class V5VirtualTradeTests(unittest.TestCase):
                 )
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
             submit_order()
+
+
+    def test_restart_rebuilds_virtual_path_from_durable_replay_events(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
+            store.initialize()
+            journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
+            journal.initialize()
+            first = V5VirtualTradeEngine(store, replay_journal=journal)
+            self.assertEqual(first.recover_after_restart(now_ms=ENTRY_TIME), 0)
+            first.admit(
+                decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
+                risk_budget_quote=10.0,
+            )
+            deadline = ENTRY_TIME + HORIZON_MS
+            first.ingest(PairedTick(
+                "BTCUSDT", 101, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
+                102.02, ENTRY_TIME + 900, 201, 102.01, 102.03,
+                source_digest="1" * 64,
+            ))
+
+            restarted = V5VirtualTradeEngine(store, replay_journal=journal)
+            self.assertEqual(restarted.recover_after_restart(now_ms=ENTRY_TIME + 2_000), 1)
+            self.assertEqual(restarted.active_count, 1)
+            self.assertEqual(store.status()["unscorable"], 0)
+            restarted.ingest(PairedTick(
+                "BTCUSDT", 102, deadline, deadline + 20,
+                101.41, deadline - 50, 202, 101.40, 101.42,
+                source_digest="2" * 64,
+            ))
+            rows = restarted.finalize(
+                "d1", now_ms=deadline + 100, funding_events=(),
+                funding_proof=proof(),
+            )
+            self.assertEqual(len(rows), 3)
+            self.assertTrue(all(row.status == "SCORED" for row in rows))
+            self.assertEqual(store.status()["scored"], 3)
+            self.assertEqual(len(journal.replay("d1")), 2)
+
+    def test_replay_journal_detects_feed_gap_and_invalidates_position(self):
+        with tempfile.TemporaryDirectory() as td:
+            store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
+            store.initialize()
+            journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
+            journal.initialize()
+            engine = V5VirtualTradeEngine(store, replay_journal=journal)
+            engine.recover_after_restart(now_ms=ENTRY_TIME)
+            engine.admit(
+                decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
+                risk_budget_quote=10.0,
+            )
+            engine.ingest(PairedTick(
+                "BTCUSDT", 102, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
+                100.50, ENTRY_TIME + 900, 201, 100.49, 100.51,
+                source_digest="3" * 64,
+            ))
+            events = journal.replay("d1")
+            self.assertEqual([event["kind"] for event in events], ["GAP"])
+            deadline = ENTRY_TIME + HORIZON_MS
+            rows = engine.finalize(
+                "d1", now_ms=deadline + 100, funding_events=(),
+                funding_proof=proof(),
+            )
+            self.assertTrue(all(row.status == "UNSCORABLE" for row in rows))
+            self.assertEqual({row.reason for row in rows}, {"WSS_GAP"})
 
 
 if __name__ == "__main__":
