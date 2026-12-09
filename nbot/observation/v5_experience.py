@@ -17,6 +17,15 @@ from typing import Mapping
 
 from .binance_public import BinanceUsdMPublicClient
 from .models import Candle, SourceCapture
+from .v5_market_quality_capture import (
+    V5MarketQualityLedger, capture_full_universe_quality, attach_shortlist_depths,
+)
+from .v5_preliminary_screen import (
+    PreliminaryScreenBatch, V5PreliminaryScreenLedger, build_preliminary_screen,
+)
+from .v5_shortlist_refresh import (
+    ShortlistMarketRefresh, capture_shortlist_market_refresh,
+)
 from .v5_selection import (
     Bar, Candidate, DepthSnapshot, Instrument, Observation, SelectionPolicy, evaluate,
 )
@@ -218,16 +227,28 @@ def build_decision_batch(
     policy: SelectionPolicy = SelectionPolicy(),
     instruments: Mapping[str, Instrument] | None = None,
     depths: Mapping[str, DepthSnapshot] | None = None,
+    screen_batch: PreliminaryScreenBatch | None = None,
+    market_refresh: ShortlistMarketRefresh | None = None,
 ) -> DecisionBatch:
-    """Create exactly LONG+SHORT records for each eligible symbol.
+    """Create exactly LONG+SHORT records for every eligible symbol.
 
-    The currently implemented selector requires point-in-time instrument rules
-    and depth. Until a full-universe source for those is available, it records
-    explicit REJECTED evidence instead of promoting incomplete candidates.
+    With a screen and refresh batch, only shortlisted symbols with fresh quote,
+    funding and depth evidence reach the frozen selector. Others remain recorded.
     """
     if (candles.universe_digest != universe.digest
             or candles.event_open_ms != universe.event_open_ms):
         raise ValueError("V5_DECISION_SOURCE_MISMATCH")
+    if (screen_batch is None) != (market_refresh is None):
+        raise ValueError("V5_DECISION_SHORTLIST_REFRESH_PAIR_REQUIRED")
+    if screen_batch is not None and (
+        not isinstance(screen_batch, PreliminaryScreenBatch)
+        or not isinstance(market_refresh, ShortlistMarketRefresh)
+        or screen_batch.event_open_ms != universe.event_open_ms
+        or market_refresh.event_open_ms != universe.event_open_ms
+        or market_refresh.screen_digest != screen_batch.digest
+        or market_refresh.order_authority != ORDER_AUTHORITY
+    ):
+        raise ValueError("V5_DECISION_SHORTLIST_LINEAGE_INVALID")
     by_symbol = {row.symbol: row for row in candles.coverage}
     market = {row.symbol: row for row in universe.records if row.eligible}
     instruments = {} if instruments is None else dict(instruments)
@@ -239,51 +260,111 @@ def build_decision_batch(
         raise ValueError("V5_DECISION_INSTRUMENT_SYMBOL_MISMATCH")
     if any(value.symbol != symbol for symbol, value in depths.items()):
         raise ValueError("V5_DECISION_DEPTH_SYMBOL_MISMATCH")
-    now_ms = max(universe.captured_at_ms, candles.finished_at_ms)
+    refreshed = ({row.symbol: row for row in market_refresh.records}
+                 if market_refresh is not None else {})
+    screen_ranks = ({row.symbol: row.shortlist_rank for row in screen_batch.records
+                     if row.shortlist_rank is not None}
+                    if screen_batch is not None else {})
+    shortlist = set(screen_batch.shortlist_symbols) if screen_batch is not None else set()
     records: list[DecisionRecord] = []
     rank_by_symbol = {symbol: index + 1
                       for index, symbol in enumerate(universe.eligible_symbols)}
 
     for symbol in universe.eligible_symbols:
         coverage = by_symbol[symbol]
-        instrument = market[symbol]
+        instrument_market = market[symbol]
         for side in ("LONG", "SHORT"):
+            refresh_row = refreshed.get(symbol)
             if coverage.status != "COMPLETE":
+                status, reason, setup, regime = (
+                    "UNSCORABLE", coverage.reason or "CANDLE_HISTORY_INCOMPLETE",
+                    None, "UNKNOWN",
+                )
                 decision_id = _digest([VERSION, universe.event_open_ms, symbol, side])[:32]
                 feature_digest = _digest([
                     VERSION, "UNSCORABLE_CANDLES", universe.digest,
                     candles.digest, symbol, side,
                 ])
-                candidate = None
+                cost_r, stop = None, None
+            elif screen_batch is not None and symbol not in shortlist:
                 status, reason, setup, regime = (
-                    "UNSCORABLE", coverage.reason or "CANDLE_HISTORY_INCOMPLETE",
-                    None, "UNKNOWN",
+                    "REJECTED", "NOT_SHORTLISTED_FOR_FINAL_DEPTH", None, "NOT_EVALUATED",
                 )
+                decision_id = _digest([
+                    VERSION, universe.event_open_ms, symbol, side, screen_batch.digest,
+                ])[:32]
+                feature_digest = _digest([
+                    VERSION, "NOT_SHORTLISTED", screen_batch.digest, symbol, side,
+                ])
+                cost_r, stop = None, None
+            elif screen_batch is not None and (
+                refresh_row is None or refresh_row.status != "COMPLETE"
+                or refresh_row.depth is None or refresh_row.decision_as_of_ms is None
+                or symbol not in instruments
+            ):
+                status, reason, setup, regime = (
+                    "REJECTED", "SHORTLIST_REFRESH_OR_DEPTH_INCOMPLETE", None, "NOT_EVALUATED",
+                )
+                decision_id = _digest([
+                    VERSION, universe.event_open_ms, symbol, side,
+                    screen_batch.digest, market_refresh.digest,
+                ])[:32]
+                feature_digest = _digest([
+                    VERSION, "SHORTLIST_REFRESH_INCOMPLETE", market_refresh.digest,
+                    None if refresh_row is None else refresh_row.digest, symbol, side,
+                ])
                 cost_r, stop = None, None
             else:
                 bars = tuple(Bar(
                     open_ms=c.open_time_ms, open=c.open_price, high=c.high_price,
                     low=c.low_price, close=c.close_price, quote_volume=c.quote_volume,
                 ) for c in coverage.candles)
+                if screen_batch is not None:
+                    captured_at_ms = max(
+                        refresh_row.ticker_capture.finished_at_ms,
+                        refresh_row.book_capture.finished_at_ms,
+                        refresh_row.premium_capture.finished_at_ms,
+                    )
+                    bid, ask = refresh_row.bid_price, refresh_row.ask_price
+                    volume, funding = (
+                        refresh_row.quote_volume_24h_usd, refresh_row.funding_rate,
+                    )
+                    depth = refresh_row.depth
+                    as_of_ms = refresh_row.decision_as_of_ms
+                    selection_rank = screen_ranks[symbol]
+                else:
+                    captured_at_ms = universe.captured_at_ms
+                    bid = instrument_market.bid_price if instrument_market.bid_price is not None else 0.0
+                    ask = instrument_market.ask_price if instrument_market.ask_price is not None else 0.0
+                    volume = (instrument_market.quote_volume_24h_usd
+                              if instrument_market.quote_volume_24h_usd is not None else 0.0)
+                    funding = instrument_market.funding_rate
+                    depth = depths.get(symbol)
+                    as_of_ms = max(universe.captured_at_ms, candles.finished_at_ms)
+                    selection_rank = rank_by_symbol[symbol]
                 observation = Observation(
                     symbol=symbol, event_open_ms=universe.event_open_ms,
                     event_close_ms=universe.event_open_ms + INTERVAL_MS - 1,
-                    captured_at_ms=universe.captured_at_ms,
-                    bid=instrument.bid_price if instrument.bid_price is not None else 0.0,
-                    ask=instrument.ask_price if instrument.ask_price is not None else 0.0,
-                    quote_volume_24h_usd=(instrument.quote_volume_24h_usd
-                                          if instrument.quote_volume_24h_usd is not None else 0.0),
-                    funding_rate=instrument.funding_rate,
-                    selection_rank=rank_by_symbol[symbol],
+                    captured_at_ms=captured_at_ms,
+                    bid=bid if bid is not None else 0.0,
+                    ask=ask if ask is not None else 0.0,
+                    quote_volume_24h_usd=volume if volume is not None else 0.0,
+                    funding_rate=funding, selection_rank=selection_rank,
                     bars=bars, provenance_ok=True,
-                    instrument=instruments.get(symbol), depth=depths.get(symbol),
+                    instrument=instruments.get(symbol), depth=depth,
                 )
-                candidate: Candidate = evaluate(observation, side, now_ms=now_ms, policy=policy)
+                candidate = evaluate(observation, side, now_ms=as_of_ms, policy=policy)
                 status = "QUALIFIED" if candidate.qualified else "REJECTED"
                 reason, setup, regime = candidate.reason, candidate.setup, candidate.regime
-                decision_id = _digest([candidate.decision_id, universe.digest,
-                                       candles.digest])[:32]
-                feature_digest = candidate.feature_digest
+                decision_id = _digest([
+                    candidate.decision_id, universe.digest, candles.digest,
+                    market_refresh.digest if market_refresh is not None else None,
+                ])[:32]
+                feature_digest = (
+                    _digest([candidate.feature_digest, refresh_row.digest,
+                             market_refresh.digest, screen_batch.digest])
+                    if market_refresh is not None else candidate.feature_digest
+                )
                 cost_r, stop = candidate.cost_r_estimate, candidate.initial_stop_price
 
             payload = {
@@ -307,7 +388,6 @@ def build_decision_batch(
     }
     return DecisionBatch(universe.event_open_ms, universe.digest, candles.digest,
                          policy.version, tuple(records), _digest(payload))
-
 
 
 @dataclass(frozen=True)
