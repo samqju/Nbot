@@ -123,6 +123,7 @@ def build_candle_batch(
     event = universe.event_open_ms
     if (type(started_at_ms) is not int or type(finished_at_ms) is not int
             or started_at_ms < event + INTERVAL_MS - 1
+            or started_at_ms < universe.captured_at_ms
             or finished_at_ms < started_at_ms):
         raise ValueError("V5_CANDLE_CAPTURE_WINDOW_INVALID")
     eligible = set(universe.eligible_symbols)
