@@ -321,7 +321,8 @@ class V5ExperienceLedger:
                 );
                 CREATE TABLE IF NOT EXISTS candle_rows(
                     batch_digest TEXT NOT NULL, symbol TEXT NOT NULL,
-                    open_time_ms INTEGER NOT NULL, payload_json TEXT NOT NULL,
+                    open_time_ms INTEGER NOT NULL, digest TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
                     PRIMARY KEY(batch_digest,symbol,open_time_ms),
                     FOREIGN KEY(batch_digest,symbol)
                       REFERENCES candle_coverage(batch_digest,symbol)
@@ -330,7 +331,8 @@ class V5ExperienceLedger:
                     digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
                     universe_digest TEXT NOT NULL, candle_batch_digest TEXT NOT NULL,
                     policy_id TEXT NOT NULL, record_count INTEGER NOT NULL,
-                    payload_json TEXT NOT NULL
+                    payload_json TEXT NOT NULL,
+                    FOREIGN KEY(candle_batch_digest) REFERENCES candle_batches(digest)
                 );
                 CREATE TABLE IF NOT EXISTS decision_records(
                     batch_digest TEXT NOT NULL, decision_id TEXT NOT NULL,
@@ -410,8 +412,8 @@ class V5ExperienceLedger:
                     candle_payload = json.dumps(asdict(candle),sort_keys=True,separators=(",",":"),allow_nan=False)
                     candle_digest = _digest(candle_payload)
                     self._insert_exact(db,"candle_rows",
-                        ("batch_digest","symbol","open_time_ms","payload_json"),
-                        (batch.digest,row.symbol,candle.open_time_ms,candle_payload),
+                        ("batch_digest","symbol","open_time_ms","digest","payload_json"),
+                        (batch.digest,row.symbol,candle.open_time_ms,candle_digest,candle_payload),
                         ("batch_digest","symbol","open_time_ms"),
                         (batch.digest,row.symbol,candle.open_time_ms),candle_digest)
         return batch.digest
