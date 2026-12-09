@@ -70,8 +70,9 @@ def plan_whole_universe_scan(
             or not math.isfinite(hysteresis_margin) or hysteresis_margin < 0):
         raise ValueError("V5_WHOLE_SCAN_ARGUMENT_INVALID")
 
-    universe = tuple(sorted(set(eligible_symbols)))
-    if not universe or len(universe) != len(set(eligible_symbols)):
+    raw_universe = tuple(eligible_symbols)
+    universe = tuple(sorted(set(raw_universe)))
+    if not universe or len(universe) != len(raw_universe):
         raise ValueError("V5_UNIVERSE_EMPTY_OR_DUPLICATE")
     if any(not s or s != s.upper() for s in universe):
         raise ValueError("V5_UNIVERSE_SYMBOL_INVALID")
@@ -151,7 +152,7 @@ def plan_whole_universe_scan(
         universe_digest=universe_digest,
         eligible_symbols=universe,
         rows=tuple(output_rows),
-        selected_new=tuple(sorted(chosen_set)),
+        selected_new=tuple(chosen),
         retained_selection=tuple(sorted(retained)),
         open_positions_to_continue=tuple(sorted(open_ids)),
         removed_from_selection=removed,
