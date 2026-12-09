@@ -395,10 +395,15 @@ class ExperienceCycleResult:
     event_open_ms: int
     universe_digest: str
     candle_batch_digest: str
+    preliminary_screen_digest: str
+    market_refresh_digest: str
     decision_batch_digest: str
     eligible_symbols: int
     complete_candle_symbols: int
     incomplete_candle_symbols: int
+    shortlisted_symbols: int
+    refreshed_symbols: int
+    depth_captured_symbols: int
     qualified_decisions: int
     rejected_decisions: int
     unscorable_decisions: int
@@ -411,13 +416,19 @@ def run_v5_experience_cycle(
     event_open_ms: int,
     universe_ledger: V5UniverseLedger | None = None,
     experience_ledger: "V5ExperienceLedger | None" = None,
+    market_quality_ledger: V5MarketQualityLedger | None = None,
+    preliminary_ledger: V5PreliminaryScreenLedger | None = None,
     policy: SelectionPolicy = SelectionPolicy(),
 ) -> ExperienceCycleResult:
-    """Run one explicit V5 capture-to-decision cycle; never schedules itself."""
+    """Run one explicit, read-only full-universe-to-decision cycle; never schedules itself."""
     universe_store = universe_ledger or V5UniverseLedger()
     experience_store = experience_ledger or V5ExperienceLedger()
+    quality_store = market_quality_ledger or V5MarketQualityLedger()
+    preliminary_store = preliminary_ledger or V5PreliminaryScreenLedger()
     universe_store.initialize()
     experience_store.initialize()
+    quality_store.initialize()
+    preliminary_store.initialize()
 
     universe = capture_full_universe(client, event_open_ms=event_open_ms)
     universe_store.record(universe)
@@ -425,15 +436,48 @@ def run_v5_experience_cycle(
     candles = capture_full_universe_candles(client, universe=universe)
     experience_store.record_candles(candles)
 
-    decisions = build_decision_batch(universe=universe, candles=candles, policy=policy)
+    instrument_batch = capture_full_universe_quality(
+        client, event_open_ms=event_open_ms,
+        market_captured_at_ms=universe.captured_at_ms,
+        eligible_symbols=universe.eligible_symbols,
+    )
+    quality_store.record(instrument_batch)
+    instruments = {row.symbol: row for row in instrument_batch.instruments}
+
+    screen_now_ms = max(candles.finished_at_ms, instrument_batch.instrument_capture.finished_at_ms)
+    screen = build_preliminary_screen(
+        universe=universe, candles=candles, instruments=instruments,
+        now_ms=screen_now_ms, policy=policy,
+    )
+    preliminary_store.record(screen)
+
+    screen_finished_at_ms = max(client.local_time_ms(), client.server_time_ms())
+    refresh = capture_shortlist_market_refresh(
+        client, screen=screen, screen_finished_at_ms=screen_finished_at_ms,
+    )
+    experience_store.record_shortlist_refresh(refresh)
+
+    quality_with_depth = attach_shortlist_depths(instrument_batch, refresh)
+    quality_store.record(quality_with_depth)
+
+    decisions = build_decision_batch(
+        universe=universe, candles=candles, policy=policy,
+        instruments=instruments, screen_batch=screen, market_refresh=refresh,
+    )
     experience_store.record_decisions(decisions)
 
     return ExperienceCycleResult(
         event_open_ms=event_open_ms, universe_digest=universe.digest,
-        candle_batch_digest=candles.digest, decision_batch_digest=decisions.digest,
+        candle_batch_digest=candles.digest,
+        preliminary_screen_digest=screen.digest,
+        market_refresh_digest=refresh.digest,
+        decision_batch_digest=decisions.digest,
         eligible_symbols=len(universe.eligible_symbols),
         complete_candle_symbols=len(candles.complete_symbols),
         incomplete_candle_symbols=len(candles.incomplete_symbols),
+        shortlisted_symbols=len(screen.shortlist_symbols),
+        refreshed_symbols=len(refresh.complete_symbols),
+        depth_captured_symbols=len(refresh.depth_complete_symbols),
         qualified_decisions=len(decisions.qualified),
         rejected_decisions=len(decisions.rejected),
         unscorable_decisions=len(decisions.unscorable),
