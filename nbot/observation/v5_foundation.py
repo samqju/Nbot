@@ -122,7 +122,7 @@ class V5EvidenceStore:
         self, *, decision_id: str, event_open_ms: int, symbol: str, side: str,
         setup_id: str, qualified: bool, reason: str, feature_digest: str,
         selection_policy_id: str,
-    ) -> None:
+    ) -> str:
         if (not all((decision_id, symbol, setup_id, reason, feature_digest,
                      selection_policy_id))
                 or symbol != symbol.upper() or side not in ("LONG", "SHORT")
@@ -145,9 +145,11 @@ class V5EvidenceStore:
                 columns=("decision_id","event_open_ms","symbol","side","payload_json","digest"),
                 values=(decision_id,event_open_ms,symbol,side,raw,digest), digest=digest,
             )
+        return digest
 
     def record_entry(
-        self, *, entry, decision_digest: str, instrument_digest: str,
+        self, *, entry, decision_digest: str, experience_decision_digest: str,
+        instrument_digest: str,
         anchor_digest: str, market_refresh_digest: str,
         decision_as_of_ms: int, admission_digest: str, admission_policy_id: str,
     ) -> None:
@@ -155,7 +157,8 @@ class V5EvidenceStore:
 
         if (not isinstance(entry, PairedEntry)
                 or not all(isinstance(x, str) and len(x) == 64 for x in (
-                    decision_digest, instrument_digest, anchor_digest,
+                    decision_digest, experience_decision_digest,
+                    instrument_digest, anchor_digest,
                     market_refresh_digest, admission_digest))
                 or not admission_policy_id
                 or type(decision_as_of_ms) is not int
@@ -178,6 +181,7 @@ class V5EvidenceStore:
             payload = {
                 "v": VERSION, "decision_id": entry.decision_id,
                 "decision_digest": decision_digest,
+                "experience_decision_digest": experience_decision_digest,
                 "entry": asdict(entry),
                 "instrument_digest": instrument_digest,
                 "anchor_digest": anchor_digest,
