@@ -285,6 +285,8 @@ class V5VirtualTradeEngine:
         with self._lock:
             if self._recovery_checked:
                 return 0
+            if not self.store.path.is_file():
+                raise RuntimeError("V5_VIRTUAL_LEDGER_NOT_INITIALIZED")
             recovered = 0
             for row in self.store.unresolved_entry_statuses():
                 if row["outcome_count"] == len(EXIT_POLICIES):
