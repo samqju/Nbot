@@ -193,6 +193,61 @@ class V5EvidenceStore:
                 values=(entry.decision_id, raw, digest), digest=digest,
             )
 
+    def record_outcomes_batch(self, results) -> None:
+        from .v5_paired_exits import ArmResult, EXIT_POLICIES
+
+        if (not isinstance(results, tuple) or len(results) != len(EXIT_POLICIES)
+                or {r.policy_id for r in results if isinstance(r, ArmResult)} != set(EXIT_POLICIES)
+                or any(not isinstance(r, ArmResult) for r in results)
+                or len({r.decision_id for r in results}) != 1
+                or len({r.evidence_digest for r in results}) != 1
+                or any(r.status not in ("SCORED", "UNSCORABLE")
+                       or (r.status == "SCORED") != (r.accounting is not None)
+                       for r in results)):
+            raise ValueError("V5_OUTCOME_BATCH_INVALID")
+        with self._connect() as conn:
+            for result in results:
+                if result.accounting is None:
+                    status, accounting = "UNSCORABLE", None
+                    reason = result.reason
+                else:
+                    if (not isinstance(result.accounting, TradeAccounting)
+                            or result.reason == ""):
+                        raise ValueError("V5_OUTCOME_INVALID")
+                    if result.accounting.policy_version != ACCOUNTING_VERSION:
+                        raise ValueError("V5_OUTCOME_ACCOUNTING_MISMATCH")
+                    status, accounting, reason = "SCORED", asdict(result.accounting), None
+                payload = {
+                    "v": VERSION, "decision_id": result.decision_id,
+                    "exit_policy_id": result.policy_id, "status": status,
+                    "evidence_digest": result.evidence_digest,
+                    "unscorable_reason": reason, "accounting": accounting,
+                }
+                raw, digest = _encoded(payload)
+                self._append(
+                    conn, table="v5_outcomes",
+                    key=(result.decision_id, result.policy_id),
+                    columns=("decision_id", "exit_policy_id", "status",
+                             "payload_json", "digest"),
+                    values=(result.decision_id, result.policy_id, status, raw, digest),
+                    digest=digest,
+                )
+
+    def entry_statuses(self) -> tuple[dict, ...]:
+        if not self.path.is_file():
+            return ()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT e.decision_id,e.payload_json,e.digest,COUNT(o.exit_policy_id) "
+                "FROM v5_entries e LEFT JOIN v5_outcomes o "
+                "ON e.decision_id=o.decision_id GROUP BY e.decision_id "
+                "ORDER BY e.decision_id"
+            ).fetchall()
+        return tuple({
+            "decision_id": row[0], "payload": json.loads(row[1]),
+            "entry_digest": row[2], "outcome_count": row[3],
+        } for row in rows)
+
     def record_outcome(
         self, *, decision_id: str, exit_policy_id: str,
         evidence_digest: str, result: TradeAccounting | None,
