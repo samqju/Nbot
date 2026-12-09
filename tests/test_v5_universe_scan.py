@@ -74,7 +74,7 @@ class WholeUniverseScanTests(unittest.TestCase):
     def test_hysteresis_can_retain_previous_selection_near_cutoff(self):
         scores = dict(self.scores)
         previous = [("X0USDT", "LONG")]
-        scores[("X0USDT", "LONG")] = scores[("X0USDT", "SHORT")] + 0.5
+        scores[("X0USDT", "LONG")] = 39.5
         plan = plan_whole_universe_scan(
             event_open_ms=EVENT, eligible_symbols=self.symbols,
             evaluations=self.rows, opportunity_scores=scores,
