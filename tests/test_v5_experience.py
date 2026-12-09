@@ -14,10 +14,10 @@ from nbot.observation.v5_universe_capture import build_universe_snapshot
 
 def source_captures():
     return (
-        SourceCapture("v5_full_exchange_info", 600_000, 600_100),
-        SourceCapture("v5_full_ticker_24h", 600_110, 600_200),
-        SourceCapture("v5_full_book_ticker", 600_210, 600_300),
-        SourceCapture("v5_full_premium_index", 600_310, 600_400),
+        SourceCapture("v5_full_exchange_info", 15_300_400, 15_300_500),
+        SourceCapture("v5_full_ticker_24h", 15_300_510, 15_300_600),
+        SourceCapture("v5_full_book_ticker", 15_300_610, 15_300_700),
+        SourceCapture("v5_full_premium_index", 15_300_710, 15_300_800),
     )
 
 
