@@ -23,6 +23,7 @@ from .v5_paired_exits import (
     PairedEntry, PairedExitLab, PairedTick, persist_to_v5_ledger,
 )
 from .v5_selection import Instrument
+from .v5_replay_journal import V5ReplayJournal
 
 VERSION = "NBOT_V5_VIRTUAL_TRADE_BRIDGE_V1"
 ORDER_AUTHORITY = "NONE"
@@ -268,13 +269,18 @@ class V5VirtualTradeEngine:
         store: V5EvidenceStore,
         *,
         policy: VirtualEntryPolicy = VirtualEntryPolicy(),
+        replay_journal: V5ReplayJournal | None = None,
     ) -> None:
         if not isinstance(store, V5EvidenceStore):
             raise ValueError("V5_VIRTUAL_TRADE_LEDGER_REQUIRED")
         self.store = store
+        if replay_journal is not None and not isinstance(replay_journal, V5ReplayJournal):
+            raise ValueError("V5_VIRTUAL_REPLAY_JOURNAL_INVALID")
         self.policy = policy
+        self.replay_journal = replay_journal
         self.lab = PairedExitLab()
         self._active: dict[str, EntryAdmission] = {}
+        self._last_agg_ids: dict[str, int] = {}
         self._lock = threading.RLock()
         self._recovery_checked = False
 
@@ -295,19 +301,42 @@ class V5VirtualTradeEngine:
                     raise RuntimeError("V5_PARTIAL_PAIRED_OUTCOME_STATE_REQUIRES_REVIEW")
                 if _digest(row["payload"]) != row["entry_digest"]:
                     raise RuntimeError("V5_VIRTUAL_ENTRY_LEDGER_DIGEST_INVALID")
-                entry_data = row["payload"]["entry"]
-                entry = PairedEntry(**entry_data)
-                evidence_digest = _digest({
-                    "version": VERSION, "entry_digest": row["entry_digest"],
-                    "restart_at_ms": now_ms,
-                    "reason": "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
-                })
-                results = tuple(ArmResult(
-                    entry.decision_id, policy_id, "UNSCORABLE",
-                    "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
-                    None, None, 0.0, 0.0, -1, 0, evidence_digest, None,
-                ) for policy_id in EXIT_POLICIES)
-                persist_to_v5_ledger(self.store, results)
+                payload = row["payload"]
+                entry = PairedEntry(**payload["entry"])
+                if self.replay_journal is None:
+                    evidence_digest = _digest({
+                        "version": VERSION, "entry_digest": row["entry_digest"],
+                        "restart_at_ms": now_ms,
+                        "reason": "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
+                    })
+                    results = tuple(ArmResult(
+                        entry.decision_id, policy_id, "UNSCORABLE",
+                        "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
+                        None, None, 0.0, 0.0, -1, 0, evidence_digest, None,
+                    ) for policy_id in EXIT_POLICIES)
+                    persist_to_v5_ledger(self.store, results)
+                    recovered += 1
+                    continue
+                events = self.replay_journal.replay(entry.decision_id)
+                self.lab.add(entry)
+                last_agg_id = entry.anchor_agg_id
+                for event in events:
+                    if event["kind"] == "TICK":
+                        tick = PairedTick(**event["payload"])
+                        self.lab.ingest(tick)
+                        last_agg_id = tick.agg_id
+                    else:
+                        self.lab.invalidate_symbol(
+                            entry.symbol, reason=event["payload"]["reason"]
+                        )
+                self._last_agg_ids[entry.decision_id] = last_agg_id
+                self._active[entry.decision_id] = EntryAdmission(
+                    entry, payload["experience_decision_digest"],
+                    payload["instrument_digest"], payload["anchor_digest"],
+                    payload["market_refresh_digest"], payload["decision_as_of_ms"],
+                    payload["risk_budget_quote"], payload["risk_quote"],
+                    payload["admission_policy_id"], payload["admission_digest"],
+                )
                 recovered += 1
             self._recovery_checked = True
             return recovered
@@ -365,6 +394,7 @@ class V5VirtualTradeEngine:
             )
             self.lab.add(admission.entry)
             self._active[decision.decision_id] = admission
+            self._last_agg_ids[decision.decision_id] = admission.entry.anchor_agg_id
             return admission
 
     def ingest(self, tick: PairedTick) -> None:
@@ -374,14 +404,39 @@ class V5VirtualTradeEngine:
             if not isinstance(tick, PairedTick):
                 raise ValueError("V5_VIRTUAL_TICK_REQUIRED")
             if not _valid_digest(tick.source_digest):
-                self.lab.invalidate_symbol(tick.symbol, reason="FEED_UNCERTAIN")
+                self.invalidate_symbol(tick.symbol, reason="FEED_UNCERTAIN")
                 return
+            if self.replay_journal is not None:
+                for decision_id, admission in tuple(self._active.items()):
+                    if admission.entry.symbol != tick.symbol:
+                        continue
+                    expected = self._last_agg_ids[decision_id]
+                    try:
+                        self.replay_journal.append_tick(
+                            decision_id, tick, expected_previous_agg_id=expected
+                        )
+                    except ValueError:
+                        self.replay_journal.append_gap(
+                            decision_id, tick.symbol, at_ms=max(0, tick.trade_time_ms),
+                            reason="WSS_GAP",
+                        )
+                        self.lab.invalidate_symbol(tick.symbol, reason="WSS_GAP")
+                        continue
+                    if tick.agg_id <= expected:
+                        continue
+                    self._last_agg_ids[decision_id] = tick.agg_id
             self.lab.ingest(tick)
 
     def invalidate_symbol(self, symbol: str, *, reason: str) -> None:
         with self._lock:
             if not self._recovery_checked:
                 raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
+            if self.replay_journal is not None:
+                for decision_id, admission in tuple(self._active.items()):
+                    if admission.entry.symbol == symbol:
+                        self.replay_journal.append_gap(
+                            decision_id, symbol, at_ms=0, reason=reason
+                        )
             self.lab.invalidate_symbol(symbol, reason=reason)
 
     def finalize(
