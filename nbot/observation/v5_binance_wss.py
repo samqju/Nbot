@@ -169,6 +169,11 @@ class BinanceUsdMReplayFeed:
                             continue
                         if event is not None:
                             yield event
+                disconnected_at = time.time_ns() // 1_000_000
+                self.reset_quotes()
+                for symbol in self.symbols:
+                    yield FeedGap(symbol, disconnected_at, "WSS_DISCONNECTED")
+                await asyncio.sleep(self.reconnect_delay_seconds)
             except asyncio.CancelledError:
                 raise
             except Exception:
