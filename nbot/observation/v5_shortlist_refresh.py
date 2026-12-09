@@ -9,7 +9,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import hashlib
 import json
-from typing import Any, Iterable
+from typing import Any
+import math
 
 from .binance_public import BinanceUsdMPublicClient
 from .models import SourceCapture
@@ -29,7 +30,6 @@ def _digest(value: object) -> str:
 
 def _number(value: Any, *, positive: bool = False) -> float:
     number = float(value)
-    import math
     if not math.isfinite(number) or (positive and number <= 0):
         raise ValueError("V5_SHORTLIST_MARKET_NUMBER_INVALID")
     return number
@@ -95,7 +95,7 @@ def capture_shortlist_market_refresh(
     screen: PreliminaryScreenBatch,
     screen_finished_at_ms: int,
 ) -> ShortlistMarketRefresh:
-    """Refresh three market-context endpoints per shortlisted symbol, rate-limited."""
+    """Refresh three market-context endpoints then depth per shortlisted symbol."""
     if not isinstance(client, BinanceUsdMPublicClient):
         raise ValueError("V5_SHORTLIST_MARKET_PUBLIC_CLIENT_REQUIRED")
     if (not isinstance(screen, PreliminaryScreenBatch)
@@ -111,7 +111,10 @@ def capture_shortlist_market_refresh(
     if (abs(local_before - server_before) > client.config.max_server_clock_skew_ms
             or started < screen_finished_at_ms):
         raise ValueError("V5_SHORTLIST_MARKET_REFRESH_PRECEDES_SCREEN")
-    if len(screen.shortlist_symbols) > 20 or len(set(screen.shortlist_symbols)) != len(screen.shortlist_symbols):
+    if (len(screen.shortlist_symbols) > 20
+            or any(not isinstance(s, str) or not s or s != s.strip().upper()
+                   for s in screen.shortlist_symbols)
+            or len(set(screen.shortlist_symbols)) != len(screen.shortlist_symbols)):
         raise ValueError("V5_SHORTLIST_MARKET_SCOPE_INVALID")
 
     records: list[RefreshedMarketSymbol] = []
@@ -149,8 +152,15 @@ def capture_shortlist_market_refresh(
         except Exception as exc:
             reasons.append("PREMIUM_REFRESH_FAILED:" + type(exc).__name__ + ":" + str(exc))
         captures = (ticker_capture, book_capture, premium_capture)
+        expected_sources = (
+            "v5_shortlist_ticker_24h", "v5_shortlist_book_ticker",
+            "v5_shortlist_premium_index",
+        )
         if any(c is not None and c.started_at_ms < screen_finished_at_ms for c in captures):
             reasons.append("REFRESH_CAPTURE_PRECEDES_SCREEN")
+        if any(c is not None and c.source != expected
+               for c, expected in zip(captures, expected_sources)):
+            reasons.append("REFRESH_SOURCE_PROVENANCE_INVALID")
         depth = None
         decision_as_of_ms = None
         if all(c is not None for c in captures) and not reasons:
@@ -160,7 +170,8 @@ def capture_shortlist_market_refresh(
                     "v5_shortlist_depth", "/fapi/v1/depth",
                     {"symbol": symbol, "limit": 20},
                 )
-                if (depth_capture.started_at_ms < context_captured_at_ms
+                if (depth_capture.source != "v5_shortlist_depth"
+                        or depth_capture.started_at_ms < context_captured_at_ms
                         or depth_capture.started_at_ms < screen_finished_at_ms
                         or depth_capture.finished_at_ms < depth_capture.started_at_ms):
                     raise ValueError("V5_SHORTLIST_DEPTH_PRECEDES_OR_INVALID")
