@@ -285,7 +285,7 @@ class V5VirtualTradeEngine:
             if self._recovery_checked:
                 return 0
             recovered = 0
-            for row in self.store.entry_statuses():
+            for row in self.store.unresolved_entry_statuses():
                 if row["outcome_count"] == len(EXIT_POLICIES):
                     continue
                 if row["outcome_count"] != 0:
@@ -321,10 +321,11 @@ class V5VirtualTradeEngine:
         with self._lock:
             if not self._recovery_checked:
                 raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
+            if not isinstance(decision, DecisionRecord):
+                raise ValueError("V5_VIRTUAL_ENTRY_DECISION_REQUIRED")
             if len(self._active) >= MAX_CONCURRENT:
                 raise RuntimeError("V5_VIRTUAL_ACTIVE_CAPACITY_EXCEEDED")
-            if any(row["decision_id"] == decision.decision_id
-                   for row in self.store.entry_statuses()):
+            if self.store.has_entry(decision.decision_id):
                 raise ValueError("V5_VIRTUAL_DECISION_ALREADY_ENTERED")
             if any(a.entry.symbol == decision.symbol for a in self._active.values()):
                 raise ValueError("V5_VIRTUAL_SYMBOL_ALREADY_ACTIVE")
