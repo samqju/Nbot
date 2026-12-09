@@ -202,10 +202,11 @@ coverage. The following capture increment is also in that PR:
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
-- [ ] Run the full regression suite including the integrated shortlist refresh,
+- [x] Full repository regression including integrated shortlist refresh,
       immediate depth capture, final decision linkage and append-only refresh
-      persistence on the latest PR head. The previous latest-head run failed one
-      shortlist timestamp test; the test and implementation have since been updated.
+      persistence: **1,498 tests passed** on PR head
+      `51c3739bf579f02bd0359ff4a4655b19f02d9e27`
+      ([GitHub Actions run 48350557838](https://github.com/samqju/Nbot/actions/runs/48350557838)).
 
 This is an **opt-in, read-only capture-to-entry-decision foundation**, not yet
 a completed experience-collection system: it does not simulate trade paths,
