@@ -186,3 +186,11 @@ def consume_feed_event(engine, event: PairedTick | FeedGap) -> None:
         engine.invalidate_symbol(event.symbol, reason=event.reason, at_ms=event.at_ms)
     else:
         raise ValueError("V5_WSS_EVENT_TYPE_INVALID")
+
+
+async def run_engine_feed(engine, feed: BinanceUsdMReplayFeed) -> None:
+    """Explicitly run the read-only feed bridge until the caller cancels it."""
+    if not isinstance(feed, BinanceUsdMReplayFeed):
+        raise ValueError("V5_WSS_FEED_REQUIRED")
+    async for event in feed.events():
+        consume_feed_event(engine, event)
