@@ -9,7 +9,7 @@ from nbot.observation.binance_public import BinanceUsdMPublicClient
 from nbot.observation.models import SourceCapture
 from nbot.observation.v5_market_quality_capture import (
     DEFAULT_MAX_DEPTH_SYMBOLS, V5MarketQualityLedger,
-    capture_full_universe_quality, submit_order,
+    capture_depth_for_shortlist, capture_full_universe_quality, submit_order,
 )
 
 
@@ -129,6 +129,30 @@ class V5FullUniverseQualityCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaisesRegex(ValueError, "V5_DIRECTORY"):
                 V5MarketQualityLedger(Path(td) / "v4" / "quality.db")
+
+    def test_depth_shortlist_reuses_rules_and_is_captured_after_screen(self):
+        rules_only = self.run_capture(depth_symbols=())
+        timed = SourceCapture("v5_depth", 300_310, 300_320)
+        with patch.object(self.client, "_get_timed", return_value=(depth(), timed)) as request:
+            batch = capture_depth_for_shortlist(
+                self.client, instrument_batch=rules_only,
+                symbols=("BTCUSDT",), not_before_ms=300_300,
+            )
+        request.assert_called_once()
+        self.assertEqual(batch.requested_depth_symbols, ("BTCUSDT",))
+        by_symbol = {x.symbol: x for x in batch.coverage}
+        self.assertEqual(by_symbol["BTCUSDT"].depth_status, "CAPTURED")
+        self.assertEqual(by_symbol["ETHUSDT"].depth_status, "NOT_REQUESTED")
+        self.assertEqual({x.symbol for x in batch.instruments}, {"BTCUSDT", "ETHUSDT"})
+
+    def test_depth_shortlist_refuses_symbols_without_verified_instrument_rules(self):
+        rules_only = self.run_capture(info={"symbols": [instrument("BTCUSDT")]},
+                                      depth_symbols=())
+        with self.assertRaisesRegex(ValueError, "NOT_RULES_VERIFIED"):
+            capture_depth_for_shortlist(
+                self.client, instrument_batch=rules_only,
+                symbols=("ETHUSDT",), not_before_ms=300_300,
+            )
 
     def test_no_order_authority(self):
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
