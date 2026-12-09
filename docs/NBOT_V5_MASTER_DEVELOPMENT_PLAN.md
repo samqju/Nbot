@@ -161,7 +161,7 @@ coverage. The following capture increment is also in that PR:
       immutable scored/unscorable outcomes.
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
-- [ ] Run the complete repository CI suite and review all failures before merge.
+- [x] Run the complete repository regression suite on the latest PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)); earlier fixture failures were corrected before this green run.
 
 This is a **capture and inventory foundation**, not yet an operational
 full-universe scanner or a completed experience-collection system. It does not
