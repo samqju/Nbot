@@ -195,10 +195,24 @@ coverage. The following capture increment is also in that PR:
       remain explicit rejected records; incomplete candles remain unscorable.
       Only the direction that won the one-side-per-symbol shortlist can qualify.
       Refreshed context/depth is persisted in append-only V5 ledgers.
-- [ ] Build the actual decision-to-virtual-trade event/replay pipeline, including
-      open-position continuation, exit-path evidence, funding settlement and
-      immutable scored/unscorable trade outcomes. Current decision records are
-      entry qualification evidence only, not trade outcomes.
+- [x] Add qualified-decision virtual-entry admission requiring a fresh
+      externally supplied quote/trade anchor, instrument rules, explicit
+      virtual risk budget, side-correct bid/ask and quantity-step sizing.
+- [x] Persist immutable virtual-entry evidence bound to the experience decision,
+      instrument rules, quote/trade anchor, market-refresh digest and admission
+      policy. A symbol cannot hold duplicate active virtual entries.
+- [x] Connect admitted entries to the existing three-policy paired exit lab;
+      ingest caller-supplied chronological quote/trade ticks and require a
+      typed funding-coverage proof before scoring. Missing coverage is
+      UNSCORABLE, never zero funding.
+- [x] Persist all three exit-policy outcomes atomically. On restart, any
+      uncheckpointed entry is marked UNSCORABLE rather than silently resumed
+      from incomplete in-memory state.
+- [ ] Integrate the actual joint WSS quote/aggTrade feed and durable replay
+      checkpoints so open virtual positions can continue safely across restarts.
+      The current bridge consumes externally supplied events and is not a feed.
+- [ ] Connect funding event/range records to a verified funding-coverage proof
+      source; current typed proof is a fail-closed contract, not a collector bridge.
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
@@ -207,11 +221,15 @@ coverage. The following capture increment is also in that PR:
       persistence: **1,498 tests passed** on PR head
       `51c3739bf579f02bd0359ff4a4655b19f02d9e27`
       ([GitHub Actions run 48350557838](https://github.com/samqju/Nbot/actions/runs/48350557838)).
+- [ ] Full regression including the new virtual-entry bridge, immutable entry
+      ledger, atomic paired outcomes and restart fail-closed tests is running
+      on the latest PR head; do not claim it passed until complete.
 
-This is an **opt-in, read-only capture-to-entry-decision foundation**, not yet
-a completed experience-collection system: it does not simulate trade paths,
-settle funding, label outcomes or schedule itself. It does not change the
-deployed collector or any V3/V4 database.
+This is an **opt-in research capture and virtual-replay prototype**, not yet
+an unattended experience-collection system. It consumes externally supplied
+quote/trade events and funding proofs; the real WSS adapter, durable replay
+checkpoints, verified funding bridge, scheduler and operational recovery remain
+outstanding. It does not change the deployed collector or any V3/V4 database.
 
 ## Milestone register — start to finish
 
