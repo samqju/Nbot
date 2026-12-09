@@ -317,7 +317,7 @@ class V5VirtualTradeEngine:
                     persist_to_v5_ledger(self.store, results)
                     recovered += 1
                     continue
-                events = self.replay_journal.replay(entry.decision_id)
+                events = self.replay_journal.replay(\n                    entry.decision_id, anchor_agg_id=entry.anchor_agg_id\n                )
                 self.lab.add(entry)
                 last_agg_id = entry.anchor_agg_id
                 for event in events:
