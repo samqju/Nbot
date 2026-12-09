@@ -312,6 +312,63 @@ def capture_depth_for_shortlist(
     )
 
 
+def attach_shortlist_depths(
+    instrument_batch: FullUniverseQualityBatch,
+    refresh_batch: object,
+) -> FullUniverseQualityBatch:
+    """Bind per-symbol refreshed depth to the full-universe instrument coverage."""
+    if (not isinstance(instrument_batch, FullUniverseQualityBatch)
+            or instrument_batch.order_authority != ORDER_AUTHORITY
+            or getattr(refresh_batch, "order_authority", None) != ORDER_AUTHORITY
+            or getattr(refresh_batch, "event_open_ms", None) != instrument_batch.event_open_ms):
+        raise ValueError("V5_QUALITY_SHORTLIST_REFRESH_LINEAGE_INVALID")
+    records = tuple(getattr(refresh_batch, "records", ()))
+    requested = tuple(row.symbol for row in records)
+    if (len(requested) != len(set(requested))
+            or len(requested) > DEFAULT_MAX_DEPTH_SYMBOLS):
+        raise ValueError("V5_QUALITY_SHORTLIST_REFRESH_SCOPE_INVALID")
+    eligible = {row.symbol for row in instrument_batch.coverage}
+    if not set(requested).issubset(eligible):
+        raise ValueError("V5_QUALITY_SHORTLIST_REFRESH_OUTSIDE_UNIVERSE")
+    depths = {
+        row.symbol: row.depth for row in records
+        if getattr(row, "depth", None) is not None
+    }
+    errors = {
+        row.symbol: (row.reason or "SHORTLIST_REFRESH_OR_DEPTH_INCOMPLETE")
+        for row in records if getattr(row, "depth", None) is None
+    }
+    coverage = tuple(
+        SymbolQualityCoverage(
+            symbol=row.symbol,
+            instrument_status=row.instrument_status,
+            instrument_reason=row.instrument_reason,
+            instrument_digest=row.instrument_digest,
+            depth_status=("CAPTURED" if row.symbol in depths else
+                          "FAILED" if row.symbol in requested else "NOT_REQUESTED"),
+            depth_reason=errors.get(row.symbol),
+            depth_digest=depths[row.symbol].source_digest if row.symbol in depths else None,
+        )
+        for row in instrument_batch.coverage
+    )
+    depth_tuple = tuple(depths[s] for s in sorted(depths))
+    requested_final = tuple(sorted(requested))
+    digest = _digest({
+        "version": VERSION, "event": instrument_batch.event_open_ms,
+        "market_capture": instrument_batch.market_captured_at_ms,
+        "instrument_capture": asdict(instrument_batch.instrument_capture),
+        "instruments": [asdict(x) for x in instrument_batch.instruments],
+        "depths": [asdict(x) for x in depth_tuple],
+        "coverage": [asdict(x) for x in coverage],
+        "requested_depth_symbols": requested_final,
+    })
+    return FullUniverseQualityBatch(
+        instrument_batch.event_open_ms, instrument_batch.market_captured_at_ms,
+        instrument_batch.instrument_capture, instrument_batch.instruments,
+        depth_tuple, coverage, requested_final, digest,
+    )
+
+
 def submit_order(*_args: Any, **_kwargs: Any) -> None:
     raise RuntimeError("V5_MARKET_QUALITY_CAPTURE_HAS_NO_ORDER_AUTHORITY")
 
