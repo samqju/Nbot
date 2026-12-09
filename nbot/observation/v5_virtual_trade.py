@@ -362,6 +362,11 @@ class V5VirtualTradeEngine:
         with self._lock:
             if not self._recovery_checked:
                 raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
+            if not isinstance(tick, PairedTick):
+                raise ValueError("V5_VIRTUAL_TICK_REQUIRED")
+            if not _valid_digest(tick.source_digest):
+                self.lab.invalidate_symbol(tick.symbol, reason="FEED_UNCERTAIN")
+                return
             self.lab.ingest(tick)
 
     def invalidate_symbol(self, symbol: str, *, reason: str) -> None:
