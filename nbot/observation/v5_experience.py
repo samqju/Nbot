@@ -1,0 +1,457 @@
+"""V5 full-universe closed-candle acquisition and immutable experience ledger.
+
+Read-only public market data only. This module records complete and incomplete
+coverage per eligible contract, then creates two directional decision records
+per contract. Missing instrument/depth evidence is explicitly rejected by the
+existing frozen selector; missing candles are UNscorable, never silently
+omitted. No scheduling, private API, or order authority is exposed here.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Mapping
+
+from .binance_public import BinanceUsdMPublicClient
+from .models import Candle, SourceCapture
+from .v5_selection import Bar, Candidate, Observation, SelectionPolicy, evaluate
+from .v5_universe_capture import UniverseSnapshot, VERSION as UNIVERSE_VERSION
+
+VERSION = "NBOT_V5_FULL_CANDLE_EXPERIENCE_V1"
+ORDER_AUTHORITY = "NONE"
+INTERVAL_MS = 300_000
+LOOKBACK = 49
+
+
+def _digest(value: object) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class CandleCoverage:
+    symbol: str
+    status: str
+    reason: str | None
+    candles: tuple[Candle, ...]
+    digest: str
+
+
+@dataclass(frozen=True)
+class CandleBatch:
+    event_open_ms: int
+    universe_digest: str
+    started_at_ms: int
+    finished_at_ms: int
+    source_capture: SourceCapture
+    coverage: tuple[CandleCoverage, ...]
+    digest: str
+    version: str = VERSION
+    order_authority: str = ORDER_AUTHORITY
+
+    @property
+    def complete(self) -> bool:
+        return bool(self.coverage) and all(row.status == "COMPLETE" for row in self.coverage)
+
+    @property
+    def complete_symbols(self) -> tuple[str, ...]:
+        return tuple(row.symbol for row in self.coverage if row.status == "COMPLETE")
+
+    @property
+    def incomplete_symbols(self) -> tuple[str, ...]:
+        return tuple(row.symbol for row in self.coverage if row.status != "COMPLETE")
+
+
+@dataclass(frozen=True)
+class DecisionRecord:
+    decision_id: str
+    event_open_ms: int
+    symbol: str
+    side: str
+    status: str
+    reason: str
+    setup: str | None
+    regime: str
+    feature_digest: str
+    cost_r_estimate: float | None
+    initial_stop_price: float | None
+    selection_policy_id: str
+    universe_digest: str
+    candle_batch_digest: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class DecisionBatch:
+    event_open_ms: int
+    universe_digest: str
+    candle_batch_digest: str
+    policy_id: str
+    records: tuple[DecisionRecord, ...]
+    digest: str
+    order_authority: str = ORDER_AUTHORITY
+
+    @property
+    def qualified(self) -> tuple[DecisionRecord, ...]:
+        return tuple(row for row in self.records if row.status == "QUALIFIED")
+
+    @property
+    def rejected(self) -> tuple[DecisionRecord, ...]:
+        return tuple(row for row in self.records if row.status == "REJECTED")
+
+    @property
+    def unscorable(self) -> tuple[DecisionRecord, ...]:
+        return tuple(row for row in self.records if row.status == "UNSCORABLE")
+
+
+def build_candle_batch(
+    *,
+    universe: UniverseSnapshot,
+    started_at_ms: int,
+    finished_at_ms: int,
+    candles_by_symbol: Mapping[str, Mapping[int, Candle]],
+    errors_by_symbol: Mapping[str, str],
+) -> CandleBatch:
+    if not isinstance(universe, UniverseSnapshot) or universe.version != UNIVERSE_VERSION:
+        raise ValueError("V5_CANDLE_UNIVERSE_INVALID")
+    event = universe.event_open_ms
+    if (type(started_at_ms) is not int or type(finished_at_ms) is not int
+            or started_at_ms < event + INTERVAL_MS - 1
+            or finished_at_ms < started_at_ms):
+        raise ValueError("V5_CANDLE_CAPTURE_WINDOW_INVALID")
+    eligible = set(universe.eligible_symbols)
+    if set(candles_by_symbol) - eligible or set(errors_by_symbol) - eligible:
+        raise ValueError("V5_CANDLE_SYMBOL_OUTSIDE_UNIVERSE")
+    if set(candles_by_symbol) & set(errors_by_symbol):
+        raise ValueError("V5_CANDLE_SYMBOL_HAS_DATA_AND_ERROR")
+
+    first_open = event - (LOOKBACK - 1) * INTERVAL_MS
+    expected_times = tuple(first_open + i * INTERVAL_MS for i in range(LOOKBACK))
+    rows: list[CandleCoverage] = []
+    for symbol in sorted(eligible):
+        raw = candles_by_symbol.get(symbol)
+        error = errors_by_symbol.get(symbol)
+        if error:
+            if not isinstance(error, str) or not error.strip():
+                raise ValueError("V5_CANDLE_ERROR_REASON_INVALID")
+            status, reason, accepted = "INCOMPLETE", error[:1000], ()
+        elif raw is None:
+            status, reason, accepted = "INCOMPLETE", "CANDLE_HISTORY_NOT_RETURNED", ()
+        else:
+            accepted = tuple(raw.get(t) for t in expected_times)
+            if (len(raw) != LOOKBACK or any(not isinstance(c, Candle) for c in accepted)
+                    or any(c.symbol != symbol or c.open_time_ms != t
+                           for c, t in zip(accepted, expected_times))):
+                status, reason, accepted = "INCOMPLETE", "CANDLE_HISTORY_GAP_OR_INVALID", ()
+            elif any(c.close_time_ms > finished_at_ms for c in accepted):
+                status, reason, accepted = "INCOMPLETE", "CANDLE_NOT_CLOSED_AT_CAPTURE", ()
+            else:
+                status, reason = "COMPLETE", None
+        row_payload = {
+            "symbol": symbol, "status": status, "reason": reason,
+            "candles": [asdict(c) for c in accepted],
+        }
+        rows.append(CandleCoverage(symbol, status, reason, accepted, _digest(row_payload)))
+
+    source = SourceCapture("v5_full_universe_49_closed_5m_candles",
+                           started_at_ms, finished_at_ms)
+    payload = {
+        "version": VERSION, "event_open_ms": event,
+        "universe_digest": universe.digest,
+        "started_at_ms": started_at_ms, "finished_at_ms": finished_at_ms,
+        "source_capture": asdict(source),
+        "coverage": [asdict(row) for row in rows],
+    }
+    return CandleBatch(event, universe.digest, started_at_ms, finished_at_ms,
+                       source, tuple(rows), _digest(payload))
+
+
+def capture_full_universe_candles(
+    client: BinanceUsdMPublicClient, *, universe: UniverseSnapshot
+) -> CandleBatch:
+    """Fetch 49 closed 5m bars for every eligible contract using the shared
+    rate-limited public client. All missing symbols remain in the batch ledger.
+    """
+    if not isinstance(client, BinanceUsdMPublicClient):
+        raise ValueError("V5_CANDLE_PUBLIC_BINANCE_CLIENT_REQUIRED")
+    if not isinstance(universe, UniverseSnapshot):
+        raise ValueError("V5_CANDLE_UNIVERSE_INVALID")
+    local_before = client.local_time_ms()
+    server_before = client.server_time_ms()
+    if (abs(local_before - server_before) > client.config.max_server_clock_skew_ms
+            or server_before < universe.event_open_ms + INTERVAL_MS - 1):
+        raise ValueError("V5_CANDLE_CLOCK_OR_EVENT_NOT_READY")
+    first_open = universe.event_open_ms - (LOOKBACK - 1) * INTERVAL_MS
+    if first_open < 0:
+        raise ValueError("V5_CANDLE_HISTORY_START_INVALID")
+    candles, errors = client.historical_candles_for_symbols(
+        universe.eligible_symbols,
+        tuple(first_open + i * INTERVAL_MS for i in range(LOOKBACK)),
+    )
+    local_after = client.local_time_ms()
+    server_after = client.server_time_ms()
+    if (local_after < local_before or server_after < server_before
+            or abs(local_after - server_after) > client.config.max_server_clock_skew_ms
+            or server_after < universe.event_open_ms + INTERVAL_MS - 1):
+        raise ValueError("V5_CANDLE_CLOCK_CHANGED_DURING_CAPTURE")
+    return build_candle_batch(
+        universe=universe, started_at_ms=local_before,
+        finished_at_ms=max(local_after, server_after),
+        candles_by_symbol=candles, errors_by_symbol=errors,
+    )
+
+
+def build_decision_batch(
+    *,
+    universe: UniverseSnapshot,
+    candles: CandleBatch,
+    policy: SelectionPolicy = SelectionPolicy(),
+) -> DecisionBatch:
+    """Create exactly LONG+SHORT records for each eligible symbol.
+
+    The currently implemented selector requires point-in-time instrument rules
+    and depth. Until a full-universe source for those is available, it records
+    explicit REJECTED evidence instead of promoting incomplete candidates.
+    """
+    if (candles.universe_digest != universe.digest
+            or candles.event_open_ms != universe.event_open_ms):
+        raise ValueError("V5_DECISION_SOURCE_MISMATCH")
+    by_symbol = {row.symbol: row for row in candles.coverage}
+    market = {row.symbol: row for row in universe.records if row.eligible}
+    now_ms = max(universe.captured_at_ms, candles.finished_at_ms)
+    records: list[DecisionRecord] = []
+
+    for symbol in universe.eligible_symbols:
+        coverage = by_symbol[symbol]
+        instrument = market[symbol]
+        for side in ("LONG", "SHORT"):
+            if coverage.status != "COMPLETE":
+                decision_id = _digest([VERSION, universe.event_open_ms, symbol, side])[:32]
+                feature_digest = _digest([
+                    VERSION, "UNSCORABLE_CANDLES", universe.digest,
+                    candles.digest, symbol, side,
+                ])
+                candidate = None
+                status, reason, setup, regime = (
+                    "UNSCORABLE", coverage.reason or "CANDLE_HISTORY_INCOMPLETE",
+                    None, "UNKNOWN",
+                )
+                cost_r, stop = None, None
+            else:
+                bars = tuple(Bar(
+                    open_ms=c.open_time_ms, open=c.open_price, high=c.high_price,
+                    low=c.low_price, close=c.close_price, quote_volume=c.quote_volume,
+                ) for c in coverage.candles)
+                observation = Observation(
+                    symbol=symbol, event_open_ms=universe.event_open_ms,
+                    event_close_ms=universe.event_open_ms + INTERVAL_MS - 1,
+                    captured_at_ms=universe.captured_at_ms,
+                    bid=instrument.bid_price if instrument.bid_price is not None else 0.0,
+                    ask=instrument.ask_price if instrument.ask_price is not None else 0.0,
+                    quote_volume_24h_usd=(instrument.quote_volume_24h_usd
+                                          if instrument.quote_volume_24h_usd is not None else 0.0),
+                    funding_rate=instrument.funding_rate,
+                    selection_rank=universe.eligible_symbols.index(symbol) + 1,
+                    bars=bars, provenance_ok=True, instrument=None, depth=None,
+                )
+                candidate: Candidate = evaluate(observation, side, now_ms=now_ms, policy=policy)
+                status = "QUALIFIED" if candidate.qualified else "REJECTED"
+                reason, setup, regime = candidate.reason, candidate.setup, candidate.regime
+                decision_id, feature_digest = candidate.decision_id, candidate.feature_digest
+                cost_r, stop = candidate.cost_r_estimate, candidate.initial_stop_price
+
+            payload = {
+                "decision_id": decision_id, "event_open_ms": universe.event_open_ms,
+                "symbol": symbol, "side": side, "status": status, "reason": reason,
+                "setup": setup, "regime": regime, "feature_digest": feature_digest,
+                "cost_r_estimate": cost_r, "initial_stop_price": stop,
+                "selection_policy_id": policy.version,
+                "universe_digest": universe.digest, "candle_batch_digest": candles.digest,
+            }
+            records.append(DecisionRecord(
+                decision_id, universe.event_open_ms, symbol, side, status, reason,
+                setup, regime, feature_digest, cost_r, stop, policy.version,
+                universe.digest, candles.digest, _digest(payload),
+            ))
+
+    payload = {
+        "event_open_ms": universe.event_open_ms, "universe_digest": universe.digest,
+        "candle_batch_digest": candles.digest, "policy_id": policy.version,
+        "records": [asdict(x) for x in records],
+    }
+    return DecisionBatch(universe.event_open_ms, universe.digest, candles.digest,
+                         policy.version, tuple(records), _digest(payload))
+
+
+class V5ExperienceLedger:
+    """Append-only, V5-only storage for candle coverage and directional decisions."""
+
+    def __init__(self, path: str | Path = "data/observation/v5/experience.db"):
+        self.path = Path(path)
+        if self.path.resolve().parent.name.lower() != "v5":
+            raise ValueError("V5_EXPERIENCE_LEDGER_MUST_LIVE_IN_V5_DIRECTORY")
+
+    def _connect(self):
+        db = sqlite3.connect(str(self.path), timeout=30)
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=30000")
+        return db
+
+    def initialize(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS candle_batches(
+                    digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
+                    universe_digest TEXT NOT NULL, started_at_ms INTEGER NOT NULL,
+                    finished_at_ms INTEGER NOT NULL, complete INTEGER NOT NULL,
+                    expected_symbols INTEGER NOT NULL, complete_symbols INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS candle_coverage(
+                    batch_digest TEXT NOT NULL, symbol TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('COMPLETE','INCOMPLETE')),
+                    reason TEXT, digest TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,symbol),
+                    FOREIGN KEY(batch_digest) REFERENCES candle_batches(digest)
+                );
+                CREATE TABLE IF NOT EXISTS candle_rows(
+                    batch_digest TEXT NOT NULL, symbol TEXT NOT NULL,
+                    open_time_ms INTEGER NOT NULL, payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,symbol,open_time_ms),
+                    FOREIGN KEY(batch_digest,symbol)
+                      REFERENCES candle_coverage(batch_digest,symbol)
+                );
+                CREATE TABLE IF NOT EXISTS decision_batches(
+                    digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
+                    universe_digest TEXT NOT NULL, candle_batch_digest TEXT NOT NULL,
+                    policy_id TEXT NOT NULL, record_count INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS decision_records(
+                    batch_digest TEXT NOT NULL, decision_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL, side TEXT NOT NULL CHECK(side IN ('LONG','SHORT')),
+                    status TEXT NOT NULL CHECK(status IN ('QUALIFIED','REJECTED','UNSCORABLE')),
+                    digest TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,decision_id),
+                    FOREIGN KEY(batch_digest) REFERENCES decision_batches(digest)
+                );
+                CREATE TRIGGER IF NOT EXISTS candle_batches_no_update BEFORE UPDATE ON candle_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS candle_batches_no_delete BEFORE DELETE ON candle_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS candle_coverage_no_update BEFORE UPDATE ON candle_coverage
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS candle_coverage_no_delete BEFORE DELETE ON candle_coverage
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS candle_rows_no_update BEFORE UPDATE ON candle_rows
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS candle_rows_no_delete BEFORE DELETE ON candle_rows
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_batches_no_update BEFORE UPDATE ON decision_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_batches_no_delete BEFORE DELETE ON decision_batches
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_records_no_update BEFORE UPDATE ON decision_records
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_records_no_delete BEFORE DELETE ON decision_records
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+            """)
+
+    @staticmethod
+    def _insert_exact(db, table: str, columns: tuple[str, ...], values: tuple,
+                      where_columns: tuple[str, ...], where_values: tuple,
+                      expected_digest: str) -> None:
+        if table not in {"candle_batches","candle_coverage","candle_rows",
+                         "decision_batches","decision_records"}:
+            raise ValueError("V5_EXPERIENCE_TABLE_INVALID")
+        db.execute(
+            f"INSERT OR IGNORE INTO {table} ({','.join(columns)}) VALUES "
+            f"({','.join('?' for _ in columns)})", values,
+        )
+        where = " AND ".join(f"{name}=?" for name in where_columns)
+        row = db.execute(f"SELECT digest FROM {table} WHERE {where}", where_values).fetchone()
+        if row is not None and row[0] != expected_digest:
+            raise ValueError("V5_EXPERIENCE_ID_REUSED_WITH_DIFFERENT_PAYLOAD")
+
+    def record_candles(self, batch: CandleBatch) -> str:
+        if not isinstance(batch, CandleBatch) or batch.version != VERSION:
+            raise ValueError("V5_CANDLE_BATCH_INVALID")
+        summary = {
+            "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
+            "started_at_ms": batch.started_at_ms, "finished_at_ms": batch.finished_at_ms,
+            "source_capture": asdict(batch.source_capture), "digest": batch.digest,
+            "complete": batch.complete, "expected_symbols": len(batch.coverage),
+            "complete_symbols": len(batch.complete_symbols),
+        }
+        raw = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as db:
+            self._insert_exact(db, "candle_batches",
+                ("digest","event_open_ms","universe_digest","started_at_ms","finished_at_ms",
+                 "complete","expected_symbols","complete_symbols","payload_json"),
+                (batch.digest,batch.event_open_ms,batch.universe_digest,batch.started_at_ms,
+                 batch.finished_at_ms,int(batch.complete),len(batch.coverage),
+                 len(batch.complete_symbols),raw),
+                ("digest",),(batch.digest,),batch.digest)
+            for row in batch.coverage:
+                payload = json.dumps({
+                    "symbol": row.symbol, "status": row.status, "reason": row.reason,
+                    "digest": row.digest,
+                }, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                self._insert_exact(db,"candle_coverage",
+                    ("batch_digest","symbol","status","reason","digest","payload_json"),
+                    (batch.digest,row.symbol,row.status,row.reason,row.digest,payload),
+                    ("batch_digest","symbol"),(batch.digest,row.symbol),row.digest)
+                for candle in row.candles:
+                    candle_payload = json.dumps(asdict(candle),sort_keys=True,separators=(",",":"),allow_nan=False)
+                    candle_digest = _digest(candle_payload)
+                    self._insert_exact(db,"candle_rows",
+                        ("batch_digest","symbol","open_time_ms","payload_json"),
+                        (batch.digest,row.symbol,candle.open_time_ms,candle_payload),
+                        ("batch_digest","symbol","open_time_ms"),
+                        (batch.digest,row.symbol,candle.open_time_ms),candle_digest)
+        return batch.digest
+
+    def record_decisions(self, batch: DecisionBatch) -> str:
+        if not isinstance(batch, DecisionBatch):
+            raise ValueError("V5_DECISION_BATCH_INVALID")
+        summary = {
+            "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
+            "candle_batch_digest": batch.candle_batch_digest, "policy_id": batch.policy_id,
+            "digest": batch.digest, "record_count": len(batch.records),
+        }
+        raw = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        with self._connect() as db:
+            self._insert_exact(db,"decision_batches",
+                ("digest","event_open_ms","universe_digest","candle_batch_digest",
+                 "policy_id","record_count","payload_json"),
+                (batch.digest,batch.event_open_ms,batch.universe_digest,
+                 batch.candle_batch_digest,batch.policy_id,len(batch.records),raw),
+                ("digest",),(batch.digest,),batch.digest)
+            for row in batch.records:
+                payload = json.dumps(asdict(row),sort_keys=True,separators=(",",":"),allow_nan=False)
+                self._insert_exact(db,"decision_records",
+                    ("batch_digest","decision_id","symbol","side","status","digest","payload_json"),
+                    (batch.digest,row.decision_id,row.symbol,row.side,row.status,row.digest,payload),
+                    ("batch_digest","decision_id"),(batch.digest,row.decision_id),row.digest)
+        return batch.digest
+
+    def status(self) -> dict[str, int | str]:
+        if not self.path.is_file():
+            return {"version": VERSION, "candle_batches": 0, "candle_rows": 0,
+                    "decisions": 0, "order_authority": ORDER_AUTHORITY}
+        with self._connect() as db:
+            batches = db.execute("SELECT COUNT(*) FROM candle_batches").fetchone()[0]
+            candles = db.execute("SELECT COUNT(*) FROM candle_rows").fetchone()[0]
+            decisions = db.execute("SELECT COUNT(*) FROM decision_records").fetchone()[0]
+        return {"version": VERSION, "candle_batches": batches,
+                "candle_rows": candles, "decisions": decisions,
+                "order_authority": ORDER_AUTHORITY}
+
+
+def submit_order(*_args, **_kwargs):
+    raise RuntimeError("V5_EXPERIENCE_HAS_NO_ORDER_AUTHORITY")
