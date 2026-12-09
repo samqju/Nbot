@@ -36,7 +36,7 @@ class V5ReplayJournalTests(unittest.TestCase):
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
             self.assertEqual(journal.append_tick("d1", tick(), expected_previous_agg_id=9), 1)
-            self.assertEqual(journal.append_tick("d1", tick()), 1)
+            self.assertEqual(journal.append_tick("d1", tick(), expected_previous_agg_id=9), 1)
             with self.assertRaisesRegex(ValueError, "DIFFERENT_PAYLOAD"):
                 journal.append_tick("d1", PairedTick(
                     "BTCUSDT", 10, 1010, 1020, 101.0, 1000, 210,
