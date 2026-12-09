@@ -382,8 +382,8 @@ def persist_to_v5_ledger(store: object, results: tuple[ArmResult, ...]) -> None:
     """Idempotent append per policy, using V5's immutable ledger contract.
 
     Caller must initialize the ledger and first record the frozen decision.
-    A mid-write exception is retried using identical rows; this is NOT an
-    atomic cross-policy transaction, so never acknowledge before all succeed.
+    All three policy outcomes are committed in one SQLite transaction. The
+    caller acknowledges the in-memory completion only after that commit succeeds.
     """
     from .v5_foundation import V5EvidenceStore
     if (not isinstance(store, V5EvidenceStore) or len(results) != len(EXIT_POLICIES)
