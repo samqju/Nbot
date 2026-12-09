@@ -209,7 +209,7 @@ def capture_full_universe(
         raise ValueError("V5_UNIVERSE_CAPTURE_PROVENANCE_INVALID")
     start = min(x.started_at_ms for x in captures)
     finish = max(x.finished_at_ms for x in captures)
-    if start < event_open_ms + FIVE_MINUTES_MS or finish < start:
+    if start < event_open_ms + FIVE_MINUTES_MS - 1 or finish < start:
         raise ValueError("V5_UNIVERSE_CONTEXT_NOT_POST_CLOSE")
     return build_universe_snapshot(
         event_open_ms=event_open_ms, captured_at_ms=finish,
