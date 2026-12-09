@@ -21,8 +21,8 @@ class V5ReplayJournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
-            self.assertEqual(journal.append_tick("d1", tick(10)), 1)
-            self.assertEqual(journal.append_tick("d1", tick(11)), 2)
+            self.assertEqual(journal.append_tick("d1", tick(10), expected_previous_agg_id=9), 1)
+            self.assertEqual(journal.append_tick("d1", tick(11), expected_previous_agg_id=10), 2)
             self.assertEqual(journal.append_gap(
                 "d1", "BTCUSDT", at_ms=2000, reason="WSS_DISCONNECTED"
             ), 3)
@@ -35,7 +35,7 @@ class V5ReplayJournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
-            self.assertEqual(journal.append_tick("d1", tick()), 1)
+            self.assertEqual(journal.append_tick("d1", tick(), expected_previous_agg_id=9), 1)
             self.assertEqual(journal.append_tick("d1", tick()), 1)
             with self.assertRaisesRegex(ValueError, "DIFFERENT_PAYLOAD"):
                 journal.append_tick("d1", PairedTick(
