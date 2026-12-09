@@ -39,7 +39,8 @@ class BinanceUsdMReplayFeedTests(unittest.TestCase):
         gap = self.feed.decode_message(json.dumps(trade), receipt_time_ms=1110)
         self.assertEqual(gap, FeedGap("BTCUSDT", 1110, "QUOTE_GAP"))
 
-    def test_bad_quote_is_explicit_gap(self):
+    def test_bad_quote_is_explicit_gap_and_clears_previous_quote(self):
+        self.feed._quotes["BTCUSDT"] = object()
         book = {
             "stream": "btcusdt@bookTicker",
             "data": {"e": "bookTicker", "s": "BTCUSDT", "u": 55,
@@ -47,6 +48,7 @@ class BinanceUsdMReplayFeedTests(unittest.TestCase):
         }
         gap = self.feed.decode_message(json.dumps(book), receipt_time_ms=1010)
         self.assertEqual(gap.reason, "QUOTE_GAP")
+        self.assertNotIn("BTCUSDT", self.feed._quotes)
 
     def test_disconnect_reset_requires_new_quote(self):
         self.feed._quotes["BTCUSDT"] = object()
