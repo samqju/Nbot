@@ -129,17 +129,19 @@ def capture_full_universe_quality(
             or event_open_ms % 300_000 or type(market_captured_at_ms) is not int
             or market_captured_at_ms < event_open_ms + 300_000 - 1):
         raise ValueError("V5_MARKET_QUALITY_EVENT_WINDOW_INVALID")
-    eligible = tuple(sorted(set(eligible_symbols)))
-    requested = tuple(sorted(set(depth_symbols)))
-    if (not eligible or any(not isinstance(s, str) or not s or s != s.strip().upper()
-                             for s in eligible)
-            or len(eligible) != len(tuple(eligible_symbols))):
+    raw_eligible = tuple(eligible_symbols)
+    raw_requested = tuple(depth_symbols)
+    eligible = tuple(sorted(set(raw_eligible)))
+    requested = tuple(sorted(set(raw_requested)))
+    if (not eligible or len(eligible) != len(raw_eligible)
+            or any(not isinstance(s, str) or not s or s != s.strip().upper()
+                   for s in eligible)):
         raise ValueError("V5_MARKET_QUALITY_UNIVERSE_INVALID")
-    if (not requested or len(requested) > max_depth_symbols
-            or type(max_depth_symbols) is not int or max_depth_symbols <= 0
-            or not set(requested).issubset(eligible)):
-        if requested or max_depth_symbols <= 0:
-            raise ValueError("V5_MARKET_QUALITY_DEPTH_SCOPE_INVALID")
+    if (type(max_depth_symbols) is not int or max_depth_symbols <= 0
+            or len(requested) > max_depth_symbols
+            or not set(requested).issubset(eligible)
+            or len(requested) != len(raw_requested)):
+        raise ValueError("V5_MARKET_QUALITY_DEPTH_SCOPE_INVALID")
     if len(requested) > DEFAULT_MAX_DEPTH_SYMBOLS:
         raise ValueError("V5_MARKET_QUALITY_DEPTH_BURST_TOO_LARGE")
 
@@ -161,6 +163,8 @@ def capture_full_universe_quality(
         if not isinstance(row, dict):
             continue
         symbol = row.get("symbol")
+        if not isinstance(symbol, str):
+            continue
         if symbol in exchange_rows:
             duplicate_symbols.add(symbol)
         else:
