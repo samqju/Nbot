@@ -7,6 +7,7 @@ import unittest
 from nbot.observation.v5_universe_capture import (
     V5UniverseLedger, build_universe_snapshot, submit_order,
 )
+from nbot.observation.models import SourceCapture
 
 
 def instrument(symbol, status="TRADING", contract="PERPETUAL", quote="USDT"):
@@ -34,12 +35,22 @@ def payloads():
 
 
 class V5FullUniverseTests(unittest.TestCase):
+    @staticmethod
+    def sources():
+        return (
+            SourceCapture("v5_full_exchange_info", 600_000, 600_100),
+            SourceCapture("v5_full_ticker_24h", 600_110, 600_200),
+            SourceCapture("v5_full_book_ticker", 600_210, 600_300),
+            SourceCapture("v5_full_premium_index", 600_310, 600_400),
+        )
+
     def snapshot(self):
         info, ticker, book, premium = payloads()
         return build_universe_snapshot(
             event_open_ms=300_000, captured_at_ms=600_000,
             exchange_info=info, ticker_24h=ticker,
             book_ticker=book, premium_index=premium,
+            source_captures=self.sources(),
         )
 
     def test_inventory_does_not_truncate_and_preserves_gaps(self):
@@ -81,6 +92,7 @@ class V5FullUniverseTests(unittest.TestCase):
                 event_open_ms=300_000, captured_at_ms=600_000,
                 exchange_info=info, ticker_24h=ticker,
                 book_ticker=book, premium_index=premium,
+                source_captures=self.sources(),
             )
 
     def test_time_alignment_and_data_validation(self):
@@ -96,6 +108,7 @@ class V5FullUniverseTests(unittest.TestCase):
             event_open_ms=300_000, captured_at_ms=600_000,
             exchange_info=info, ticker_24h=ticker,
             book_ticker=book, premium_index=premium,
+            source_captures=self.sources(),
         )
         self.assertIn("BTCUSDT", snap.incomplete_symbols)
 
