@@ -47,7 +47,7 @@ class V5FullUniverseTests(unittest.TestCase):
     def snapshot(self):
         info, ticker, book, premium = payloads()
         return build_universe_snapshot(
-            event_open_ms=300_000, captured_at_ms=600_000,
+            event_open_ms=300_000, captured_at_ms=600_400,
             exchange_info=info, ticker_24h=ticker,
             book_ticker=book, premium_index=premium,
             source_captures=self.sources(),
@@ -89,7 +89,7 @@ class V5FullUniverseTests(unittest.TestCase):
         info["symbols"].append(instrument("BTCUSDT"))
         with self.assertRaisesRegex(ValueError, "DUPLICATE_SYMBOL"):
             build_universe_snapshot(
-                event_open_ms=300_000, captured_at_ms=600_000,
+                event_open_ms=300_000, captured_at_ms=600_400,
                 exchange_info=info, ticker_24h=ticker,
                 book_ticker=book, premium_index=premium,
                 source_captures=self.sources(),
@@ -99,13 +99,14 @@ class V5FullUniverseTests(unittest.TestCase):
         info, ticker, book, premium = payloads()
         with self.assertRaisesRegex(ValueError, "EVENT_OR_CAPTURE_TIME"):
             build_universe_snapshot(
-                event_open_ms=1, captured_at_ms=600_000,
+                event_open_ms=1, captured_at_ms=600_400,
                 exchange_info=info, ticker_24h=ticker,
                 book_ticker=book, premium_index=premium,
+                source_captures=self.sources(),
             )
         book[0]["askPrice"] = "NaN"
         snap = build_universe_snapshot(
-            event_open_ms=300_000, captured_at_ms=600_000,
+            event_open_ms=300_000, captured_at_ms=600_400,
             exchange_info=info, ticker_24h=ticker,
             book_ticker=book, premium_index=premium,
             source_captures=self.sources(),
