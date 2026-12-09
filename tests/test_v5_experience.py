@@ -39,7 +39,7 @@ def make_universe():
         for s in ("BTCUSDT","ETHUSDT")
     ]
     return build_universe_snapshot(
-        event_open_ms=15_000_000, captured_at_ms=15_300_400,
+        event_open_ms=15_000_000, captured_at_ms=15_300_800,
         exchange_info=info, ticker_24h=tickers, book_ticker=books,
         premium_index=premiums, source_captures=source_captures(),
     )
@@ -65,7 +65,7 @@ class V5ExperienceTests(unittest.TestCase):
             }
         }
         batch = build_candle_batch(
-            universe=universe, started_at_ms=15_300_400,
+            universe=universe, started_at_ms=15_300_800,
             finished_at_ms=15_301_000, candles_by_symbol=candles,
             errors_by_symbol={"ETHUSDT":"simulated temporary public endpoint failure"},
         )
@@ -86,7 +86,7 @@ class V5ExperienceTests(unittest.TestCase):
         first = universe.event_open_ms - (LOOKBACK-1)*300_000
         partial = {"BTCUSDT": {first: candle("BTCUSDT",first,100)}}
         batch = build_candle_batch(
-            universe=universe, started_at_ms=15_300_400,
+            universe=universe, started_at_ms=15_300_800,
             finished_at_ms=15_301_000, candles_by_symbol=partial,
             errors_by_symbol={},
         )
