@@ -234,6 +234,84 @@ def capture_full_universe_quality(
     )
 
 
+
+def capture_depth_for_shortlist(
+    client: BinanceUsdMPublicClient,
+    *,
+    instrument_batch: FullUniverseQualityBatch,
+    symbols: Iterable[str],
+    not_before_ms: int,
+    max_depth_symbols: int = DEFAULT_MAX_DEPTH_SYMBOLS,
+) -> FullUniverseQualityBatch:
+    """Capture fresh books after preliminary screening without refetching rules."""
+    if not isinstance(client, BinanceUsdMPublicClient):
+        raise ValueError("V5_MARKET_QUALITY_PUBLIC_CLIENT_REQUIRED")
+    if (not isinstance(instrument_batch, FullUniverseQualityBatch)
+            or instrument_batch.version != VERSION
+            or instrument_batch.order_authority != ORDER_AUTHORITY):
+        raise ValueError("V5_MARKET_QUALITY_INSTRUMENT_BATCH_INVALID")
+    raw = tuple(symbols)
+    requested = tuple(sorted(set(raw)))
+    if (type(not_before_ms) is not int
+            or not_before_ms < instrument_batch.market_captured_at_ms
+            or type(max_depth_symbols) is not int or max_depth_symbols <= 0
+            or len(requested) > min(max_depth_symbols, DEFAULT_MAX_DEPTH_SYMBOLS)
+            or len(requested) != len(raw)
+            or any(not isinstance(s, str) or not s or s != s.strip().upper()
+                   for s in raw)):
+        raise ValueError("V5_MARKET_QUALITY_DEPTH_SCOPE_INVALID")
+    eligible = {row.symbol for row in instrument_batch.coverage}
+    instruments = {row.symbol: row for row in instrument_batch.instruments}
+    if not set(requested).issubset(eligible) or not set(requested).issubset(instruments):
+        raise ValueError("V5_MARKET_QUALITY_DEPTH_SYMBOL_NOT_RULES_VERIFIED")
+
+    depths: dict[str, DepthSnapshot] = {}
+    errors: dict[str, str] = {}
+    for symbol in requested:
+        try:
+            body, timed = client._get_timed(
+                "v5_depth", "/fapi/v1/depth", {"symbol": symbol, "limit": 20}
+            )
+            if timed.started_at_ms < not_before_ms:
+                raise ValueError("DEPTH_CAPTURE_PRECEDES_SCREEN_COMPLETION")
+            if timed.finished_at_ms < timed.started_at_ms:
+                raise ValueError("DEPTH_CAPTURE_TIME_INVALID")
+            depths[symbol] = parse_depth(body, timed, symbol=symbol)
+        except Exception as exc:
+            errors[symbol] = f"{type(exc).__name__}:{exc}"
+
+    coverage = tuple(
+        SymbolQualityCoverage(
+            symbol=row.symbol,
+            instrument_status=row.instrument_status,
+            instrument_reason=row.instrument_reason,
+            instrument_digest=row.instrument_digest,
+            depth_status=("CAPTURED" if symbol in depths else
+                          "FAILED" if symbol in errors else "NOT_REQUESTED"),
+            depth_reason=errors.get(symbol),
+            depth_digest=depths[symbol].source_digest if symbol in depths else None,
+        )
+        for row in instrument_batch.coverage
+        for symbol in (row.symbol,)
+    )
+    depth_tuple = tuple(depths[s] for s in sorted(depths))
+    requested_final = tuple(sorted(requested))
+    digest = _digest({
+        "version": VERSION, "event": instrument_batch.event_open_ms,
+        "market_capture": instrument_batch.market_captured_at_ms,
+        "instrument_capture": asdict(instrument_batch.instrument_capture),
+        "instruments": [asdict(x) for x in instrument_batch.instruments],
+        "depths": [asdict(x) for x in depth_tuple],
+        "coverage": [asdict(x) for x in coverage],
+        "requested_depth_symbols": requested_final,
+    })
+    return FullUniverseQualityBatch(
+        instrument_batch.event_open_ms, instrument_batch.market_captured_at_ms,
+        instrument_batch.instrument_capture, instrument_batch.instruments,
+        depth_tuple, coverage, requested_final, digest,
+    )
+
+
 def submit_order(*_args: Any, **_kwargs: Any) -> None:
     raise RuntimeError("V5_MARKET_QUALITY_CAPTURE_HAS_NO_ORDER_AUTHORITY")
 
