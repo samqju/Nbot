@@ -156,7 +156,7 @@ class V5ReplayJournal:
             {"at_ms": at_ms, "reason": reason},
         )
 
-    def replay(self, decision_id: str) -> tuple[dict, ...]:
+    def replay(self, decision_id: str, *, anchor_agg_id: int | None = None) -> tuple[dict, ...]:
         """Return events only after verifying sequence, payload and hash chain."""
         if not decision_id:
             raise ValueError("V5_REPLAY_DECISION_ID_REQUIRED")
@@ -168,9 +168,11 @@ class V5ReplayJournal:
                 "FROM v5_replay_events WHERE decision_id=? ORDER BY sequence",
                 (decision_id,),
             ).fetchall()
+        if anchor_agg_id is not None and (type(anchor_agg_id) is not int or anchor_agg_id < 0):
+            raise ValueError("V5_REPLAY_ANCHOR_AGG_ID_INVALID")
         previous = GENESIS
         verified = []
-        last_agg_id = None
+        last_agg_id = anchor_agg_id
         last_kind = None
         for expected, row in enumerate(rows, start=1):
             sequence, kind, symbol, agg_id, raw, previous_digest, stored_digest = row
@@ -191,7 +193,7 @@ class V5ReplayJournal:
                 tick = PairedTick(**payload)
                 if (not _valid_digest(tick.source_digest) or tick.symbol != symbol
                         or tick.agg_id != agg_id
-                        or (last_kind == "TICK" and tick.agg_id != last_agg_id + 1)
+                        or (last_agg_id is not None and tick.agg_id != last_agg_id + 1)
                         or last_kind == "GAP"):
                     raise ValueError("V5_REPLAY_TICK_PROVENANCE_OR_SEQUENCE_INVALID")
                 last_agg_id, last_kind = tick.agg_id, "TICK"
