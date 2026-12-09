@@ -1,12 +1,15 @@
 """Tests for bounded full-universe V5 instrument and depth evidence."""
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from nbot.observation.binance_public import BinanceUsdMPublicClient
 from nbot.observation.models import SourceCapture
 from nbot.observation.v5_market_quality_capture import (
-    DEFAULT_MAX_DEPTH_SYMBOLS, capture_full_universe_quality,
-    submit_order,
+    DEFAULT_MAX_DEPTH_SYMBOLS, V5MarketQualityLedger,
+    capture_full_universe_quality, submit_order,
 )
 
 
@@ -105,6 +108,27 @@ class V5FullUniverseQualityCaptureTests(unittest.TestCase):
                     self.client, event_open_ms=0, market_captured_at_ms=300_000,
                     eligible_symbols=("BTCUSDT", "ETHUSDT"),
                 )
+
+    def test_append_only_quality_ledger_records_full_coverage_idempotently(self):
+        batch = self.run_capture()
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "v5" / "quality.db"
+            ledger = V5MarketQualityLedger(path)
+            ledger.initialize()
+            self.assertEqual(ledger.record(batch), batch.digest)
+            self.assertEqual(ledger.record(batch), batch.digest)
+            self.assertEqual(ledger.status()["batches"], 1)
+            self.assertEqual(ledger.status()["coverage_rows"], 2)
+            with sqlite3.connect(path) as db:
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "APPEND_ONLY"):
+                    db.execute("DELETE FROM quality_coverage")
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "APPEND_ONLY"):
+                    db.execute("UPDATE quality_batches SET instrument_complete=1")
+
+    def test_ledger_refuses_non_v5_directory(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, "V5_DIRECTORY"):
+                V5MarketQualityLedger(Path(td) / "v4" / "quality.db")
 
     def test_no_order_authority(self):
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
