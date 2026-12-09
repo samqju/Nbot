@@ -86,6 +86,20 @@ class V5ShortlistMarketRefreshTests(unittest.TestCase):
         self.assertEqual(result.incomplete_symbols, ("BTCUSDT",))
         self.assertIn("REFRESH_CAPTURE_PRECEDES_SCREEN", result.records[0].reason)
 
+    def test_depth_must_start_after_latest_refreshed_quote_source(self):
+        responses = self.payloads("BTCUSDT")
+        responses[-1] = (
+            {"lastUpdateId": 1, "bids": [["99.99", "2"]], "asks": [["100.01", "2"]]},
+            SourceCapture("v5_shortlist_depth", 300_339, 300_350),
+        )
+        with patch.object(self.client, "_get_timed", side_effect=responses):
+            result = capture_shortlist_market_refresh(
+                self.client, screen=screen(("BTCUSDT",)), screen_finished_at_ms=300_250,
+            )
+        self.assertEqual(result.incomplete_symbols, ("BTCUSDT",))
+        self.assertEqual(result.depth_complete_symbols, ())
+        self.assertIn("DEPTH_REFRESH_FAILED", result.records[0].reason)
+
     def test_no_order_authority(self):
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
             submit_order("BTCUSDT", "BUY")
