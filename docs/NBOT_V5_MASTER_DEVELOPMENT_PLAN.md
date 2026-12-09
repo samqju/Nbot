@@ -165,9 +165,19 @@ coverage. The following capture increment is also in that PR:
       does not schedule itself or connect to the deployed collector.
 - [x] Bind decision IDs to the universe and candle evidence digests; exact
       retries are idempotent and changed evidence creates a distinct batch.
-- [ ] Capture instrument rules and depth at full-universe scale with a bounded,
-      rate-budgeted acquisition strategy; the existing V5 quality bridge has a
-      100-symbol request cap and is not a whole-market solution.
+- [x] Capture instrument rules once for every eligible symbol from one
+      point-in-time exchangeInfo payload; retain per-symbol missing/invalid
+      rule reasons instead of silently dropping contracts.
+- [x] Add a bounded fresh-depth capture for a configurable shortlist (hard cap
+      20 per cycle), with explicit CAPTURED / FAILED / NOT_REQUESTED coverage.
+      This avoids exhausting the shared Binance request-weight budget and
+      prevents stale whole-market depth bursts from being treated as valid.
+      Depth remains a second-stage quality check, not a whole-market scan input.
+- [x] Persist quality batches and every symbol's rule/depth coverage in a
+      separate append-only V5 ledger with exact-retry idempotency and immutable
+      update/delete guards.
+- [ ] Connect this capture to the decision cycle after a separately validated
+      preliminary candidate shortlist exists; no automatic scheduler is added.
 - [ ] Persist the top-20 shortlist and all ranked/rejected outcomes once a
       separately versioned, tested ranking policy exists. The current selector
       is a qualification gate, not a cross-market profitability rank.
@@ -178,7 +188,7 @@ coverage. The following capture increment is also in that PR:
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
-- [ ] Run the full regression suite including the new V5 candle and experience-ledger tests on the current PR head.
+- [ ] Run the full regression suite including the new V5 market-quality capture and ledger tests on the latest PR head.
 
 This is a **capture and inventory foundation**, not yet an operational
 full-universe scanner or a completed experience-collection system. It does not
