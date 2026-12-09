@@ -1,0 +1,387 @@
+"""Explicit, research-only admission and replay bridge for qualified V5 decisions.
+
+The module consumes externally supplied, timestamped quote/trade anchors and
+PairedTick events. It does not connect to Binance, schedule work, or place orders.
+Uncheckpointed entries are marked unscorable on an explicit restart-recovery call.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
+from decimal import Decimal, ROUND_DOWN
+import hashlib
+import json
+import math
+import threading
+from typing import Iterable
+
+from .v5_accounting import FundingSettlement
+from .v5_experience import DecisionRecord
+from .v5_foundation import V5EvidenceStore
+from .v5_paired_exits import (
+    ArmResult, EXIT_POLICIES, HORIZON_MS, MAX_ANCHOR_AGE_MS,
+    MAX_CONCURRENT, MAX_QUOTE_AGE_MS, MAX_RECEIPT_DELAY_MS,
+    PairedEntry, PairedExitLab, PairedTick, persist_to_v5_ledger,
+)
+from .v5_selection import Instrument
+
+VERSION = "NBOT_V5_VIRTUAL_TRADE_BRIDGE_V1"
+ORDER_AUTHORITY = "NONE"
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")).hexdigest()
+
+
+def _valid_digest(value: object) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value.lower()))
+
+
+def _positive(value: object) -> bool:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(number) and number > 0
+
+
+@dataclass(frozen=True)
+class EntryAnchor:
+    symbol: str
+    quote_time_ms: int
+    quote_update_id: int
+    bid: float
+    ask: float
+    agg_id: int
+    trade_time_ms: int
+    trade_receipt_time_ms: int
+    trade_price: float
+    source_digest: str
+
+
+@dataclass(frozen=True)
+class VirtualEntryPolicy:
+    version: str = "V5_VIRTUAL_ENTRY_POLICY_V1"
+    max_decision_age_ms: int = 10_000
+    max_quote_age_ms: int = MAX_QUOTE_AGE_MS
+    max_anchor_age_ms: int = MAX_ANCHOR_AGE_MS
+    max_receipt_delay_ms: int = MAX_RECEIPT_DELAY_MS
+    max_instrument_age_ms: int = 86_400_000
+    max_relative_spread: float = 0.002
+    max_trade_quote_deviation_bps: float = 100.0
+    min_stop_ticks: int = 3
+    max_notional_quote: float | None = None
+
+    def __post_init__(self) -> None:
+        limits = (
+            self.max_decision_age_ms, self.max_quote_age_ms,
+            self.max_anchor_age_ms, self.max_receipt_delay_ms,
+            self.max_instrument_age_ms, self.min_stop_ticks,
+        )
+        if (not self.version or any(type(x) is not int or x <= 0 for x in limits)
+                or not _positive(self.max_relative_spread)
+                or not _positive(self.max_trade_quote_deviation_bps)
+                or (self.max_notional_quote is not None
+                    and not _positive(self.max_notional_quote))):
+            raise ValueError("V5_VIRTUAL_ENTRY_POLICY_INVALID")
+
+
+@dataclass(frozen=True)
+class FundingCoverageProof:
+    symbol: str
+    coverage_start_ms: int
+    coverage_end_ms: int
+    complete: bool
+    gaps: tuple[str, ...]
+    source_digest: str
+
+
+@dataclass(frozen=True)
+class EntryAdmission:
+    entry: PairedEntry
+    decision_digest: str
+    instrument_digest: str
+    anchor_digest: str
+    market_refresh_digest: str
+    decision_as_of_ms: int
+    risk_budget_quote: float
+    risk_quote: float
+    policy_id: str
+    digest: str
+    order_authority: str = ORDER_AUTHORITY
+
+
+def build_virtual_entry(
+    decision: DecisionRecord,
+    instrument: Instrument,
+    anchor: EntryAnchor,
+    *,
+    now_ms: int,
+    decision_as_of_ms: int,
+    market_refresh_digest: str,
+    risk_budget_quote: float,
+    policy: VirtualEntryPolicy = VirtualEntryPolicy(),
+) -> EntryAdmission:
+    """Build a virtual entry only from a qualified decision and fresh WSS anchor."""
+    if (not isinstance(decision, DecisionRecord) or decision.status != "QUALIFIED"
+            or not decision.setup or not decision.initial_stop_price
+            or not _valid_digest(decision.digest)
+            or not isinstance(instrument, Instrument)
+            or not isinstance(anchor, EntryAnchor)):
+        raise ValueError("V5_VIRTUAL_ENTRY_DECISION_OR_EVIDENCE_INVALID")
+    if (type(now_ms) is not int or type(decision_as_of_ms) is not int
+            or now_ms < decision_as_of_ms
+            or decision_as_of_ms < decision.event_open_ms + 300_000
+            or now_ms - decision_as_of_ms > policy.max_decision_age_ms):
+        raise ValueError("V5_VIRTUAL_ENTRY_DECISION_STALE")
+    if (not _valid_digest(instrument.source_digest)
+            or not _valid_digest(anchor.source_digest)
+            or not _valid_digest(market_refresh_digest)):
+        raise ValueError("V5_VIRTUAL_ENTRY_SOURCE_DIGEST_INVALID")
+    if (instrument.symbol != decision.symbol or anchor.symbol != decision.symbol
+            or not instrument.trading
+            or type(instrument.captured_at_ms) is not int
+            or instrument.captured_at_ms > now_ms
+            or now_ms - instrument.captured_at_ms > policy.max_instrument_age_ms):
+        raise ValueError("V5_VIRTUAL_ENTRY_INSTRUMENT_OR_SYMBOL_INVALID")
+    if (any(type(x) is not int for x in (
+            anchor.quote_time_ms, anchor.quote_update_id, anchor.agg_id,
+            anchor.trade_time_ms, anchor.trade_receipt_time_ms))
+            or anchor.quote_update_id <= 0 or anchor.agg_id < 0
+            or anchor.quote_time_ms < decision_as_of_ms
+            or anchor.trade_time_ms < decision_as_of_ms
+            or anchor.quote_time_ms > now_ms or anchor.trade_time_ms > now_ms
+            or anchor.trade_receipt_time_ms < anchor.trade_time_ms
+            or anchor.trade_receipt_time_ms > now_ms
+            or now_ms - anchor.quote_time_ms > policy.max_quote_age_ms
+            or now_ms - anchor.trade_time_ms > policy.max_anchor_age_ms
+            or anchor.trade_receipt_time_ms - anchor.trade_time_ms
+                > policy.max_receipt_delay_ms):
+        raise ValueError("V5_VIRTUAL_ENTRY_ANCHOR_STALE_OR_OUT_OF_ORDER")
+    if (not all(_positive(x) for x in (
+            anchor.bid, anchor.ask, anchor.trade_price, risk_budget_quote,
+            instrument.tick_size, instrument.quantity_step, instrument.min_notional,
+            decision.initial_stop_price))
+            or anchor.ask <= anchor.bid
+            or not math.isfinite(float(risk_budget_quote))):
+        raise ValueError("V5_VIRTUAL_ENTRY_PRICE_OR_SIZE_INVALID")
+
+    mid = (anchor.bid + anchor.ask) / 2.0
+    spread = (anchor.ask - anchor.bid) / mid
+    trade_deviation_bps = abs(anchor.trade_price - mid) / mid * 10_000
+    if (spread > policy.max_relative_spread
+            or trade_deviation_bps > policy.max_trade_quote_deviation_bps):
+        raise ValueError("V5_VIRTUAL_ENTRY_MARKET_QUALITY_FAILED")
+
+    entry_price = anchor.ask if decision.side == "LONG" else anchor.bid
+    stop = float(decision.initial_stop_price)
+    if ((decision.side == "LONG" and stop >= entry_price)
+            or (decision.side == "SHORT" and stop <= entry_price)):
+        raise ValueError("V5_VIRTUAL_ENTRY_STOP_SIDE_INVALID")
+    one_r_price = abs(entry_price - stop)
+    if one_r_price < policy.min_stop_ticks * instrument.tick_size:
+        raise ValueError("V5_VIRTUAL_ENTRY_STOP_TOO_CLOSE")
+
+    step = Decimal(str(instrument.quantity_step))
+    raw_qty = Decimal(str(risk_budget_quote)) / Decimal(str(one_r_price))
+    qty_steps = (raw_qty / step).to_integral_value(rounding=ROUND_DOWN)
+    qty = qty_steps * step
+    if instrument.max_qty is not None:
+        max_steps = (Decimal(str(instrument.max_qty)) / step).to_integral_value(
+            rounding=ROUND_DOWN
+        )
+        qty = min(qty, max_steps * step)
+    quantity = float(qty)
+    if (not _positive(quantity) or quantity < instrument.min_qty
+            or (instrument.max_qty is not None and quantity > instrument.max_qty)):
+        raise ValueError("V5_VIRTUAL_ENTRY_QUANTITY_OUT_OF_RULES")
+    notional = quantity * entry_price
+    risk_quote = quantity * one_r_price
+    if (notional < instrument.min_notional
+            or (policy.max_notional_quote is not None
+                and notional > policy.max_notional_quote)
+            or risk_quote > float(risk_budget_quote) + 1e-9):
+        raise ValueError("V5_VIRTUAL_ENTRY_NOTIONAL_OR_RISK_LIMIT")
+
+    entry = PairedEntry(
+        decision_id=decision.decision_id, symbol=decision.symbol, side=decision.side,
+        entry_time_ms=now_ms, entry_bid=float(anchor.bid), entry_ask=float(anchor.ask),
+        entry_quote_time_ms=anchor.quote_time_ms, quantity=quantity,
+        initial_stop_price=stop, anchor_agg_id=anchor.agg_id,
+        anchor_trade_time_ms=anchor.trade_time_ms, horizon_ms=HORIZON_MS,
+        anchor_quote_update_id=anchor.quote_update_id,
+    )
+    payload = {
+        "version": VERSION, "decision": decision.digest,
+        "instrument": instrument.source_digest, "anchor": asdict(anchor),
+        "market_refresh": market_refresh_digest, "decision_as_of_ms": decision_as_of_ms,
+        "risk_budget_quote": float(risk_budget_quote), "risk_quote": risk_quote,
+        "policy": asdict(policy), "entry": asdict(entry),
+    }
+    return EntryAdmission(
+        entry, decision.digest, instrument.source_digest, anchor.source_digest,
+        market_refresh_digest, decision_as_of_ms, float(risk_budget_quote),
+        risk_quote, policy.version, _digest(payload),
+    )
+
+
+class V5VirtualTradeEngine:
+    """Explicit bounded wrapper around the existing three-policy paired replay lab."""
+
+    def __init__(
+        self,
+        store: V5EvidenceStore,
+        *,
+        policy: VirtualEntryPolicy = VirtualEntryPolicy(),
+    ) -> None:
+        if not isinstance(store, V5EvidenceStore):
+            raise ValueError("V5_VIRTUAL_TRADE_LEDGER_REQUIRED")
+        self.store = store
+        self.policy = policy
+        self.lab = PairedExitLab()
+        self._active: dict[str, EntryAdmission] = {}
+        self._lock = threading.RLock()
+        self._recovery_checked = False
+
+    def recover_after_restart(self, *, now_ms: int) -> int:
+        """Fail closed: uncheckpointed entries become unscorable, never disappear."""
+        if type(now_ms) is not int or now_ms < 0:
+            raise ValueError("V5_VIRTUAL_RECOVERY_TIME_INVALID")
+        with self._lock:
+            if self._recovery_checked:
+                return 0
+            recovered = 0
+            for row in self.store.entry_statuses():
+                if row["outcome_count"] == len(EXIT_POLICIES):
+                    continue
+                if row["outcome_count"] != 0:
+                    raise RuntimeError("V5_PARTIAL_PAIRED_OUTCOME_STATE_REQUIRES_REVIEW")
+                entry_data = row["payload"]["entry"]
+                entry = PairedEntry(**entry_data)
+                evidence_digest = _digest({
+                    "version": VERSION, "entry_digest": row["entry_digest"],
+                    "restart_at_ms": now_ms,
+                    "reason": "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
+                })
+                results = tuple(ArmResult(
+                    entry.decision_id, policy_id, "UNSCORABLE",
+                    "PROCESS_RESTART_NO_DURABLE_CHECKPOINT",
+                    None, None, 0.0, 0.0, -1, 0, evidence_digest, None,
+                ) for policy_id in EXIT_POLICIES)
+                persist_to_v5_ledger(self.store, results)
+                recovered += 1
+            self._recovery_checked = True
+            return recovered
+
+    def admit(
+        self,
+        decision: DecisionRecord,
+        instrument: Instrument,
+        anchor: EntryAnchor,
+        *,
+        now_ms: int,
+        decision_as_of_ms: int,
+        market_refresh_digest: str,
+        risk_budget_quote: float,
+    ) -> EntryAdmission:
+        with self._lock:
+            if not self._recovery_checked:
+                raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
+            if len(self._active) >= MAX_CONCURRENT:
+                raise RuntimeError("V5_VIRTUAL_ACTIVE_CAPACITY_EXCEEDED")
+            if any(a.entry.symbol == decision.symbol for a in self._active.values()):
+                raise ValueError("V5_VIRTUAL_SYMBOL_ALREADY_ACTIVE")
+            admission = build_virtual_entry(
+                decision, instrument, anchor, now_ms=now_ms,
+                decision_as_of_ms=decision_as_of_ms,
+                market_refresh_digest=market_refresh_digest,
+                risk_budget_quote=risk_budget_quote, policy=self.policy,
+            )
+            stored_decision_digest = self.store.record_decision(
+                decision_id=decision.decision_id, event_open_ms=decision.event_open_ms,
+                symbol=decision.symbol, side=decision.side, setup_id=decision.setup,
+                qualified=True, reason=decision.reason,
+                feature_digest=decision.feature_digest,
+                selection_policy_id=decision.selection_policy_id,
+            )
+            self.store.record_entry(
+                entry=admission.entry, decision_digest=stored_decision_digest,
+                experience_decision_digest=decision.digest,
+                instrument_digest=admission.instrument_digest,
+                anchor_digest=admission.anchor_digest,
+                market_refresh_digest=admission.market_refresh_digest,
+                decision_as_of_ms=admission.decision_as_of_ms,
+                admission_digest=admission.digest,
+                admission_policy_id=admission.policy_id,
+            )
+            self.lab.add(admission.entry)
+            self._active[decision.decision_id] = admission
+            return admission
+
+    def ingest(self, tick: PairedTick) -> None:
+        with self._lock:
+            if not self._recovery_checked:
+                raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
+            self.lab.ingest(tick)
+
+    def invalidate_symbol(self, symbol: str, *, reason: str) -> None:
+        with self._lock:
+            self.lab.invalidate_symbol(symbol, reason=reason)
+
+    def finalize(
+        self,
+        decision_id: str,
+        *,
+        now_ms: int,
+        funding_events: Iterable[FundingSettlement],
+        funding_proof: FundingCoverageProof,
+    ) -> tuple[ArmResult, ...] | None:
+        if not isinstance(funding_proof, FundingCoverageProof):
+            raise ValueError("V5_FUNDING_COVERAGE_PROOF_REQUIRED")
+        with self._lock:
+            admission = self._active.get(decision_id)
+            if admission is None:
+                raise ValueError("V5_VIRTUAL_ENTRY_NOT_ACTIVE")
+            entry = admission.entry
+            proof_valid = (
+                funding_proof.symbol == entry.symbol
+                and funding_proof.complete is True
+                and not funding_proof.gaps
+                and funding_proof.coverage_start_ms <= entry.entry_time_ms
+                and funding_proof.coverage_end_ms >= entry.entry_time_ms + HORIZON_MS
+                and _valid_digest(funding_proof.source_digest)
+                and now_ms >= funding_proof.coverage_end_ms
+            )
+            rows = self.lab.finalize(
+                decision_id, now_ms=now_ms, funding_events=tuple(funding_events),
+                funding_coverage_confirmed=proof_valid,
+            )
+            if rows is None:
+                return None
+            evidence_digest = _digest({
+                "path_digest": rows[0].evidence_digest,
+                "funding_proof": asdict(funding_proof),
+                "coverage_accepted": proof_valid,
+            })
+            bound_rows = tuple(replace(row, evidence_digest=evidence_digest) for row in rows)
+            persist_to_v5_ledger(self.store, bound_rows)
+            self.lab.acknowledge_persisted(decision_id)
+            del self._active[decision_id]
+            return bound_rows
+
+    @property
+    def active_count(self) -> int:
+        return self.lab.active_count
+
+    @property
+    def pending_persistence(self) -> int:
+        return self.lab.pending_persistence
+
+    def submit_order(self, *_args, **_kwargs):
+        raise RuntimeError("V5_VIRTUAL_TRADE_HAS_NO_ORDER_AUTHORITY")
+
+
+def submit_order(*_args, **_kwargs):
+    raise RuntimeError("V5_VIRTUAL_TRADE_HAS_NO_ORDER_AUTHORITY")
