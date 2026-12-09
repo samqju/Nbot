@@ -126,10 +126,12 @@ class V5VirtualTradeTests(unittest.TestCase):
             engine.ingest(PairedTick(
                 "BTCUSDT", 101, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
                 102.02, ENTRY_TIME + 900, 201, 102.01, 102.03,
+                source_digest="1" * 64,
             ))
             engine.ingest(PairedTick(
                 "BTCUSDT", 102, deadline, deadline + 20,
                 101.41, deadline - 50, 202, 101.40, 101.42,
+                source_digest="2" * 64,
             ))
             rows = engine.finalize(
                 "d1", now_ms=deadline + 100, funding_events=(),
@@ -167,6 +169,7 @@ class V5VirtualTradeTests(unittest.TestCase):
             engine.ingest(PairedTick(
                 "BTCUSDT", 101, deadline, deadline + 20,
                 100.40, deadline - 50, 201, 100.39, 100.41,
+                source_digest="3" * 64,
             ))
             rows = engine.finalize(
                 "d1", now_ms=deadline + 100, funding_events=(),
