@@ -394,14 +394,7 @@ def persist_to_v5_ledger(store: object, results: tuple[ArmResult, ...]) -> None:
                    or (r.status == "SCORED") != (r.accounting is not None)
                    for r in results)):
         raise ValueError("V5_PAIRED_PERSISTENCE_CONTRACT_INVALID")
-    for result in results:
-        store.record_outcome(
-            decision_id=result.decision_id,
-            exit_policy_id=result.policy_id,
-            evidence_digest=result.evidence_digest,
-            result=result.accounting,
-            unscorable_reason=result.reason if result.status == "UNSCORABLE" else None,
-        )
+    store.record_outcomes_batch(results)
 
 
 def submit_order(*_args, **_kwargs):
