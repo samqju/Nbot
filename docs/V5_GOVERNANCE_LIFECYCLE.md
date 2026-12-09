@@ -43,7 +43,7 @@ Initial safe policy: rescan the entire eligible universe on each completed obser
 
 ## Implementation status
 
-The existing V5 selector and immutable evidence store are research prototypes. The selector documentation states that it does not provide a scheduled full-universe capture service, persistent quality-snapshot ledger, portfolio correlation control, funding settlement bridge, or complete trade replay. This branch adds a standalone governance state machine and tests; it does not wire it to the existing collector, trainer, paper engine or Execution process.
+The existing V5 selector and immutable evidence store are research prototypes. This branch now adds a read-only full exchange-contract inventory capture and append-only V5 universe ledger for exchangeInfo, 24-hour ticker, book ticker and premium-index context. It records non-eligible contracts and eligible symbols with missing data instead of silently dropping them. The capture is not yet connected to closed-candle acquisition, directional evaluation, full-depth quality capture, persistent candidate decisions, virtual trade replay, or a scheduler. It does not wire into the existing collector, trainer, paper engine or Execution process.
 
 ## Acceptance before any operational cutover
 
