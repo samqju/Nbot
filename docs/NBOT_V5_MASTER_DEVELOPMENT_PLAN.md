@@ -188,7 +188,7 @@ coverage. The following capture increment is also in that PR:
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
-- [ ] Run the full regression suite including the new V5 market-quality capture and ledger tests on the latest PR head.
+- [ ] Run the full regression suite including the new V5 market-quality capture and ledger tests on the latest PR head; the previous 1,470-test green run predates this increment.
 
 This is a **capture and inventory foundation**, not yet an operational
 full-universe scanner or a completed experience-collection system. It does not
