@@ -406,6 +406,7 @@ class V5VirtualTradeEngine:
             if not _valid_digest(tick.source_digest):
                 self.invalidate_symbol(tick.symbol, reason="FEED_UNCERTAIN")
                 return
+            apply_tick = True
             if self.replay_journal is not None:
                 for decision_id, admission in tuple(self._active.items()):
                     if admission.entry.symbol != tick.symbol:
@@ -421,11 +422,14 @@ class V5VirtualTradeEngine:
                             reason="WSS_GAP",
                         )
                         self.lab.invalidate_symbol(tick.symbol, reason="WSS_GAP")
+                        apply_tick = False
                         continue
                     if tick.agg_id <= expected:
+                        apply_tick = False
                         continue
                     self._last_agg_ids[decision_id] = tick.agg_id
-            self.lab.ingest(tick)
+            if apply_tick:
+                self.lab.ingest(tick)
 
     def invalidate_symbol(self, symbol: str, *, reason: str, at_ms: int | None = None) -> None:
         with self._lock:
