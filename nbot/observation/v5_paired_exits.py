@@ -55,6 +55,7 @@ class PairedEntry:
     anchor_agg_id: int
     anchor_trade_time_ms: int
     horizon_ms: int = HORIZON_MS
+    anchor_quote_update_id: int = 0
 
     def __post_init__(self) -> None:
         if (not self.decision_id or not self.symbol
@@ -170,6 +171,10 @@ class _Path:
     def __post_init__(self) -> None:
         self.last_agg_id = self.entry.anchor_agg_id
         self.last_trade_time_ms = self.entry.anchor_trade_time_ms
+        self.last_quote_update_id = (
+            self.entry.anchor_quote_update_id
+            if self.entry.anchor_quote_update_id > 0 else None
+        )
         self.digest.update(_encode({"v": VERSION, "entry": asdict(self.entry)}))
 
     @property
