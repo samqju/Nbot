@@ -26,6 +26,7 @@ from .v5_selection import Instrument
 
 VERSION = "NBOT_V5_VIRTUAL_TRADE_BRIDGE_V1"
 ORDER_AUTHORITY = "NONE"
+MAX_VIRTUAL_ENTRIES_PER_EVENT = 20
 
 
 def _digest(value: object) -> str:
@@ -325,6 +326,10 @@ class V5VirtualTradeEngine:
                 raise ValueError("V5_VIRTUAL_ENTRY_DECISION_REQUIRED")
             if len(self._active) >= MAX_CONCURRENT:
                 raise RuntimeError("V5_VIRTUAL_ACTIVE_CAPACITY_EXCEEDED")
+            if self.store.entry_count_for_event(decision.event_open_ms) >= MAX_VIRTUAL_ENTRIES_PER_EVENT:
+                raise RuntimeError("V5_VIRTUAL_EVENT_ENTRY_CAPACITY_EXCEEDED")
+            if self.store.has_symbol_entry_for_event(decision.symbol, decision.event_open_ms):
+                raise ValueError("V5_VIRTUAL_SYMBOL_ALREADY_ENTERED_FOR_EVENT")
             if self.store.has_entry(decision.decision_id):
                 raise ValueError("V5_VIRTUAL_DECISION_ALREADY_ENTERED")
             if any(a.entry.symbol == decision.symbol for a in self._active.values()):
