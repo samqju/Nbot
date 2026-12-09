@@ -149,19 +149,32 @@ coverage. The following capture increment is also in that PR:
       update/delete guards.
 - [x] Add fixture tests for completeness, exclusions, data gaps, duplicate
       contracts, timestamp alignment, ledger immutability and no order authority.
-- [ ] Connect the captured eligible universe to closed-candle acquisition and
-      V5 directional evaluation for every eligible symbol and both sides.
-- [ ] Capture depth/instrument rules at full-universe scale with a bounded,
+- [x] Add a bounded, shared-rate-limiter closed-candle acquisition adapter:
+      request the 49 completed 5-minute bars needed by the frozen V5 selector
+      for every eligible symbol; persist explicit per-symbol success/failure.
+- [x] Add an append-only V5 experience ledger for candle batches, per-symbol
+      coverage, individual candle rows and directional decisions.
+- [x] Generate one LONG and one SHORT decision record for every eligible
+      symbol. Incomplete candle histories are UNscorable; complete histories
+      are evaluated by the existing frozen selector. Missing instrument rules
+      and depth remain explicit rejection reasons, so no incomplete candidate
+      can qualify.
+- [x] Bind decision IDs to the universe and candle evidence digests; exact
+      retries are idempotent and changed evidence creates a distinct batch.
+- [ ] Capture instrument rules and depth at full-universe scale with a bounded,
       rate-budgeted acquisition strategy; the existing V5 quality bridge has a
       100-symbol request cap and is not a whole-market solution.
-- [ ] Persist each cycle's full candidate/rejection/selection rows and join
-      them to the universe snapshot digest.
+- [ ] Persist the top-20 shortlist and all ranked/rejected outcomes once a
+      separately versioned, tested ranking policy exists. The current selector
+      is a qualification gate, not a cross-market profitability rank.
 - [ ] Build the actual decision-to-virtual-trade event/replay pipeline, including
       open-position continuation, exit-path evidence, funding settlement and
-      immutable scored/unscorable outcomes.
+      immutable scored/unscorable trade outcomes. Current decision records are
+      entry qualification evidence only, not trade outcomes.
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
-- [x] Run the complete repository regression suite on the latest PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)); earlier fixture failures were corrected before this green run.
+- [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
+- [ ] Run the full regression suite including the new V5 candle and experience-ledger tests on the current PR head.
 
 This is a **capture and inventory foundation**, not yet an operational
 full-universe scanner or a completed experience-collection system. It does not
