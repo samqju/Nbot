@@ -291,6 +291,8 @@ class V5VirtualTradeEngine:
                     continue
                 if row["outcome_count"] != 0:
                     raise RuntimeError("V5_PARTIAL_PAIRED_OUTCOME_STATE_REQUIRES_REVIEW")
+                if _digest(row["payload"]) != row["entry_digest"]:
+                    raise RuntimeError("V5_VIRTUAL_ENTRY_LEDGER_DIGEST_INVALID")
                 entry_data = row["payload"]["entry"]
                 entry = PairedEntry(**entry_data)
                 evidence_digest = _digest({
@@ -414,6 +416,7 @@ class V5VirtualTradeEngine:
                 return None
             evidence_digest = _digest({
                 "path_digest": rows[0].evidence_digest,
+                "entry_admission_digest": admission.digest,
                 "funding_proof": asdict(funding_proof),
                 "coverage_accepted": proof_valid,
             })
