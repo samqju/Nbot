@@ -101,6 +101,7 @@ class PairedTick:
     quote_update_id: int
     bid: float
     ask: float
+    source_digest: str = ""
 
 
 @dataclass
