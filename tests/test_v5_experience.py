@@ -135,7 +135,7 @@ class V5ExperienceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ledger = V5ExperienceLedger(Path(td)/"v5"/"experience.db")
             ledger.initialize()
-            with self.assertRaises(sqlite3.IntegrityError):
+            with self.assertRaisesRegex(ValueError,"CANDLE_LINEAGE_INVALID"):
                 ledger.record_decisions(decisions)
 
     def test_explicit_cycle_persists_inventory_candles_and_decisions(self):
