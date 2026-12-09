@@ -66,7 +66,7 @@ class BinanceUsdMReplayFeedTests(unittest.TestCase):
                 self.ticks.append(tick)
         engine = Engine()
         consume_feed_event(engine, FeedGap("BTCUSDT", 1, "WSS_DISCONNECTED"))
-        self.assertEqual(engine.gaps, [("BTCUSDT", "WSS_DISCONNECTED")])
+        self.assertEqual(engine.gaps, [("BTCUSDT", "WSS_DISCONNECTED", 1)])
 
 
 if __name__ == "__main__":
