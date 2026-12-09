@@ -7,7 +7,7 @@
 >
 > Repository: `samqju/Nbot`. Branch: `main`; new work goes through reviewed PRs.
 > First PR: [#30](https://github.com/samqju/Nbot/pull/30).
-> Last update: **2026-10-12**, paired-exit lab merged as PR #36; milestone progress recorded in PR #37.
+> Last update: **2026-12-09**, paired-exit lab merged as PR #36; milestone progress recorded in PR #37.
 >
 > **Safety invariant: Research / Paper only. No order authority.**
 > No change to Execution role, private Binance credentials or real-money order
@@ -34,7 +34,7 @@
 9. No environment may place an actual order without a separately approved
    execution design and explicit user authorization.
 
-## Current status — 2026-10-12
+## Current status — 2026-12-09
 
 | Item | Status | Evidence / outstanding action |
 |---|---|---|
