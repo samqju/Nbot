@@ -198,10 +198,10 @@ class V5ExperienceTests(unittest.TestCase):
                 "nbot.observation.v5_experience.capture_full_universe_quality",
                 return_value=quality,
             ), patch(
-                "nbot.observation.v5_experience.build_preliminary_screen",
+                "nbot.observation.v5_preliminary_screen.build_preliminary_screen",
                 return_value=screen,
             ), patch(
-                "nbot.observation.v5_experience.capture_shortlist_market_refresh",
+                "nbot.observation.v5_shortlist_refresh.capture_shortlist_market_refresh",
                 return_value=refresh,
             ), patch(
                 "nbot.observation.v5_experience.attach_shortlist_depths",
