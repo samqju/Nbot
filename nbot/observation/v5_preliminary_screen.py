@@ -213,6 +213,8 @@ def build_preliminary_screen(
                             ENTRY_FEE_RATE + EXIT_FEE_RATE
                             + ENTRY_SLIPPAGE_RATE + EXIT_SLIPPAGE_RATE
                         )) / distance
+                        if cost_r > policy.max_modeled_entry_cost_r:
+                            reasons.append("ECONOMIC_COST_TOO_HIGH")
                         strength = abs(bars[-1].close - bars[-2].close) / atr
 
             status = "ELIGIBLE" if not reasons else (
