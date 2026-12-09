@@ -309,6 +309,9 @@ class V5ExperienceLedger:
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS v5_experience_metadata(
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS candle_batches(
                     digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
                     universe_digest TEXT NOT NULL, started_at_ms INTEGER NOT NULL,
@@ -346,6 +349,12 @@ class V5ExperienceLedger:
                     PRIMARY KEY(batch_digest,decision_id),
                     FOREIGN KEY(batch_digest) REFERENCES decision_batches(digest)
                 );
+                CREATE TRIGGER IF NOT EXISTS experience_metadata_no_update
+                  BEFORE UPDATE ON v5_experience_metadata
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS experience_metadata_no_delete
+                  BEFORE DELETE ON v5_experience_metadata
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
                 CREATE TRIGGER IF NOT EXISTS candle_batches_no_update BEFORE UPDATE ON candle_batches
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
                 CREATE TRIGGER IF NOT EXISTS candle_batches_no_delete BEFORE DELETE ON candle_batches
@@ -367,6 +376,12 @@ class V5ExperienceLedger:
                 CREATE TRIGGER IF NOT EXISTS decision_records_no_delete BEFORE DELETE ON decision_records
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
             """)
+            for key, value in (("version", VERSION), ("order_authority", ORDER_AUTHORITY)):
+                db.execute("INSERT OR IGNORE INTO v5_experience_metadata(key,value) VALUES (?,?)",
+                           (key,value))
+            metadata = dict(db.execute("SELECT key,value FROM v5_experience_metadata"))
+            if metadata.get("version") != VERSION or metadata.get("order_authority") != ORDER_AUTHORITY:
+                raise ValueError("V5_EXPERIENCE_SCHEMA_CONTRACT_MISMATCH")
 
     @staticmethod
     def _insert_exact(db, table: str, columns: tuple[str, ...], values: tuple,
@@ -387,6 +402,24 @@ class V5ExperienceLedger:
     def record_candles(self, batch: CandleBatch) -> str:
         if not isinstance(batch, CandleBatch) or batch.version != VERSION:
             raise ValueError("V5_CANDLE_BATCH_INVALID")
+        expected_batch_digest = _digest({
+            "version": VERSION, "event_open_ms": batch.event_open_ms,
+            "universe_digest": batch.universe_digest,
+            "started_at_ms": batch.started_at_ms, "finished_at_ms": batch.finished_at_ms,
+            "source_capture": asdict(batch.source_capture),
+            "coverage": [asdict(row) for row in batch.coverage],
+        })
+        if expected_batch_digest != batch.digest:
+            raise ValueError("V5_CANDLE_BATCH_DIGEST_INVALID")
+        if len({row.symbol for row in batch.coverage}) != len(batch.coverage):
+            raise ValueError("V5_CANDLE_COVERAGE_DUPLICATE")
+        for row in batch.coverage:
+            expected_row_digest = _digest({
+                "symbol": row.symbol, "status": row.status, "reason": row.reason,
+                "candles": [asdict(c) for c in row.candles],
+            })
+            if expected_row_digest != row.digest:
+                raise ValueError("V5_CANDLE_COVERAGE_DIGEST_INVALID")
         summary = {
             "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
             "started_at_ms": batch.started_at_ms, "finished_at_ms": batch.finished_at_ms,
@@ -425,6 +458,36 @@ class V5ExperienceLedger:
     def record_decisions(self, batch: DecisionBatch) -> str:
         if not isinstance(batch, DecisionBatch):
             raise ValueError("V5_DECISION_BATCH_INVALID")
+        expected_batch_digest = _digest({
+            "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
+            "candle_batch_digest": batch.candle_batch_digest, "policy_id": batch.policy_id,
+            "records": [asdict(row) for row in batch.records],
+        })
+        if expected_batch_digest != batch.digest:
+            raise ValueError("V5_DECISION_BATCH_DIGEST_INVALID")
+        if len({row.decision_id for row in batch.records}) != len(batch.records):
+            raise ValueError("V5_DECISION_ID_DUPLICATE")
+        for row in batch.records:
+            if (row.event_open_ms != batch.event_open_ms
+                    or row.universe_digest != batch.universe_digest
+                    or row.candle_batch_digest != batch.candle_batch_digest
+                    or row.selection_policy_id != batch.policy_id
+                    or row.side not in ("LONG","SHORT")
+                    or row.status not in ("QUALIFIED","REJECTED","UNSCORABLE")):
+                raise ValueError("V5_DECISION_RECORD_PROVENANCE_MISMATCH")
+            row_payload = {
+                "decision_id": row.decision_id, "event_open_ms": row.event_open_ms,
+                "symbol": row.symbol, "side": row.side, "status": row.status,
+                "reason": row.reason, "setup": row.setup, "regime": row.regime,
+                "feature_digest": row.feature_digest,
+                "cost_r_estimate": row.cost_r_estimate,
+                "initial_stop_price": row.initial_stop_price,
+                "selection_policy_id": row.selection_policy_id,
+                "universe_digest": row.universe_digest,
+                "candle_batch_digest": row.candle_batch_digest,
+            }
+            if _digest(row_payload) != row.digest:
+                raise ValueError("V5_DECISION_RECORD_DIGEST_INVALID")
         summary = {
             "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
             "candle_batch_digest": batch.candle_batch_digest, "policy_id": batch.policy_id,
@@ -432,6 +495,21 @@ class V5ExperienceLedger:
         }
         raw = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False)
         with self._connect() as db:
+            source = db.execute(
+                "SELECT event_open_ms,universe_digest FROM candle_batches WHERE digest=?",
+                (batch.candle_batch_digest,),
+            ).fetchone()
+            if source is None or source != (batch.event_open_ms,batch.universe_digest):
+                raise ValueError("V5_DECISION_CANDLE_LINEAGE_INVALID")
+            coverage_symbols = {row[0] for row in db.execute(
+                "SELECT symbol FROM candle_coverage WHERE batch_digest=?",
+                (batch.candle_batch_digest,),
+            )}
+            pairs = {(row.symbol,row.side) for row in batch.records}
+            expected_pairs = {(symbol,side) for symbol in coverage_symbols
+                              for side in ("LONG","SHORT")}
+            if pairs != expected_pairs:
+                raise ValueError("V5_DECISION_UNIVERSE_COVERAGE_INVALID")
             self._insert_exact(db,"decision_batches",
                 ("digest","event_open_ms","universe_digest","candle_batch_digest",
                  "policy_id","record_count","payload_json"),
