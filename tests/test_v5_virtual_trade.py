@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 import tempfile
+import sqlite3
 import unittest
 
 from nbot.observation.v5_experience import DecisionRecord
@@ -135,6 +136,15 @@ class V5VirtualTradeTests(unittest.TestCase):
             self.assertEqual(engine.active_count, 0)
             self.assertEqual(store.status()["scored"], 3)
             self.assertEqual(store.entry_statuses()[0]["outcome_count"], 3)
+            with self.assertRaisesRegex(ValueError, "ALREADY_ENTERED"):
+                engine.admit(
+                    decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
+                    decision_as_of_ms=DECISION_AS_OF,
+                    market_refresh_digest="m" * 64, risk_budget_quote=10.0,
+                )
+            with sqlite3.connect(store.path) as db:
+                with self.assertRaisesRegex(sqlite3.DatabaseError, "IMMUTABLE_V5_ENTRY"):
+                    db.execute("DELETE FROM v5_entries")
             with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
                 engine.submit_order()
 
