@@ -37,17 +37,18 @@ class V5ReplayJournalTests(unittest.TestCase):
             journal.initialize()
             self.assertEqual(journal.append_tick("d1", tick(), expected_previous_agg_id=9), 1)
             self.assertEqual(journal.append_tick("d1", tick(), expected_previous_agg_id=9), 1)
+            changed = PairedTick(
+                "BTCUSDT", 10, 1010, 1020, 101.0, 1000, 210,
+                100.99, 101.01, source_digest="f" * 64,
+            )
             with self.assertRaisesRegex(ValueError, "DIFFERENT_PAYLOAD"):
-                journal.append_tick("d1", PairedTick(
-                    "BTCUSDT", 10, 1010, 1020, 101.0, 1000, 210,
-                    100.99, 101.01, source_digest="f" * 64,
-                ))
+                journal.append_tick("d1", changed, expected_previous_agg_id=9)
 
     def test_database_rejects_update_and_delete(self):
         with tempfile.TemporaryDirectory() as td:
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
-            journal.append_tick("d1", tick())
+            journal.append_tick("d1", tick(), expected_previous_agg_id=9)
             with sqlite3.connect(journal.path) as db:
                 with self.assertRaisesRegex(sqlite3.DatabaseError, "IMMUTABLE_V5_REPLAY_EVENT"):
                     db.execute("DELETE FROM v5_replay_events")
@@ -56,7 +57,7 @@ class V5ReplayJournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
-            journal.append_tick("d1", tick())
+            journal.append_tick("d1", tick(), expected_previous_agg_id=9)
             with sqlite3.connect(journal.path) as db:
                 db.execute("DROP TRIGGER v5_replay_no_update")
                 db.execute(
@@ -70,13 +71,22 @@ class V5ReplayJournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
             journal.initialize()
+            bad = PairedTick(
+                "BTCUSDT", 10, 1010, 1020, 100.0, 1000, 210,
+                99.99, 100.01, source_digest="",
+            )
             with self.assertRaisesRegex(ValueError, "SOURCE_DIGEST"):
-                journal.append_tick("d1", PairedTick(
-                    "BTCUSDT", 10, 1010, 1020, 100.0, 1000, 210,
-                    99.99, 100.01, source_digest="",
-                ))
+                journal.append_tick("d1", bad, expected_previous_agg_id=9)
             with self.assertRaisesRegex(ValueError, "GAP_INVALID"):
                 journal.append_gap("d1", "BTCUSDT", at_ms=2000, reason="UNKNOWN")
+
+    def test_missing_aggregate_trade_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            journal = V5ReplayJournal(Path(td) / "v5" / "replay.db")
+            journal.initialize()
+            journal.append_tick("d1", tick(10), expected_previous_agg_id=9)
+            with self.assertRaisesRegex(ValueError, "AGG_ID_GAP"):
+                journal.append_tick("d1", tick(12), expected_previous_agg_id=11)
 
 
 if __name__ == "__main__":
