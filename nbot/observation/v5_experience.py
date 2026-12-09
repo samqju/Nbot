@@ -20,12 +20,6 @@ from .models import Candle, SourceCapture
 from .v5_market_quality_capture import (
     V5MarketQualityLedger, capture_full_universe_quality, attach_shortlist_depths,
 )
-from .v5_preliminary_screen import (
-    PreliminaryScreenBatch, V5PreliminaryScreenLedger, build_preliminary_screen,
-)
-from .v5_shortlist_refresh import (
-    ShortlistMarketRefresh, capture_shortlist_market_refresh,
-)
 from .v5_selection import (
     Bar, Candidate, DepthSnapshot, Instrument, Observation, SelectionPolicy, evaluate,
 )
@@ -235,6 +229,9 @@ def build_decision_batch(
     With a screen and refresh batch, only shortlisted symbols with fresh quote,
     funding and depth evidence reach the frozen selector. Others remain recorded.
     """
+    from .v5_preliminary_screen import PreliminaryScreenBatch
+    from .v5_shortlist_refresh import ShortlistMarketRefresh
+
     if (candles.universe_digest != universe.digest
             or candles.event_open_ms != universe.event_open_ms):
         raise ValueError("V5_DECISION_SOURCE_MISMATCH")
@@ -435,6 +432,9 @@ def run_v5_experience_cycle(
     policy: SelectionPolicy = SelectionPolicy(),
 ) -> ExperienceCycleResult:
     """Run one explicit, read-only full-universe-to-decision cycle; never schedules itself."""
+    from .v5_preliminary_screen import V5PreliminaryScreenLedger, build_preliminary_screen
+    from .v5_shortlist_refresh import capture_shortlist_market_refresh
+
     universe_store = universe_ledger or V5UniverseLedger()
     experience_store = experience_ledger or V5ExperienceLedger()
     quality_store = market_quality_ledger or V5MarketQualityLedger()
@@ -689,7 +689,8 @@ class V5ExperienceLedger:
                         (batch.digest,row.symbol,candle.open_time_ms),candle_digest)
         return batch.digest
 
-    def record_shortlist_refresh(self, batch: ShortlistMarketRefresh) -> str:
+    def record_shortlist_refresh(self, batch) -> str:
+        from .v5_shortlist_refresh import ShortlistMarketRefresh
         if (not isinstance(batch, ShortlistMarketRefresh)
                 or batch.version != "NBOT_V5_SHORTLIST_MARKET_REFRESH_V1"
                 or batch.order_authority != ORDER_AUTHORITY):
