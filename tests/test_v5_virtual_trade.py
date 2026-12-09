@@ -118,6 +118,12 @@ class V5VirtualTradeTests(unittest.TestCase):
             )
             self.assertEqual(engine.active_count, 1)
             self.assertEqual(store.status()["entries"], 1)
+            with self.assertRaisesRegex(ValueError, "SYMBOL_ALREADY_ENTERED_FOR_EVENT"):
+                engine.admit(
+                    decision(decision_id="d2", side="SHORT"), instrument(), anchor(),
+                    now_ms=ENTRY_TIME, decision_as_of_ms=DECISION_AS_OF,
+                    market_refresh_digest="c" * 64, risk_budget_quote=10.0,
+                )
             entry_payload = store.entry_statuses()[0]["payload"]
             self.assertEqual(entry_payload["risk_budget_quote"], 10.0)
             self.assertAlmostEqual(entry_payload["risk_quote"], 10.0)
