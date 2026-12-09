@@ -33,7 +33,7 @@ def decision(*, decision_id="d1", symbol="BTCUSDT", side="LONG", stop=None):
 def instrument(symbol="BTCUSDT"):
     return Instrument(
         symbol, 0.01, 0.001, 5.0, True, DECISION_AS_OF - 1_000,
-        min_qty=0.001, max_qty=100.0, source_digest="i" * 64,
+        min_qty=0.001, max_qty=100.0, source_digest="b" * 64,
     )
 
 
@@ -48,7 +48,7 @@ def anchor(symbol="BTCUSDT"):
 def proof(symbol="BTCUSDT", *, complete=True, gaps=()):
     return FundingCoverageProof(
         symbol, ENTRY_TIME - 1_000, ENTRY_TIME + HORIZON_MS,
-        complete, tuple(gaps), "p" * 64,
+        complete, tuple(gaps), "e" * 64,
     )
 
 
@@ -56,7 +56,7 @@ class V5VirtualTradeTests(unittest.TestCase):
     def test_virtual_entry_sizing_uses_actual_side_quote_and_frozen_stop(self):
         result = build_virtual_entry(
             decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
-            decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="m" * 64,
+            decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
             risk_budget_quote=10.0,
         )
         self.assertEqual(result.entry.entry_price, 100.01)
