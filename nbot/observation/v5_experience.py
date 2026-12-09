@@ -17,7 +17,9 @@ from typing import Mapping
 
 from .binance_public import BinanceUsdMPublicClient
 from .models import Candle, SourceCapture
-from .v5_selection import Bar, Candidate, Observation, SelectionPolicy, evaluate
+from .v5_selection import (
+    Bar, Candidate, DepthSnapshot, Instrument, Observation, SelectionPolicy, evaluate,
+)
 from .v5_universe_capture import (
     UniverseSnapshot, V5UniverseLedger, capture_full_universe,
     VERSION as UNIVERSE_VERSION,
@@ -214,6 +216,8 @@ def build_decision_batch(
     universe: UniverseSnapshot,
     candles: CandleBatch,
     policy: SelectionPolicy = SelectionPolicy(),
+    instruments: Mapping[str, Instrument] | None = None,
+    depths: Mapping[str, DepthSnapshot] | None = None,
 ) -> DecisionBatch:
     """Create exactly LONG+SHORT records for each eligible symbol.
 
@@ -226,6 +230,15 @@ def build_decision_batch(
         raise ValueError("V5_DECISION_SOURCE_MISMATCH")
     by_symbol = {row.symbol: row for row in candles.coverage}
     market = {row.symbol: row for row in universe.records if row.eligible}
+    instruments = {} if instruments is None else dict(instruments)
+    depths = {} if depths is None else dict(depths)
+    eligible = set(universe.eligible_symbols)
+    if set(instruments) - eligible or set(depths) - eligible:
+        raise ValueError("V5_DECISION_QUALITY_SYMBOL_OUTSIDE_UNIVERSE")
+    if any(value.symbol != symbol for symbol, value in instruments.items()):
+        raise ValueError("V5_DECISION_INSTRUMENT_SYMBOL_MISMATCH")
+    if any(value.symbol != symbol for symbol, value in depths.items()):
+        raise ValueError("V5_DECISION_DEPTH_SYMBOL_MISMATCH")
     now_ms = max(universe.captured_at_ms, candles.finished_at_ms)
     records: list[DecisionRecord] = []
     rank_by_symbol = {symbol: index + 1
@@ -262,7 +275,8 @@ def build_decision_batch(
                                           if instrument.quote_volume_24h_usd is not None else 0.0),
                     funding_rate=instrument.funding_rate,
                     selection_rank=rank_by_symbol[symbol],
-                    bars=bars, provenance_ok=True, instrument=None, depth=None,
+                    bars=bars, provenance_ok=True,
+                    instrument=instruments.get(symbol), depth=depths.get(symbol),
                 )
                 candidate: Candidate = evaluate(observation, side, now_ms=now_ms, policy=policy)
                 status = "QUALIFIED" if candidate.qualified else "REJECTED"
