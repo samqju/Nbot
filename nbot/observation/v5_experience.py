@@ -223,6 +223,8 @@ def build_decision_batch(
     market = {row.symbol: row for row in universe.records if row.eligible}
     now_ms = max(universe.captured_at_ms, candles.finished_at_ms)
     records: list[DecisionRecord] = []
+    rank_by_symbol = {symbol: index + 1
+                      for index, symbol in enumerate(universe.eligible_symbols)}
 
     for symbol in universe.eligible_symbols:
         coverage = by_symbol[symbol]
@@ -254,13 +256,15 @@ def build_decision_batch(
                     quote_volume_24h_usd=(instrument.quote_volume_24h_usd
                                           if instrument.quote_volume_24h_usd is not None else 0.0),
                     funding_rate=instrument.funding_rate,
-                    selection_rank=universe.eligible_symbols.index(symbol) + 1,
+                    selection_rank=rank_by_symbol[symbol],
                     bars=bars, provenance_ok=True, instrument=None, depth=None,
                 )
                 candidate: Candidate = evaluate(observation, side, now_ms=now_ms, policy=policy)
                 status = "QUALIFIED" if candidate.qualified else "REJECTED"
                 reason, setup, regime = candidate.reason, candidate.setup, candidate.regime
-                decision_id, feature_digest = candidate.decision_id, candidate.feature_digest
+                decision_id = _digest([candidate.decision_id, universe.digest,
+                                       candles.digest])[:32]
+                feature_digest = candidate.feature_digest
                 cost_r, stop = candidate.cost_r_estimate, candidate.initial_stop_price
 
             payload = {
