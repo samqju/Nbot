@@ -18,7 +18,7 @@ from .v5_accounting import FundingSettlement
 from .v5_experience import DecisionRecord
 from .v5_foundation import V5EvidenceStore
 from .v5_paired_exits import (
-    ArmResult, EXIT_POLICIES, HORIZON_MS, MAX_ANCHOR_AGE_MS,
+    ArmResult, EXIT_POLICIES, HORIZON_MS, MAX_ENTRY_ANCHOR_AGE_MS,
     MAX_CONCURRENT, MAX_QUOTE_AGE_MS, MAX_RECEIPT_DELAY_MS,
     PairedEntry, PairedExitLab, PairedTick, persist_to_v5_ledger,
 )
@@ -60,13 +60,26 @@ class EntryAnchor:
     trade_price: float
     source_digest: str
 
+    def __post_init__(self) -> None:
+        if (not self.symbol or self.symbol != self.symbol.upper()
+                or any(type(x) is not int for x in (
+                    self.quote_time_ms, self.quote_update_id, self.agg_id,
+                    self.trade_time_ms, self.trade_receipt_time_ms))
+                or self.quote_time_ms < 0 or self.quote_update_id <= 0
+                or self.agg_id < 0 or self.trade_time_ms < 0
+                or self.trade_receipt_time_ms < self.trade_time_ms
+                or not all(_positive(x) for x in (
+                    self.bid, self.ask, self.trade_price))
+                or self.ask <= self.bid or not _valid_digest(self.source_digest)):
+            raise ValueError("V5_ENTRY_ANCHOR_INVALID")
+
 
 @dataclass(frozen=True)
 class VirtualEntryPolicy:
     version: str = "V5_VIRTUAL_ENTRY_POLICY_V1"
     max_decision_age_ms: int = 10_000
     max_quote_age_ms: int = MAX_QUOTE_AGE_MS
-    max_anchor_age_ms: int = MAX_ANCHOR_AGE_MS
+    max_anchor_age_ms: int = MAX_ENTRY_ANCHOR_AGE_MS
     max_receipt_delay_ms: int = MAX_RECEIPT_DELAY_MS
     max_instrument_age_ms: int = 86_400_000
     max_relative_spread: float = 0.002
@@ -97,6 +110,18 @@ class FundingCoverageProof:
     gaps: tuple[str, ...]
     source_digest: str
 
+    def __post_init__(self) -> None:
+        if (not self.symbol or self.symbol != self.symbol.upper()
+                or type(self.coverage_start_ms) is not int
+                or type(self.coverage_end_ms) is not int
+                or self.coverage_start_ms < 0
+                or self.coverage_end_ms < self.coverage_start_ms
+                or type(self.complete) is not bool
+                or not isinstance(self.gaps, tuple)
+                or any(not isinstance(x, str) or not x for x in self.gaps)
+                or not _valid_digest(self.source_digest)):
+            raise ValueError("V5_FUNDING_COVERAGE_PROOF_INVALID")
+
 
 @dataclass(frozen=True)
 class EntryAdmission:
@@ -126,8 +151,10 @@ def build_virtual_entry(
 ) -> EntryAdmission:
     """Build a virtual entry only from a qualified decision and fresh WSS anchor."""
     if (not isinstance(decision, DecisionRecord) or decision.status != "QUALIFIED"
+            or decision.side not in ("LONG", "SHORT")
             or not decision.setup or not decision.initial_stop_price
             or not _valid_digest(decision.digest)
+            or not _valid_digest(decision.feature_digest)
             or not isinstance(instrument, Instrument)
             or not isinstance(anchor, EntryAnchor)):
         raise ValueError("V5_VIRTUAL_ENTRY_DECISION_OR_EVIDENCE_INVALID")
@@ -164,6 +191,11 @@ def build_virtual_entry(
             anchor.bid, anchor.ask, anchor.trade_price, risk_budget_quote,
             instrument.tick_size, instrument.quantity_step, instrument.min_notional,
             decision.initial_stop_price))
+            or not math.isfinite(float(instrument.min_qty))
+            or instrument.min_qty < 0
+            or (instrument.max_qty is not None
+                and (not _positive(instrument.max_qty)
+                     or instrument.max_qty < instrument.min_qty))
             or anchor.ask <= anchor.bid
             or not math.isfinite(float(risk_budget_quote))):
         raise ValueError("V5_VIRTUAL_ENTRY_PRICE_OR_SIZE_INVALID")
@@ -291,6 +323,9 @@ class V5VirtualTradeEngine:
                 raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
             if len(self._active) >= MAX_CONCURRENT:
                 raise RuntimeError("V5_VIRTUAL_ACTIVE_CAPACITY_EXCEEDED")
+            if any(row["decision_id"] == decision.decision_id
+                   for row in self.store.entry_statuses()):
+                raise ValueError("V5_VIRTUAL_DECISION_ALREADY_ENTERED")
             if any(a.entry.symbol == decision.symbol for a in self._active.values()):
                 raise ValueError("V5_VIRTUAL_SYMBOL_ALREADY_ACTIVE")
             admission = build_virtual_entry(
@@ -328,6 +363,8 @@ class V5VirtualTradeEngine:
 
     def invalidate_symbol(self, symbol: str, *, reason: str) -> None:
         with self._lock:
+            if not self._recovery_checked:
+                raise RuntimeError("V5_VIRTUAL_RECOVERY_CHECK_REQUIRED")
             self.lab.invalidate_symbol(symbol, reason=reason)
 
     def finalize(
@@ -340,6 +377,8 @@ class V5VirtualTradeEngine:
     ) -> tuple[ArmResult, ...] | None:
         if not isinstance(funding_proof, FundingCoverageProof):
             raise ValueError("V5_FUNDING_COVERAGE_PROOF_REQUIRED")
+        if type(now_ms) is not int or now_ms < 0:
+            raise ValueError("V5_VIRTUAL_FINALIZE_TIME_INVALID")
         with self._lock:
             admission = self._active.get(decision_id)
             if admission is None:
