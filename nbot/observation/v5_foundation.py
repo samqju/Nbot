@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict
 import hashlib
 import json
+import math
 from pathlib import Path
 import sqlite3
 
@@ -63,6 +64,11 @@ BEFORE DELETE ON v5_outcomes BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_OUTCOME'); E
 def _encoded(payload: dict) -> tuple[str, str]:
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return raw, hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _valid_digest(value: object) -> bool:
+    return (isinstance(value, str) and len(value) == 64
+            and all(char in "0123456789abcdef" for char in value.lower()))
 
 
 class V5EvidenceStore:
@@ -157,15 +163,19 @@ class V5EvidenceStore:
         from .v5_paired_exits import PairedEntry
 
         if (not isinstance(entry, PairedEntry)
-                or not all(isinstance(x, str) and len(x) == 64 for x in (
+                or not all(_valid_digest(x) for x in (
                     decision_digest, experience_decision_digest,
                     instrument_digest, anchor_digest,
                     market_refresh_digest, admission_digest))
                 or not admission_policy_id
                 or type(decision_as_of_ms) is not int
                 or decision_as_of_ms > entry.entry_time_ms
+                or isinstance(risk_budget_quote, bool)
+                or isinstance(risk_quote, bool)
                 or not isinstance(risk_budget_quote, (int, float))
                 or not isinstance(risk_quote, (int, float))
+                or not math.isfinite(float(risk_budget_quote))
+                or not math.isfinite(float(risk_quote))
                 or not (0 < float(risk_quote) <= float(risk_budget_quote))):
             raise ValueError("V5_ENTRY_EVIDENCE_INVALID")
         with self._connect() as conn:
