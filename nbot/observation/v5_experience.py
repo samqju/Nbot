@@ -185,6 +185,7 @@ def capture_full_universe_candles(
         raise ValueError("V5_CANDLE_UNIVERSE_INVALID")
     local_before = client.local_time_ms()
     server_before = client.server_time_ms()
+    started_at_ms = max(local_before, server_before)
     if (abs(local_before - server_before) > client.config.max_server_clock_skew_ms
             or server_before < universe.event_open_ms + INTERVAL_MS - 1):
         raise ValueError("V5_CANDLE_CLOCK_OR_EVENT_NOT_READY")
@@ -202,7 +203,7 @@ def capture_full_universe_candles(
             or server_after < universe.event_open_ms + INTERVAL_MS - 1):
         raise ValueError("V5_CANDLE_CLOCK_CHANGED_DURING_CAPTURE")
     return build_candle_batch(
-        universe=universe, started_at_ms=local_before,
+        universe=universe, started_at_ms=started_at_ms,
         finished_at_ms=max(local_after, server_after),
         candles_by_symbol=candles, errors_by_symbol=errors,
     )
