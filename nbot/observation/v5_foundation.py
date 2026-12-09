@@ -163,12 +163,14 @@ class V5EvidenceStore:
             raise ValueError("V5_ENTRY_EVIDENCE_INVALID")
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT payload_json FROM v5_decisions WHERE decision_id=?",
+                "SELECT payload_json,digest FROM v5_decisions WHERE decision_id=?",
                 (entry.decision_id,),
             ).fetchone()
             if row is None:
                 raise ValueError("V5_ENTRY_DECISION_NOT_RECORDED")
             decision = json.loads(row[0])
+            if row[1] != decision_digest:
+                raise ValueError("V5_ENTRY_DECISION_DIGEST_MISMATCH")
             if (decision.get("qualified") is not True
                     or decision.get("symbol") != entry.symbol
                     or decision.get("side") != entry.side):
