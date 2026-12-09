@@ -176,11 +176,21 @@ coverage. The following capture increment is also in that PR:
 - [x] Persist quality batches and every symbol's rule/depth coverage in a
       separate append-only V5 ledger with exact-retry idempotency and immutable
       update/delete guards.
-- [ ] Connect this capture to the decision cycle after a separately validated
-      preliminary candidate shortlist exists; no automatic scheduler is added.
-- [ ] Persist the top-20 shortlist and all ranked/rejected outcomes once a
-      separately versioned, tested ranking policy exists. The current selector
-      is a qualification gate, not a cross-market profitability rank.
+- [x] Add a versioned deterministic preliminary screen over every eligible
+      symbol and both directions. It uses closed-candle BTC regime, the frozen
+      setup families, relative volume, spread, 24h liquidity and modeled costs.
+      It uses an explainable lexicographic priority tuple, not an uncalibrated
+      weighted score or profitability claim; no candidate is forced into slots.
+- [x] Record all considered, rejected and unscorable symbol/side rows plus the
+      maximum-20 unique-symbol shortlist in a separate append-only ledger.
+- [x] Add a fresh-depth follow-up that consumes the preliminary shortlist and
+      reuses the already captured instrument rules instead of refetching them.
+- [ ] Complete an end-to-end cycle with a fresh shortlist market-context refresh
+      (bid/ask, 24h liquidity and funding) immediately before depth capture.
+      The original whole-market snapshot may be too old after a long scan, and
+      the selector correctly rejects depth that is stale relative to quotes.
+- [ ] Connect refreshed shortlist context, fresh depth and preliminary ranking
+      to the final directional decision batch; no automatic scheduler is added.
 - [ ] Build the actual decision-to-virtual-trade event/replay pipeline, including
       open-position continuation, exit-path evidence, funding settlement and
       immutable scored/unscorable trade outcomes. Current decision records are
@@ -188,7 +198,7 @@ coverage. The following capture increment is also in that PR:
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
-- [ ] Run the full regression suite including the new V5 market-quality capture and ledger tests on the latest PR head; the previous 1,470-test green run predates this increment.
+- [ ] Run the full regression suite including the preliminary ranking, bounded depth follow-up and ledger tests on the latest PR head; prior green runs predate these changes.
 
 This is a **capture and inventory foundation**, not yet an operational
 full-universe scanner or a completed experience-collection system. It does not
