@@ -158,7 +158,11 @@ coverage. The following capture increment is also in that PR:
       symbol. Incomplete candle histories are UNscorable; complete histories
       are evaluated by the existing frozen selector. Missing instrument rules
       and depth remain explicit rejection reasons, so no incomplete candidate
-      can qualify.
+      can qualify. The decision builder can accept verified per-symbol
+      instrument/depth evidence when a full-universe source is implemented.
+- [x] Add an explicit one-cycle orchestrator that persists the universe
+      snapshot, candle batch and decision batch in sequence. It is opt-in and
+      does not schedule itself or connect to the deployed collector.
 - [x] Bind decision IDs to the universe and candle evidence digests; exact
       retries are idempotent and changed evidence creates a distinct batch.
 - [ ] Capture instrument rules and depth at full-universe scale with a bounded,
