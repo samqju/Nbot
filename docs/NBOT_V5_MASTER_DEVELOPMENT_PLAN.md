@@ -185,12 +185,16 @@ coverage. The following capture increment is also in that PR:
       maximum-20 unique-symbol shortlist in a separate append-only ledger.
 - [x] Add a fresh-depth follow-up that consumes the preliminary shortlist and
       reuses the already captured instrument rules instead of refetching them.
-- [ ] Complete an end-to-end cycle with a fresh shortlist market-context refresh
-      (bid/ask, 24h liquidity and funding) immediately before depth capture.
-      The original whole-market snapshot may be too old after a long scan, and
-      the selector correctly rejects depth that is stale relative to quotes.
-- [ ] Connect refreshed shortlist context, fresh depth and preliminary ranking
-      to the final directional decision batch; no automatic scheduler is added.
+- [x] Refresh bid/ask, 24h quote volume and funding for each shortlisted
+      symbol after screening, then capture that symbol's depth immediately.
+      Each source has its own timestamp/digest; pre-screen or pre-context depth
+      is rejected and every requested symbol retains explicit success/failure.
+- [x] Connect the full opt-in sequence: universe -> candles -> full-universe
+      instrument rules -> preliminary screen -> per-symbol market refresh/depth
+      -> final LONG/SHORT decisions. Non-shortlisted and failed-refresh symbols
+      remain explicit rejected records; incomplete candles remain unscorable.
+      Only the direction that won the one-side-per-symbol shortlist can qualify.
+      Refreshed context/depth is persisted in append-only V5 ledgers.
 - [ ] Build the actual decision-to-virtual-trade event/replay pipeline, including
       open-position continuation, exit-path evidence, funding settlement and
       immutable scored/unscorable trade outcomes. Current decision records are
@@ -198,11 +202,15 @@ coverage. The following capture increment is also in that PR:
 - [ ] Add scheduling, retry/recovery, operational health and measured Binance
       request-weight tests before any unattended capture.
 - [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
-- [ ] Run the full regression suite including the preliminary ranking, bounded depth follow-up and ledger tests on the latest PR head; prior green runs predate these changes.
+- [ ] Run the full regression suite including the integrated shortlist refresh,
+      immediate depth capture, final decision linkage and append-only refresh
+      persistence on the latest PR head. The previous latest-head run failed one
+      shortlist timestamp test; the test and implementation have since been updated.
 
-This is a **capture and inventory foundation**, not yet an operational
-full-universe scanner or a completed experience-collection system. It does not
-change the deployed collector or any V3/V4 database.
+This is an **opt-in, read-only capture-to-entry-decision foundation**, not yet
+a completed experience-collection system: it does not simulate trade paths,
+settle funding, label outcomes or schedule itself. It does not change the
+deployed collector or any V3/V4 database.
 
 ## Milestone register — start to finish
 
