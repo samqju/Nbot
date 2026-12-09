@@ -13,6 +13,8 @@ from typing import Any, Iterable
 
 from .binance_public import BinanceUsdMPublicClient
 from .models import SourceCapture
+from .v5_market_quality import parse_depth
+from .v5_selection import DepthSnapshot
 from .v5_preliminary_screen import PreliminaryScreenBatch, VERSION as SCREEN_VERSION
 
 VERSION = "NBOT_V5_SHORTLIST_MARKET_REFRESH_V1"
@@ -46,6 +48,8 @@ class RefreshedMarketSymbol:
     book_capture: SourceCapture | None
     premium_capture: SourceCapture | None
     digest: str
+    depth: DepthSnapshot | None = None
+    decision_as_of_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,10 @@ class ShortlistMarketRefresh:
     @property
     def incomplete_symbols(self) -> tuple[str, ...]:
         return tuple(row.symbol for row in self.records if row.status != "COMPLETE")
+
+    @property
+    def depth_complete_symbols(self) -> tuple[str, ...]:
+        return tuple(row.symbol for row in self.records if row.depth is not None)
 
 
 def _single_symbol(payload: object, symbol: str, source: str) -> dict[str, Any]:
@@ -143,21 +151,39 @@ def capture_shortlist_market_refresh(
         captures = (ticker_capture, book_capture, premium_capture)
         if any(c is not None and c.started_at_ms < screen_finished_at_ms for c in captures):
             reasons.append("REFRESH_CAPTURE_PRECEDES_SCREEN")
-        if any(c is None for c in captures):
-            status = "INCOMPLETE"
-        else:
-            status = "COMPLETE" if not reasons else "INCOMPLETE"
+        depth = None
+        decision_as_of_ms = None
+        if all(c is not None for c in captures) and not reasons:
+            context_captured_at_ms = max(c.finished_at_ms for c in captures)
+            try:
+                depth_raw, depth_capture = client._get_timed(
+                    "v5_shortlist_depth", "/fapi/v1/depth",
+                    {"symbol": symbol, "limit": 20},
+                )
+                if (depth_capture.started_at_ms < context_captured_at_ms
+                        or depth_capture.started_at_ms < screen_finished_at_ms
+                        or depth_capture.finished_at_ms < depth_capture.started_at_ms):
+                    raise ValueError("V5_SHORTLIST_DEPTH_PRECEDES_OR_INVALID")
+                depth = parse_depth(depth_raw, depth_capture, symbol=symbol)
+                decision_as_of_ms = client.local_time_ms()
+                if decision_as_of_ms < depth.captured_at_ms:
+                    raise ValueError("V5_SHORTLIST_DECISION_CLOCK_INVALID")
+            except Exception as exc:
+                reasons.append("DEPTH_REFRESH_FAILED:" + type(exc).__name__ + ":" + str(exc))
+        status = "COMPLETE" if all(c is not None for c in captures) and depth is not None and not reasons else "INCOMPLETE"
         payload = {
             "version": VERSION, "event": screen.event_open_ms,
             "screen_digest": screen.digest, "symbol": symbol,
             "status": status, "reasons": reasons, "volume": volume,
             "bid": bid, "ask": ask, "funding": funding,
             "captures": [None if c is None else asdict(c) for c in captures],
+            "depth": None if depth is None else asdict(depth),
+            "decision_as_of_ms": decision_as_of_ms,
         }
         records.append(RefreshedMarketSymbol(
             symbol, status, "|".join(reasons) if reasons else None,
             volume, bid, ask, funding, ticker_capture, book_capture,
-            premium_capture, _digest(payload),
+            premium_capture, _digest(payload), depth, decision_as_of_ms,
         ))
 
     local_after = client.local_time_ms()
