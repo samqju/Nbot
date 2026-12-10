@@ -667,3 +667,15 @@ The first simulator is intentionally gross-only and remains blocked from trainin
 - [ ] Add independently verified marketable bid/ask execution costs, funding proof and outcome maturity before any net-R training label can be emitted.
 
 The new ledger stores the current simulator's gross-only reference-price results. It does not convert them into fills, after-cost outcomes or training labels. It remains research-only and has no order authority.
+
+
+## PR #51 addendum — counterfactual manifest integration — 2026-12-10
+
+- [x] Add optional read-only counterfactual outcome-ledger input to the evidence export audit.
+- [x] Verify outcome-batch digests, per-row digests, source decision-batch identity, decision digest and exact point-in-time context-link digest.
+- [x] Extend each export coverage row with counterfactual batch/candle/outcome digests, status and reason while preserving the actual virtual-trade evidence fields.
+- [x] Keep rejected `NOT_SELECTED_NO_ENTRY` records visible as `COUNTERFACTUAL_PENDING`, explicitly not losses.
+- [x] Block gross-only counterfactual paths from training pending verified costs, funding and maturity evidence; training examples remain empty.
+- [ ] Build a conservative, separately labelled counterfactual entry/exit policy for rejected and non-entered decisions; validate fill/cost/funding evidence and label maturity before any training export.
+
+This integration audits and exposes the counterfactual evidence population; it does not claim unbiased counterfactual labels or enable model training from these gross-only paths.
