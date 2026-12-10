@@ -629,8 +629,8 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 - [x] Add read-only decision-to-entry-to-outcome coverage audit with digest and cross-ledger lineage checks.
 - [x] Preserve every experience decision in the manifest; rejected opportunities remain `COUNTERFACTUAL_PENDING`, and missing/invalid outcomes are never converted to losses.
 - [x] Add selected-exit-policy filtering; source ledgers remain untouched.
-- [ ] Build a complete point-in-time feature adapter. Current candle persistence lacks taker-buy imbalance, one of the frozen 17 features.
-- [ ] Persist/query an independently verifiable label-maturity timestamp and directly trace the funding proof used by each scored outcome.
+- [ ] Add an explicit per-decision reference to the exact market-refresh context used for shortlisted decisions; candle rows already persist taker-buy volumes and scored accounting already contains exit timestamps.
+- [ ] Persist/query a directly verifiable funding-capture proof reference for each scored outcome.
 - [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
 - [ ] Add tests and run full regression on the new audit commit.
 
