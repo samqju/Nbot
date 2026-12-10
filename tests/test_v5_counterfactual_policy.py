@@ -87,7 +87,7 @@ def make_future(decisions, *, first_open=100.0, complete=True):
                 "BTCUSDT", stamp, stamp + INTERVAL_MS - 1,
                 first_open if i == 0 else 100.0,
                 max(first_open, 100.0) + 2.5,
-                min(first_open, 100.0) - 0.5,
+                (95.0 if i == 0 else min(first_open, 100.0) - 0.5),
                 first_open if i == 0 else 100.0,
                 10.0, 1000.0, 20, 6.0, 600.0,
             )
@@ -179,7 +179,7 @@ class V5CounterfactualEntryPolicyTests(unittest.TestCase):
                          ["QUALIFIED", "REJECTED"])
         self.assertEqual([row.status for row in simulation.rows],
                          ["GROSS_ONLY_PENDING_COST_FUNDING_AND_MATURITY", "UNSCORABLE"])
-        self.assertEqual(simulation.rows[0].gross_r, 0.0)
+        self.assertEqual(simulation.rows[0].gross_r, -1.0)
         self.assertEqual(simulation.rows[1].reason,
                          "AMBIGUOUS_INTRABAR_STOP_AND_TARGET")
         self.assertEqual(simulation.training_examples, ())
