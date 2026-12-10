@@ -10,6 +10,7 @@ from nbot.observation.v5_foundation import V5EvidenceStore
 from nbot.observation.v5_paired_exits import HORIZON_MS, PairedTick
 from nbot.observation.v5_selection import Instrument
 from nbot.observation.v5_replay_journal import V5ReplayJournal
+from nbot.observation.v5_funding_capture import V5FundingCaptureStore
 from nbot.observation.v5_virtual_trade import (
     EntryAnchor, FundingCoverageProof, V5VirtualTradeEngine,
     build_virtual_entry, submit_order,
@@ -335,6 +336,53 @@ class V5VirtualTradeTests(unittest.TestCase):
             )
             self.assertTrue(all(row.status == "UNSCORABLE" for row in rows))
             self.assertEqual({row.reason for row in rows}, {"WSS_GAP"})
+
+
+    def test_engine_captures_public_funding_before_finalizing(self):
+        class PublicFundingClient:
+            def __init__(self, server_time):
+                self.server_time = server_time
+                self.requested = []
+            def server_time_ms(self):
+                return self.server_time
+            def funding_history(self, start_ms, end_ms):
+                self.requested.append((start_ms, end_ms))
+                return ()
+
+        with tempfile.TemporaryDirectory() as td:
+            store = V5EvidenceStore(Path(td) / "v5" / "evidence.db")
+            store.initialize()
+            funding_store = V5FundingCaptureStore(Path(td) / "v5" / "funding.db")
+            funding_store.initialize()
+            engine = V5VirtualTradeEngine(store)
+            engine.recover_after_restart(now_ms=ENTRY_TIME)
+            engine.admit(
+                decision(), instrument(), anchor(), now_ms=ENTRY_TIME,
+                decision_as_of_ms=DECISION_AS_OF, market_refresh_digest="c" * 64,
+                risk_budget_quote=10.0,
+            )
+            deadline = ENTRY_TIME + HORIZON_MS
+            engine.ingest(PairedTick(
+                "BTCUSDT", 101, ENTRY_TIME + 1_000, ENTRY_TIME + 1_020,
+                102.02, ENTRY_TIME + 900, 201, 102.01, 102.03,
+                source_digest="1" * 64,
+            ))
+            engine.ingest(PairedTick(
+                "BTCUSDT", 102, deadline, deadline + 20,
+                101.41, deadline - 50, 202, 101.40, 101.42,
+                source_digest="2" * 64,
+            ))
+            client = PublicFundingClient(deadline + 2_000)
+            rows = engine.capture_funding_and_finalize(
+                "d1", client=client, funding_store=funding_store,
+                now_ms=deadline + 100,
+            )
+            self.assertEqual(client.requested, [(ENTRY_TIME, deadline)])
+            self.assertEqual(len(rows), 3)
+            self.assertTrue(all(row.status == "SCORED" for row in rows))
+            self.assertEqual(funding_store.status()["captures"], 1)
+            self.assertEqual(funding_store.status()["events"], 0)
+
 
 
 if __name__ == "__main__":
