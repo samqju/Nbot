@@ -202,10 +202,12 @@ class GovernanceLedger:
         if any(event["event_type"] == "OFFLINE_EVALUATION_PASS" for event in events):
             raise ValueError("OFFLINE_EVALUATION_ALREADY_RECORDED")
         try:
-            finite = all(math.isfinite(float(value)) for value in (
-                result.net_r, result.max_drawdown_r, result.worst_trade_r,
-                result.cost_coverage,
-            ))
+            finite = all(
+                not isinstance(value, bool) and isinstance(value, (int, float))
+                and math.isfinite(float(value))
+                for value in (result.net_r, result.max_drawdown_r,
+                              result.worst_trade_r, result.cost_coverage)
+            )
         except (TypeError, ValueError, OverflowError):
             finite = False
         if (type(result.trades) is not int or type(result.independent_events) is not int
@@ -261,9 +263,11 @@ class GovernanceLedger:
         if any(event["event_type"] == "PAPER_PROBATION_PASS" for event in events):
             raise ValueError("PAPER_PROBATION_ALREADY_RECORDED")
         try:
-            finite = all(math.isfinite(float(value)) for value in (
-                result.net_r, result.max_drawdown_r, result.cost_coverage,
-            ))
+            finite = all(
+                not isinstance(value, bool) and isinstance(value, (int, float))
+                and math.isfinite(float(value))
+                for value in (result.net_r, result.max_drawdown_r, result.cost_coverage)
+            )
         except (TypeError, ValueError, OverflowError):
             finite = False
         if (type(result.period_start_ms) is not int or type(result.period_end_ms) is not int
@@ -297,7 +301,8 @@ class GovernanceLedger:
         if any(event["event_type"] == "LIVE_SUSPENDED" for event in events):
             raise ValueError("LIVE_SUSPENDED_CANDIDATE_CANNOT_REAUTHORISE")
         if (type(explicit_confirmation) is not bool or not explicit_confirmation
-                or not all((operator_id, scope)) or not _is_sha256(risk_policy_digest)
+                or not all(isinstance(value, str) and value for value in (operator_id, scope))
+                or not _is_sha256(risk_policy_digest)
                 or type(expires_at_ms) is not int or type(now_ms) is not int
                 or expires_at_ms <= now_ms):
             raise ValueError("EXPLICIT_SCOPED_UNEXPIRED_APPROVAL_REQUIRED")
