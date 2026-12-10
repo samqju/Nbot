@@ -65,13 +65,8 @@ def _verify_persisted_decisions(
             "SELECT COUNT(*) FROM decision_records WHERE batch_digest=?",
             (decisions.digest,),
         ).fetchone()[0]
-        persisted_link_count = db.execute(
-            "SELECT COUNT(*) FROM decision_context_links WHERE batch_digest=?",
-            (decisions.digest,),
-        ).fetchone()[0]
-        if (persisted_record_count != len(decisions.records)
-                or persisted_link_count != len(decisions.records)):
-            raise ValueError("V5_COUNTERFACTUAL_DECISION_OR_CONTEXT_COVERAGE_INVALID")
+        if persisted_record_count != len(decisions.records):
+            raise ValueError("V5_COUNTERFACTUAL_DECISION_RECORD_COVERAGE_INVALID")
         expected_summary = {
             "event_open_ms": decisions.event_open_ms,
             "universe_digest": decisions.universe_digest,
@@ -140,6 +135,12 @@ def _verify_persisted_decisions(
                 if source is None or source["digest"] != link["context_record_digest"]:
                     raise ValueError("V5_COUNTERFACTUAL_MARKET_CONTEXT_SOURCE_MISMATCH")
             stored[decision.decision_id] = link
+        link_count = db.execute(
+            "SELECT COUNT(*) FROM decision_context_links WHERE batch_digest=?",
+            (decisions.digest,),
+        ).fetchone()[0]
+        if link_count != len(decisions.records):
+            raise ValueError("V5_COUNTERFACTUAL_DECISION_CONTEXT_COVERAGE_INVALID")
         return stored
 
 
@@ -291,18 +292,6 @@ class V5CounterfactualOutcomeStore:
                 or not Path(candle_path).is_file()):
             raise ValueError("V5_COUNTERFACTUAL_OUTCOME_SOURCE_LEDGER_MISSING")
 
-        # Re-run the pure simulator from the supplied frozen sources. This
-        # independently validates their internal digests, coverage and the
-        # complete deterministic result before anything is persisted.
-        from .v5_counterfactual_simulator import simulate_counterfactual_paths
-        verified_simulation = simulate_counterfactual_paths(decision_batch, candle_batch)
-        if verified_simulation != simulation:
-            raise ValueError("V5_COUNTERFACTUAL_OUTCOME_SIMULATION_RECOMPUTE_MISMATCH")
-
-        expected_rows = {row.decision_id: row for row in decision_batch.records}
-        if (len(simulation.rows) != len(expected_rows)
-                or {row.decision_id for row in simulation.rows} != set(expected_rows)):
-            raise ValueError("V5_COUNTERFACTUAL_OUTCOME_DECISION_COVERAGE_INVALID")
         expected_simulation = {
             "version": simulation.version,
             "policy_id": simulation.policy_id,
@@ -315,6 +304,19 @@ class V5CounterfactualOutcomeStore:
         }
         if _digest(expected_simulation) != simulation.digest:
             raise ValueError("V5_COUNTERFACTUAL_OUTCOME_SIMULATION_DIGEST_INVALID")
+
+        # Re-run the pure simulator from the supplied frozen sources. This
+        # independently validates their internal digests, coverage and the
+        # complete deterministic result before anything is persisted.
+        from .v5_counterfactual_simulator import simulate_counterfactual_paths
+        verified_simulation = simulate_counterfactual_paths(decision_batch, candle_batch)
+        if verified_simulation != simulation:
+            raise ValueError("V5_COUNTERFACTUAL_OUTCOME_SIMULATION_RECOMPUTE_MISMATCH")
+
+        expected_rows = {row.decision_id: row for row in decision_batch.records}
+        if (len(simulation.rows) != len(expected_rows)
+                or {row.decision_id for row in simulation.rows} != set(expected_rows)):
+            raise ValueError("V5_COUNTERFACTUAL_OUTCOME_DECISION_COVERAGE_INVALID")
 
         links = _verify_persisted_decisions(experience_path, decision_batch)
         _verify_persisted_candles(candle_path, candle_batch)
