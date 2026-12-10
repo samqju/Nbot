@@ -186,6 +186,9 @@ class GovernanceLedger:
                                   min_trades: int = 100, min_events: int = 30):
         if not isinstance(result, Evaluation):
             raise ValueError("OFFLINE_EVALUATION_RESULT_INVALID")
+        if (type(min_trades) is not int or min_trades <= 0
+                or type(min_events) is not int or min_events <= 0):
+            raise ValueError("OFFLINE_EVALUATION_POLICY_INVALID")
         events = self._events(result.model_id)
         if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
             raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
@@ -242,6 +245,10 @@ class GovernanceLedger:
                             min_trades: int = 100, min_events: int = 30):
         if not isinstance(result, PaperResult):
             raise ValueError("PAPER_PROBATION_RESULT_INVALID")
+        if (type(min_trades) is not int or min_trades <= 0
+                or type(min_events) is not int or min_events <= 0
+                or type(now_ms) is not int or now_ms <= 0):
+            raise ValueError("PAPER_PROBATION_POLICY_OR_TIME_INVALID")
         events = self._events(result.model_id)
         if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
             raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
