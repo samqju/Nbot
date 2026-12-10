@@ -129,8 +129,8 @@ class V5EvidenceStore:
             f"INSERT OR IGNORE INTO {table} ({column_sql}) VALUES ({marks})", values
         )
         where = " AND ".join(f"{column}=?" for column in
-                             (("decision_id",) if table in ("v5_decisions", "v5_entries")
-                              else ("decision_id", "exit_policy_id")))
+                             (("decision_id", "exit_policy_id") if table == "v5_outcomes"
+                              else ("decision_id",)))
         stored = conn.execute(
             f"SELECT digest FROM {table} WHERE {where}", key
         ).fetchone()
