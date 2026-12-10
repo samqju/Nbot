@@ -51,6 +51,7 @@ class TrainingExample:
     features: tuple[float, ...]
     net_r: float
     source_digest: str
+    cost_complete: bool
 
     def validate(self) -> None:
         if (not self.decision_id or not self.symbol or self.symbol != self.symbol.upper()
@@ -60,6 +61,7 @@ class TrainingExample:
                 or self.matured_at_ms <= self.event_open_ms
                 or len(self.features) != len(FEATURE_NAMES)
                 or not _sha(self.source_digest)
+                or type(self.cost_complete) is not bool or not self.cost_complete
                 or isinstance(self.net_r, bool)
                 or not isinstance(self.net_r, (int, float))
                 or not math.isfinite(float(self.net_r))
@@ -235,7 +237,7 @@ def train_candidate(
 
 def evaluate_candidate(
     candidate: CandidateArtifact, training: Dataset, evaluation: Dataset, *,
-    baseline_id: str, baseline_scores: dict[str, float],
+    baseline_id: str, baseline_scores: dict[str, float], evaluation_as_of_ms: int,
     policy: TrainingPolicy = TrainingPolicy(),
 ) -> OfflineEvaluation:
     """Evaluate a frozen candidate on later, purged data; select one decision per event."""
@@ -261,8 +263,11 @@ def evaluate_candidate(
         or not math.isfinite(float(value)) for value in baseline_scores.values()
     ):
         raise ValueError("V5_BASELINE_SCORE_COVERAGE_INVALID")
-    if not evaluation.examples:
-        raise ValueError("V5_EVALUATION_DATASET_EMPTY")
+    if (not evaluation.examples or type(evaluation_as_of_ms) is not int
+            or evaluation_as_of_ms <= 0):
+        raise ValueError("V5_EVALUATION_DATASET_EMPTY_OR_CLOCK_INVALID")
+    if any(row.matured_at_ms > evaluation_as_of_ms for row in evaluation.examples):
+        raise ValueError("V5_EVALUATION_LABEL_NOT_MATURE")
     train_events = {row.event_open_ms for row in training.examples}
     eval_events = sorted({row.event_open_ms for row in evaluation.examples})
     if (not eval_events or min(eval_events) <= max(train_events)
@@ -272,10 +277,6 @@ def evaluate_candidate(
     if (len(eval_events) < policy.min_evaluation_events
             or len(evaluation.examples) < policy.min_evaluation_rows):
         raise ValueError("V5_WAIT_FOR_EVALUATION_SAMPLE")
-    if any(row.matured_at_ms < row.event_open_ms
-           or row.matured_at_ms > max(r.matured_at_ms for r in evaluation.examples)
-           for row in evaluation.examples):
-        raise ValueError("V5_EVALUATION_LABEL_CHRONOLOGY_INVALID")
     lgb, np = _imports()
     booster = lgb.Booster(model_str=candidate.model_text)
     x, _ = _matrix(evaluation.examples, np)
@@ -320,7 +321,7 @@ def evaluate_candidate(
     return OfflineEvaluation(
         candidate.model_id, candidate.model_digest, evaluation.digest,
         len(outcomes), len(eval_events), sum(outcomes), max_drawdown,
-        min(outcomes), payload["positive_rate"], 1.0, sum(baseline),
+        min(outcomes), payload["positive_rate"], payload["cost_coverage"], sum(baseline),
         baseline_id, True, True, tuple(payload["selected"]), _digest(payload),
     )
 
