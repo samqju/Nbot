@@ -8,12 +8,12 @@ import tempfile
 import unittest
 
 from nbot.observation.models import Candle
-from nbot.observation.v5_experience import DecisionBatch, DecisionRecord, INTERVAL_MS
+from nbot.observation.v5_experience import (\n    CandleBatch, CandleCoverage, DecisionBatch, DecisionRecord,\n    INTERVAL_MS, LOOKBACK,\n)\nfrom nbot.observation.models import SourceCapture
 from nbot.observation.v5_counterfactual_capture import (
     BARS_PER_HORIZON, build_counterfactual_candle_batch,
 )
 from nbot.observation.v5_counterfactual_simulator import simulate_counterfactual_paths
-from nbot.observation.v5_counterfactual_outcomes import V5CounterfactualOutcomeStore
+from nbot.observation.v5_counterfactual_outcomes import V5CounterfactualOutcomeStore\nfrom nbot.observation.v5_counterfactual_policy import build_counterfactual_entry_plans\nfrom nbot.observation.v5_counterfactual_policy_simulator import simulate_counterfactual_policy_paths\nfrom nbot.observation.v5_counterfactual_policy_outcomes import V5CounterfactualPolicyOutcomeStore
 
 
 def canonical(value):
@@ -250,6 +250,60 @@ class V5CounterfactualOutcomeStoreTests(unittest.TestCase):
                     simulation, decision_batch=decisions, candle_batch=candles,
                     experience_path=experience, candle_path=candle_path,
                 )
+
+
+    def test_separate_policy_outcome_store_persists_every_decision_immutably(self):
+        from nbot.observation.v5_experience import CandleBatch
+        decisions, candles, _ = fixtures()
+        event = decisions.event_open_ms
+        first_past = event - (LOOKBACK - 1) * INTERVAL_MS
+        past_rows = tuple(
+            Candle("BTCUSDT", first_past + i * INTERVAL_MS,
+                   first_past + i * INTERVAL_MS + INTERVAL_MS - 1,
+                   100.0, 101.0, 99.0, 100.0, 10.0, 1000.0, 20, 6.0, 600.0)
+            for i in range(LOOKBACK)
+        )
+        cov_payload = {"symbol":"BTCUSDT","status":"COMPLETE","reason":None,
+                       "candles":[asdict(row) for row in past_rows]}
+        past_cov = CandleCoverage("BTCUSDT","COMPLETE",None,past_rows,digest(cov_payload))
+        stamp = event + INTERVAL_MS - 1
+        source = SourceCapture("fixture",stamp,stamp)
+        past_payload = {
+            "version":"NBOT_V5_FULL_CANDLE_EXPERIENCE_V1",
+            "event_open_ms":event,"universe_digest":decisions.universe_digest,
+            "started_at_ms":stamp,"finished_at_ms":stamp,
+            "source_capture":asdict(source),"coverage":[asdict(past_cov)],
+        }
+        past = CandleBatch(event,decisions.universe_digest,stamp,stamp,source,
+                           (past_cov,),digest(past_payload))
+        plans = build_counterfactual_entry_plans(decisions,past,candles)
+        simulation = simulate_counterfactual_policy_paths(decisions,past,candles,plans)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "v5"
+            root.mkdir()
+            experience, candle_path = persist_sources(root, decisions, candles)
+            store = V5CounterfactualPolicyOutcomeStore(root / "policy_outcomes.db")
+            store.initialize()
+            batch = store.append(
+                simulation, decision_batch=decisions, decision_candle_batch=past,
+                future_candle_batch=candles, plan_batch=plans,
+                experience_path=experience, candle_path=candle_path,
+            )
+            rows = store.rows(batch)
+            self.assertEqual(len(rows), len(decisions.records))
+            self.assertEqual({row["decision_status"] for row in rows},
+                             {"QUALIFIED", "REJECTED"})
+            self.assertEqual(store.status()["outcomes"], 2)
+            self.assertEqual(store.append(
+                simulation, decision_batch=decisions, decision_candle_batch=past,
+                future_candle_batch=candles, plan_batch=plans,
+                experience_path=experience, candle_path=candle_path,
+            ), batch)
+            with sqlite3.connect(store.path) as db:
+                with self.assertRaisesRegex(sqlite3.DatabaseError,"IMMUTABLE_V5_CF_POLICY_OUTCOME"):
+                    db.execute("DELETE FROM v5_cf_policy_outcomes")
+            with self.assertRaisesRegex(RuntimeError,"NO_ORDER_AUTHORITY"):
+                store.submit_order()
 
 
 if __name__ == "__main__":
