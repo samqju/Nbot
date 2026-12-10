@@ -92,3 +92,10 @@ The new audit is read-only, uses only explicitly supplied V5 database paths, has
 
 
 The decision ledger now also has an append-only `decision_context_links` side table. Each decision is bound to the exact shortlist-refresh record used for its symbol, or to its source universe-snapshot record when no refresh exists. A QUALIFIED decision cannot be persisted without a corresponding shortlist-refresh record. The exporter verifies these references against the stored refresh rows and the decision digest. This is a non-destructive additive schema extension; older decisions without links remain visible and are blocked from training.
+
+
+## Funding-proof linkage — 2026-12-10
+
+The V5 evidence ledger now has an append-only `v5_outcome_funding_links` table. When the virtual engine finalizes using the persisted funding-capture workflow, it records the exact funding capture digest, proof payload and shared three-policy outcome evidence digest. The exporter can receive the funding ledger path, verify the funding capture payload digest, compare the exact proof payload, and validate the funding coverage window against the actual virtual entry and scored exit. Missing links or missing funding-ledger access remain blocked; incomplete funding proofs remain unscorable. This link is written after the immutable outcome batch, so an interruption between writes leaves a detectable missing link and does not produce a training-eligible row.
+
+This does not resolve rejected/non-entered counterfactual outcomes or independently verified label-maturity evidence. The exporter still emits no training examples.
