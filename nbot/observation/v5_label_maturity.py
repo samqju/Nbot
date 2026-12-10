@@ -234,7 +234,7 @@ class V5LabelMaturityStore:
                     digest TEXT PRIMARY KEY, decision_id TEXT NOT NULL, symbol TEXT NOT NULL,
                     funding_capture_digest TEXT NOT NULL,
                     accounting_digest TEXT NOT NULL,
-                    market_path_digest TEXT NOT NULL,
+                    outcome_evidence_digest TEXT NOT NULL,
                     mature_at_ms INTEGER NOT NULL,
                     payload_json TEXT NOT NULL
                 );
