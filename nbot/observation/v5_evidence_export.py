@@ -1,10 +1,9 @@
 """Read-only audit of V5 decision-to-outcome evidence for model export.
 
-This module deliberately does not fabricate feature values or label timestamps.
-Current V5 candle evidence does not persist all candidate-factory features (notably
-taker-buy imbalance), and scored outcome rows do not persist an independently
-queryable maturity timestamp or funding-proof foreign key. Such rows remain
-visible in the coverage manifest but are not emitted as TrainingExample objects.
+This audit verifies decision context, virtual-entry, selected-outcome and (when
+supplied) funding-capture lineage. It deliberately emits no training examples:
+counterfactual outcomes for rejected/non-entered opportunities and independently
+verified point-in-time label maturity are still required before broad training.
 """
 from __future__ import annotations
 
@@ -199,6 +198,7 @@ def audit_v5_evidence_export(
         context_kind = context_batch_digest = context_record_digest = None
         funding_capture_digest = None
         funding_link = funding_links.get(decision_id)
+        context_link = context_links.get(decision_id)
         if funding_link is not None:
             link_payload = _payload_digest_valid(
                 funding_link["payload_json"], funding_link["digest"]
