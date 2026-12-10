@@ -720,7 +720,16 @@ This is a plan-generation prototype, not a claim that rejected opportunities wer
 - [x] Apply a versioned 24-hour finality delay after the later of trade exit and funding-capture time.
 - [x] Persist proofs in a separate append-only V5 ledger with digest verification, exact retry and immutable update/delete guards.
 - [x] Add focused tests for valid maturity, early rejection, incomplete coverage, symbol mismatch, tampered proof digest and immutable storage.
-- [ ] Integrate maturity proofs into the read-only evidence exporter and verify their exact linkage to actual virtual outcomes.
+- [x] Integrate maturity proofs into the read-only evidence exporter and verify exact decision, symbol, entry/exit, accounting, funding capture/proof, and outcome-evidence linkage.
+- [ ] Add verified prospective quote-based cost evidence and link it to counterfactual outcome paths.
 - [ ] Build prospective quote-based cost evidence for counterfactual opportunities; historical OHLC paths without contemporaneous quotes remain ineligible for after-cost labels.
 
 The 24-hour delay is a conservative research policy, not an exchange finality guarantee. No training examples or order authority are added by this milestone.
+
+
+### Maturity proof exporter integration — 2026-12-10
+
+- [x] Maturity proof includes exact decision ID and persisted outcome evidence digest.
+- [x] Exporter validates proof digest, server-clock evidence, 24-hour delay, funding proof/capture, accounting digest, symbol, and trade window.
+- [x] Reject duplicate, orphan, or mismatched maturity proofs.
+- [x] Keep all rows blocked from training until point-in-time feature reconstruction and complete population coverage are implemented.
