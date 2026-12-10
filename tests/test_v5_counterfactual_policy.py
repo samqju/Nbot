@@ -145,7 +145,7 @@ class V5CounterfactualEntryPolicyTests(unittest.TestCase):
 
     def test_tampered_decision_candles_or_decision_record_are_rejected(self):
         decisions, past, future = self.fixtures()
-        with self.assertRaisesRegex(ValueError, "DECISION_CANDLE_BATCH_DIGEST_INVALID"):
+        with self.assertRaisesRegex(ValueError, "DECISION_CANDLES_MISMATCH"):
             build_counterfactual_entry_plans(decisions, replace(past, digest="f" * 64), future)
         altered_record = replace(decisions.records[0], feature_digest="9" * 64)
         altered_records = (altered_record,) + decisions.records[1:]
