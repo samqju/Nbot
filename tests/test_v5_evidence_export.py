@@ -20,6 +20,14 @@ def _setup(path, evidence=False):
                     decision_id TEXT, symbol TEXT, side TEXT, status TEXT,
                     digest TEXT, payload_json TEXT
                 );
+                CREATE TABLE decision_context_links(
+                    batch_digest TEXT, decision_id TEXT, context_kind TEXT,
+                    context_batch_digest TEXT, context_record_digest TEXT,
+                    digest TEXT, payload_json TEXT
+                );
+                CREATE TABLE market_refresh_records(
+                    batch_digest TEXT, symbol TEXT, digest TEXT
+                );
             """)
         else:
             db.executescript("""
@@ -91,6 +99,22 @@ def test_audit_preserves_all_decisions_and_blocks_incomplete_training(tmp_path):
                        "side": entered["side"], "entry_time_ms": 300000,
                        "exit_time_ms": 14430000},
     }
+    context_payload = {
+        "decision_batch_digest": "e" * 64,
+        "decision_id": entered["decision_id"],
+        "event_open_ms": entered["event_open_ms"],
+        "symbol": entered["symbol"], "side": entered["side"],
+        "decision_digest": exp_digest,
+        "context_kind": "UNIVERSE_SNAPSHOT",
+        "context_batch_digest": entered["universe_digest"],
+        "context_record_digest": "d" * 64,
+    }
+    with sqlite3.connect(exp) as db:
+        db.execute("INSERT INTO decision_context_links VALUES(?,?,?,?,?,?,?)",
+                   (context_payload["decision_batch_digest"], entered["decision_id"],
+                    context_payload["context_kind"], context_payload["context_batch_digest"],
+                    context_payload["context_record_digest"], _digest(context_payload),
+                    json.dumps(context_payload, sort_keys=True, separators=(",", ":"))))
     with sqlite3.connect(ev) as db:
         db.execute("INSERT INTO v5_decisions VALUES(?,?,?)",
                    (entered["decision_id"], json.dumps(evidence_decision),
@@ -113,6 +137,10 @@ def test_audit_preserves_all_decisions_and_blocks_incomplete_training(tmp_path):
     }
     assert manifest.training_examples == ()
     assert manifest.counts["COUNTERFACTUAL_PENDING"] == 1
+    entered_row = next(row for row in manifest.rows
+                       if row.decision_id == "qualified-entered")
+    assert entered_row.market_context_kind == "UNIVERSE_SNAPSHOT"
+    assert "FUNDING_PROOF_LINEAGE" in entered_row.reason
 
 
 def test_audit_rejects_tampered_experience_decision(tmp_path):
