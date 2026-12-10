@@ -645,8 +645,11 @@ The audit deliberately emits zero training examples until all required features,
 - [x] Add full-universe matured 4-hour future-candle capture, anchored strictly after an explicit common decision-time boundary.
 - [x] Preserve complete/incomplete coverage for every decision-batch symbol in a separate append-only ledger.
 - [x] Validate exact 48-bar horizon, candle identity/timestamps, clock agreement, and horizon maturity.
-- [ ] Build conservative shadow fill/exit simulation. OHLC intrabar stop/target ambiguity must remain unscorable rather than guessed.
+- [x] Add first conservative gross-only shadow path simulator: first future candle open, fixed 2R target, explicit stop/target ambiguity, and full decision manifest. It emits no training examples and is not a fill/cost/funding simulator.
 - [ ] Bind shadow outcomes to the exact entry market context, selected exit policy, funding capture proof and maturity timestamp.
 - [ ] Integrate coverage manifest so rejected/non-entered opportunities are retained and only fully proven outcomes can reach candidate datasets.
 
 This first milestone captures future market evidence only. It is not a counterfactual outcome engine and creates no training labels.
+
+
+The first simulator is intentionally gross-only and remains blocked from training. Exact persisted decision-context binding, marketable bid/ask execution evidence, cost/funding proof, durable outcome ledger and exporter integration remain required before this milestone can be considered complete.
