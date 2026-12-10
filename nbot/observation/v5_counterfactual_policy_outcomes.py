@@ -55,6 +55,73 @@ def _valid_digest(value):
             and all(ch in "0123456789abcdef" for ch in value))
 
 
+
+def _verify_persisted_decision_candles(
+    experience_path: str | Path, candles,
+) -> None:
+    """Require the exact decision-time candle batch in the experience ledger."""
+    from .v5_experience import CandleBatch
+    if not isinstance(candles, CandleBatch):
+        raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_CANDLE_BATCH_INVALID")
+    with _read_only(experience_path) as db:
+        batch = db.execute(
+            "SELECT event_open_ms,universe_digest,started_at_ms,finished_at_ms,"
+            "complete,expected_symbols,complete_symbols,payload_json "
+            "FROM candle_batches WHERE digest=?", (candles.digest,),
+        ).fetchone()
+        summary = {
+            "event_open_ms": candles.event_open_ms,
+            "universe_digest": candles.universe_digest,
+            "started_at_ms": candles.started_at_ms,
+            "finished_at_ms": candles.finished_at_ms,
+            "source_capture": asdict(candles.source_capture),
+            "digest": candles.digest, "complete": candles.complete,
+            "expected_symbols": len(candles.coverage),
+            "complete_symbols": len(candles.complete_symbols),
+        }
+        if (batch is None or batch["event_open_ms"] != candles.event_open_ms
+                or batch["universe_digest"] != candles.universe_digest
+                or batch["started_at_ms"] != candles.started_at_ms
+                or batch["finished_at_ms"] != candles.finished_at_ms
+                or batch["complete"] != int(candles.complete)
+                or batch["expected_symbols"] != len(candles.coverage)
+                or batch["complete_symbols"] != len(candles.complete_symbols)
+                or json.loads(batch["payload_json"]) != summary):
+            raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_CANDLE_BATCH_NOT_PERSISTED")
+        for coverage in candles.coverage:
+            saved = db.execute(
+                "SELECT status,reason,digest,payload_json FROM candle_coverage "
+                "WHERE batch_digest=? AND symbol=?",
+                (candles.digest, coverage.symbol),
+            ).fetchone()
+            expected_summary = {
+                "symbol": coverage.symbol, "status": coverage.status,
+                "reason": coverage.reason, "digest": coverage.digest,
+            }
+            if (saved is None or saved["status"] != coverage.status
+                    or saved["reason"] != coverage.reason
+                    or saved["digest"] != coverage.digest
+                    or json.loads(saved["payload_json"]) != expected_summary):
+                raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_CANDLE_COVERAGE_MISMATCH")
+            rows = db.execute(
+                "SELECT open_time_ms,digest,payload_json FROM candle_rows "
+                "WHERE batch_digest=? AND symbol=? ORDER BY open_time_ms",
+                (candles.digest, coverage.symbol),
+            ).fetchall()
+            expected_rows = [
+                (row.open_time_ms, _digest(asdict(row)), _canonical(asdict(row)))
+                for row in coverage.candles
+            ]
+            if [(row["open_time_ms"], row["digest"], row["payload_json"])
+                    for row in rows] != expected_rows:
+                raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_CANDLE_ROWS_MISMATCH")
+        count = db.execute(
+            "SELECT COUNT(*) FROM candle_coverage WHERE batch_digest=?",
+            (candles.digest,),
+        ).fetchone()[0]
+        if count != len(candles.coverage):
+            raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_CANDLE_COVERAGE_INVALID")
+
 class V5CounterfactualPolicyOutcomeStore:
     """Immutable one-row-per-decision store for the all-decision policy."""
 
@@ -149,6 +216,7 @@ class V5CounterfactualPolicyOutcomeStore:
         if _digest(expected_batch) != simulation.digest:
             raise ValueError("V5_COUNTERFACTUAL_POLICY_SIMULATION_DIGEST_INVALID")
 
+        _verify_persisted_decision_candles(experience_path, decision_candle_batch)
         links = _verify_persisted_decisions(experience_path, decision_batch)
         _verify_persisted_candles(candle_path, future_candle_batch)
         decisions = {row.decision_id: row for row in decision_batch.records}
