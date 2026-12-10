@@ -452,6 +452,7 @@ class V5VirtualTradeEngine:
         now_ms: int,
         funding_events: Iterable[FundingSettlement],
         funding_proof: FundingCoverageProof,
+        funding_capture_digest: str | None = None,
     ) -> tuple[ArmResult, ...] | None:
         if not isinstance(funding_proof, FundingCoverageProof):
             raise ValueError("V5_FUNDING_COVERAGE_PROOF_REQUIRED")
@@ -485,6 +486,11 @@ class V5VirtualTradeEngine:
             })
             bound_rows = tuple(replace(row, evidence_digest=evidence_digest) for row in rows)
             persist_to_v5_ledger(self.store, bound_rows)
+            if funding_capture_digest is not None:
+                self.store.record_funding_capture_link(
+                    decision_id=decision_id, capture_digest=funding_capture_digest,
+                    proof=asdict(funding_proof), evidence_digest=evidence_digest,
+                )
             self.lab.acknowledge_persisted(decision_id)
             del self._active[decision_id]
             return bound_rows
@@ -526,6 +532,7 @@ class V5VirtualTradeEngine:
             return self.finalize(
                 decision_id, now_ms=max(now_ms, capture.captured_at_ms),
                 funding_events=capture.settlements, funding_proof=capture.proof,
+                funding_capture_digest=capture.capture_digest,
             )
 
     @property
