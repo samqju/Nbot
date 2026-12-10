@@ -109,7 +109,7 @@ def _verify_persisted_decision_candles(
                 (candles.digest, coverage.symbol),
             ).fetchall()
             expected_rows = [
-                (row.open_time_ms, _digest(asdict(row)), _canonical(asdict(row)))
+                (row.open_time_ms, _digest(_canonical(asdict(row))), _canonical(asdict(row)))
                 for row in coverage.candles
             ]
             if [(row["open_time_ms"], row["digest"], row["payload_json"])
