@@ -175,7 +175,7 @@ def persist_sources(root, decisions, candles):
         ))
         for candle in past_rows:
             db.execute("INSERT INTO candle_rows VALUES(?,?,?,?,?)",(
-                past_digest,"BTCUSDT",candle.open_time_ms,digest(asdict(candle)),
+                past_digest,"BTCUSDT",candle.open_time_ms,digest(canonical(asdict(candle))),
                 canonical(asdict(candle)),
             ))
         summary = {
