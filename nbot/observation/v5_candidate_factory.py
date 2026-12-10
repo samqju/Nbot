@@ -396,9 +396,16 @@ class V5CandidateStore:
         if row is None:
             return None
         payload = json.loads(row[0])
-        return CandidateArtifact(
+        candidate = CandidateArtifact(
             **{**payload, "feature_names": tuple(payload["feature_names"])}
         )
+        base = {k: v for k, v in asdict(candidate).items() if k != "model_digest"}
+        if (_digest(base) != candidate.model_digest
+                or candidate.feature_version != FEATURE_VERSION
+                or candidate.feature_names != FEATURE_NAMES
+                or candidate.order_authority != ORDER_AUTHORITY):
+            raise ValueError("V5_CANDIDATE_ARTIFACT_CORRUPT")
+        return candidate
 
 
 def register_candidate_with_governance(ledger, candidate: CandidateArtifact, *, now_ms: int):
