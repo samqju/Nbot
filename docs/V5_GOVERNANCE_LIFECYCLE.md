@@ -152,3 +152,10 @@ The new policy simulator is a gross OHLC research path only. It does not establi
 The read-only evidence exporter now accepts the separate all-decision policy outcome ledger. It verifies batch and row digests, decision identity/status, plan digest, and the exact immutable decision-context link before joining the policy outcome to the original experience decision. The exporter exposes the plan batch, plan digest, outcome digest, status and reason without replacing or mixing actual virtual-trade evidence or the earlier selector-based counterfactual ledger.
 
 Both qualified and rejected decisions with a gross-only path are explicitly marked blocked pending verified bid/ask execution costs, funding coverage and label maturity. NO_PLAN and other non-scored statuses remain visible as pending/unscorable and are never converted to losses. The exporter still emits no training examples.
+
+
+## PR #51 addendum — explicit label maturity proof — 2026-12-10
+
+Added `nbot/observation/v5_label_maturity.py` as a separate, append-only proof stage for actual virtual-trade evidence. It verifies the exact immutable funding-capture row, capture digest, proof payload, symbol, full entry-to-exit coverage, and equality between persisted settlement events and the capture payload. A proof is only issued after a versioned 24-hour delay following the later of exit time and funding-capture time. The proof binds the funding capture/proof digests, market-path digest, accounting digest, trade window and maturity timestamps.
+
+The 24-hour delay is an explicit conservative research policy, not a guarantee that Binance will never revise historical data. This stage does not create training labels, does not make gross-only OHLC counterfactuals eligible, and has no order authority. The evidence exporter is not yet wired to consume these proofs; that integration and prospective quote-based counterfactual evidence remain required.
