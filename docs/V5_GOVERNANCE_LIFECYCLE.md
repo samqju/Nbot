@@ -159,3 +159,10 @@ Both qualified and rejected decisions with a gross-only path are explicitly mark
 Added `nbot/observation/v5_label_maturity.py` as a separate, append-only proof stage for actual virtual-trade evidence. It verifies the exact immutable funding-capture row, capture digest, proof payload, symbol, full entry-to-exit coverage, and equality between persisted settlement events and the capture payload. A proof is only issued after a versioned 24-hour delay following the later of exit time and funding-capture time. The proof binds the funding capture/proof digests, market-path digest, accounting digest, trade window and maturity timestamps.
 
 The 24-hour delay is an explicit conservative research policy, not a guarantee that Binance will never revise historical data. This stage does not create training labels, does not make gross-only OHLC counterfactuals eligible, and has no order authority. The evidence exporter is not yet wired to consume these proofs; that integration and prospective quote-based counterfactual evidence remain required.
+
+
+## PR #51 addendum — maturity proof to exporter lineage — 2026-12-10
+
+The maturity proof now carries the exact decision ID and exact persisted virtual-outcome evidence digest, alongside the accounting digest, funding-capture digest, funding-proof digest, trade entry/exit times, and Binance server-clock samples. The separate maturity ledger records the decision ID and these source references.
+
+The read-only evidence exporter can now accept `label_maturity_path`, validate the maturity ledger and join each proof to exactly one scored virtual outcome. It checks decision identity, symbol, entry/exit times, accounting digest, funding capture/proof, and outcome evidence digest. Orphan, duplicate, mismatched, or malformed proofs are rejected. A verified maturity proof still does not make an outcome training-eligible: point-in-time feature reconstruction and complete population coverage remain outstanding. Counterfactual OHLC-only paths remain blocked from after-cost labels.
