@@ -382,6 +382,18 @@ class V5VirtualTradeTests(unittest.TestCase):
             self.assertTrue(all(row.status == "SCORED" for row in rows))
             self.assertEqual(funding_store.status()["captures"], 1)
             self.assertEqual(funding_store.status()["events"], 0)
+            with sqlite3.connect(store.path) as db:
+                link = db.execute(
+                    "SELECT capture_digest,proof_json,evidence_digest "
+                    "FROM v5_outcome_funding_links WHERE decision_id='d1'"
+                ).fetchone()
+            self.assertIsNotNone(link)
+            with sqlite3.connect(funding_store.path) as db:
+                capture = db.execute(
+                    "SELECT capture_digest,proof_json FROM v5_funding_captures"
+                ).fetchone()
+            self.assertEqual(link[0], capture[0])
+            self.assertEqual(json.loads(link[1]), json.loads(capture[1]))
 
 
 
