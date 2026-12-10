@@ -200,7 +200,7 @@ def audit_v5_evidence_export(
         else:
             # The present schemas cannot independently prove all required export fields.
             status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
-                "POINT_IN_TIME_FEATURES_LABEL_MATURITY_AND_FUNDING_PROOF_LINEAGE_NOT_ALL_QUERYABLE"
+                "MARKET_REFRESH_FUNDING_PROOF_AND_COUNTERFACTUAL_LINEAGE_INCOMPLETE"
             )
 
         result.append(ExportCoverageRow(
