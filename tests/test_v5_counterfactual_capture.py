@@ -79,7 +79,7 @@ class V5CounterfactualCaptureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             store = V5CounterfactualCandleStore(Path(td) / "v5" / "counterfactual.db")
             store.initialize()
-            self.assertEqual(store.append(batch), batch.digest)
+            self.assertEqual(store.append(batch, decision_batch=decisions), batch.digest)
             status = store.status()
             self.assertEqual(status["batches"], 1)
             self.assertEqual(status["coverage_rows"], 2)
