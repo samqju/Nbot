@@ -653,3 +653,17 @@ This first milestone captures future market evidence only. It is not a counterfa
 
 
 The first simulator is intentionally gross-only and remains blocked from training. Exact persisted decision-context binding, marketable bid/ask execution evidence, cost/funding proof, durable outcome ledger and exporter integration remain required before this milestone can be considered complete.
+
+
+## PR #51 addendum — durable counterfactual outcome lineage — 2026-12-10
+
+- [x] Add a separate append-only SQLite ledger for counterfactual simulation batches and one outcome row per decision.
+- [x] Require the exact decision batch and future-candle batch to exist in their source ledgers before outcome persistence.
+- [x] Verify persisted decision payload digests and require a valid immutable decision-to-context link for every decision.
+- [x] Verify exact shortlist-refresh source records and all persisted future-candle coverage/candle rows.
+- [x] Bind every outcome to its decision digest, context-link digest, decision-batch digest and future-candle-batch digest.
+- [x] Add immutable update/delete triggers, exact-retry idempotency, row/batch digest verification on reads, and focused tests.
+- [ ] Extend the exporter to read the new counterfactual manifest while preserving all decision statuses and never treating no-entry/rejected rows as losses.
+- [ ] Add independently verified marketable bid/ask execution costs, funding proof and outcome maturity before any net-R training label can be emitted.
+
+The new ledger stores the current simulator's gross-only reference-price results. It does not convert them into fills, after-cost outcomes or training labels. It remains research-only and has no order authority.
