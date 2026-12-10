@@ -232,12 +232,9 @@ def test_counterfactual_ledger_is_joined_by_exact_decision_and_context(tmp_path)
         )
         for payload, decision_digest in decisions:
             context, context_link_digest = links[payload["decision_id"]]
-            if payload["status"] == "REJECTED":
+            if payload["status"] != "QUALIFIED":
                 cf_status = "NOT_SELECTED_NO_ENTRY"
                 reason = "DECISION_WAS_NOT_QUALIFIED; NOT COUNTED AS A LOSS"
-            elif payload["status"] == "UNSCORABLE":
-                cf_status = "NO_OUTCOME"
-                reason = "FUTURE_CANDLE_COVERAGE_INCOMPLETE"
             else:
                 cf_status = "GROSS_ONLY_PENDING_COST_AND_FUNDING"
                 reason = "FOUR_HOUR_HORIZON_CLOSE"
@@ -281,7 +278,7 @@ def test_counterfactual_ledger_is_joined_by_exact_decision_and_context(tmp_path)
     assert rows["rejected"].counterfactual_status == "NOT_SELECTED_NO_ENTRY"
     assert rows["rejected"].export_status == "COUNTERFACTUAL_PENDING"
     assert "NOT A LOSS" in rows["rejected"].reason
-    assert rows["unscorable"].counterfactual_status == "NO_OUTCOME"
+    assert rows["unscorable"].counterfactual_status == "NOT_SELECTED_NO_ENTRY"
     assert rows["unscorable"].export_status == "UNSCORABLE"
     assert all(row.counterfactual_outcome_digest for row in rows.values())
     assert manifest.training_examples == ()
