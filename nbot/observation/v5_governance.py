@@ -112,21 +112,25 @@ class GovernanceLedger:
     def _events(self, model_id: str) -> tuple[dict, ...]:
         with self._connect() as db:
             rows = db.execute(
-                "SELECT payload,digest,created_at_ms FROM governance_events "
+                "SELECT event_type,payload,digest,created_at_ms FROM governance_events "
                 "WHERE model_id=? ORDER BY seq", (model_id,)
             ).fetchall()
         events = []
-        for raw, stored_digest, created_at_ms in rows:
+        previous_time = 0
+        for stored_type, raw, stored_digest, created_at_ms in rows:
             try:
                 event = json.loads(raw)
                 _, actual_digest = _digest(event)
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError("GOVERNANCE_EVENT_PAYLOAD_INVALID") from exc
-            if (actual_digest != stored_digest
+            if (actual_digest != stored_digest or event.get("version") != VERSION
+                    or event.get("event_type") != stored_type
                     or event.get("created_at_ms") != created_at_ms
+                    or created_at_ms <= previous_time
                     or event.get("model_id") != model_id):
                 raise ValueError("GOVERNANCE_EVENT_DIGEST_INVALID")
             events.append({**event, "digest": stored_digest})
+            previous_time = created_at_ms
         return tuple(events)
 
     def _candidate(self, model_id: str) -> dict:
