@@ -54,6 +54,11 @@ class ExportCoverageRow:
     market_context_record_digest: str | None
     funding_capture_digest: str | None
     exit_policy_id: str
+    counterfactual_batch_digest: str | None = None
+    counterfactual_candle_batch_digest: str | None = None
+    counterfactual_outcome_digest: str | None = None
+    counterfactual_status: str | None = None
+    counterfactual_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,11 +101,101 @@ def _payload_digest_valid(raw: str, stored_digest: str) -> dict | None:
         return None
 
 
+def _load_counterfactual_outcomes(path: str | Path | None) -> dict[tuple[str, str], dict]:
+    """Read and verify immutable shadow-outcome rows, keyed by source batch/decision."""
+    if path is None:
+        return {}
+    with _read_only(path) as db:
+        try:
+            batches = db.execute(
+                "SELECT digest,simulator_version,policy_id,decision_batch_digest,"
+                "candle_batch_digest,decision_as_of_ms,row_count,payload_json "
+                "FROM v5_cf_outcome_batches"
+            ).fetchall()
+            outcomes = db.execute(
+                "SELECT batch_digest,decision_id,symbol,side,decision_status,status,reason,"
+                "decision_digest,context_kind,context_batch_digest,context_record_digest,"
+                "context_link_digest,candle_coverage_digest,payload_json,digest "
+                "FROM v5_cf_outcomes ORDER BY batch_digest,decision_id"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_LEDGER_SCHEMA_INVALID") from exc
+
+    by_batch = {}
+    for batch in batches:
+        payload = _payload_digest_valid(batch["payload_json"], batch["digest"])
+        if (payload is None
+                or payload.get("version") != "NBOT_V5_COUNTERFACTUAL_OUTCOMES_V1"
+                or payload.get("order_authority") != ORDER_AUTHORITY
+                or payload.get("simulator_version") != batch["simulator_version"]
+                or payload.get("policy_id") != batch["policy_id"]
+                or payload.get("decision_batch_digest") != batch["decision_batch_digest"]
+                or payload.get("candle_batch_digest") != batch["candle_batch_digest"]
+                or payload.get("decision_as_of_ms") != batch["decision_as_of_ms"]
+                or payload.get("row_count") != batch["row_count"]):
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_BATCH_DIGEST_INVALID")
+        by_batch[batch["digest"]] = {
+            "payload": payload, "rows": [], "count": 0,
+        }
+
+    result = {}
+    for row in outcomes:
+        batch = by_batch.get(row["batch_digest"])
+        if batch is None:
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_ORPHAN_OUTCOME")
+        try:
+            outcome = json.loads(row["payload_json"])
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_OUTCOME_JSON_INVALID") from exc
+        batch_payload = batch["payload"]
+        expected_digest = _digest({
+            "simulation_digest": batch_payload.get("simulation_digest"),
+            "decision_batch_digest": batch_payload.get("decision_batch_digest"),
+            "candle_batch_digest": batch_payload.get("candle_batch_digest"),
+            "decision_context_link_digest": row["context_link_digest"],
+            "result": outcome,
+        })
+        if (not isinstance(outcome, dict) or expected_digest != row["digest"]
+                or outcome.get("decision_id") != row["decision_id"]
+                or outcome.get("symbol") != row["symbol"]
+                or outcome.get("side") != row["side"]
+                or outcome.get("decision_status") != row["decision_status"]
+                or outcome.get("status") != row["status"]
+                or outcome.get("reason") != row["reason"]
+                or outcome.get("decision_digest") != row["decision_digest"]
+                or not isinstance(row["context_link_digest"], str)
+                or len(row["context_link_digest"]) != 64
+                or outcome.get("candle_coverage_digest") != row["candle_coverage_digest"]):
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_OUTCOME_LINEAGE_INVALID")
+        batch["count"] += 1
+        key = (batch_payload["decision_batch_digest"], row["decision_id"])
+        if key in result:
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_OUTCOME_AMBIGUOUS")
+        result[key] = {
+            "batch_digest": row["batch_digest"],
+            "candle_batch_digest": batch_payload["candle_batch_digest"],
+            "outcome_digest": row["digest"],
+            "context_kind": row["context_kind"],
+            "context_batch_digest": row["context_batch_digest"],
+            "context_record_digest": row["context_record_digest"],
+            "context_link_digest": row["context_link_digest"],
+            "decision_digest": row["decision_digest"],
+            "symbol": row["symbol"], "side": row["side"],
+            "decision_status": row["decision_status"],
+            "status": row["status"], "reason": row["reason"],
+        }
+    for batch in by_batch.values():
+        if batch["count"] != batch["payload"]["row_count"]:
+            raise ValueError("V5_EXPORT_COUNTERFACTUAL_ROW_COVERAGE_INVALID")
+    return result
+
+
 def audit_v5_evidence_export(
     experience_path: str | Path,
     evidence_path: str | Path,
     *,
     funding_path: str | Path | None = None,
+    counterfactual_path: str | Path | None = None,
     exit_policy_id: str = "FIXED_2R_V1",
 ) -> ExportCoverageManifest:
     """Audit every persisted experience decision; never silently drop a row.
@@ -172,6 +267,7 @@ def audit_v5_evidence_export(
         except sqlite3.OperationalError:
             context_links = {}
 
+    counterfactual_rows = _load_counterfactual_outcomes(counterfactual_path)
     result: list[ExportCoverageRow] = []
     seen: set[str] = set()
     for row in exp_rows:
@@ -199,6 +295,18 @@ def audit_v5_evidence_export(
         funding_capture_digest = None
         funding_link = funding_links.get(decision_id)
         context_link = context_links.get(decision_id)
+        counterfactual = counterfactual_rows.get((row["batch_digest"], decision_id))
+        if counterfactual is not None:
+            if (counterfactual["decision_digest"] != row["digest"]
+                    or counterfactual["symbol"] != row["symbol"]
+                    or counterfactual["side"] != row["side"]
+                    or counterfactual["decision_status"] != row["status"]
+                    or context_link is None
+                    or counterfactual["context_link_digest"] != context_link["digest"]
+                    or counterfactual["context_kind"] != context_link["context_kind"]
+                    or counterfactual["context_batch_digest"] != context_link["context_batch_digest"]
+                    or counterfactual["context_record_digest"] != context_link["context_record_digest"]):
+                raise ValueError("V5_EXPORT_COUNTERFACTUAL_DECISION_CONTEXT_MISMATCH")
         if funding_link is not None:
             link_payload = _payload_digest_valid(
                 funding_link["payload_json"], funding_link["digest"]
@@ -315,9 +423,21 @@ def audit_v5_evidence_export(
         if row["status"] == "UNSCORABLE":
             status, reason = "UNSCORABLE", "DECISION_HAS_NO_COMPLETE_FEATURE_OR_MARKET_EVIDENCE"
         elif row["status"] == "REJECTED":
-            status, reason = "COUNTERFACTUAL_PENDING", "REJECTED_OPPORTUNITY_REQUIRES_SHADOW_REPLAY"
+            status, reason = "COUNTERFACTUAL_PENDING", "REJECTED_OPPORTUNITY_REQUIRES_COUNTERFACTUAL_ENTRY_POLICY"
+            if counterfactual is not None and counterfactual["status"] == "NOT_SELECTED_NO_ENTRY":
+                reason = "REJECTED_OPPORTUNITY_RETAINED_AS_NOT_SELECTED_NO_ENTRY; NOT A LOSS"
         elif entry is None:
-            status, reason = "NO_ENTRY", "QUALIFIED_DECISION_WAS_NOT_VIRTUALLY_ENTERED"
+            if (counterfactual is not None
+                    and counterfactual["status"] == "GROSS_ONLY_PENDING_COST_AND_FUNDING"):
+                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                    "COUNTERFACTUAL_GROSS_ONLY; VERIFIED_COST_AND_FUNDING_REQUIRED"
+                )
+            elif counterfactual is not None:
+                status, reason = "COUNTERFACTUAL_PENDING", (
+                    "COUNTERFACTUAL_PATH_NOT_SCORED:" + counterfactual["status"]
+                )
+            else:
+                status, reason = "NO_ENTRY", "QUALIFIED_DECISION_WAS_NOT_VIRTUALLY_ENTERED"
         elif outcome is None:
             status, reason = "NO_OUTCOME", "SELECTED_EXIT_POLICY_OUTCOME_NOT_PERSISTED"
         elif outcome["status"] != "SCORED":
@@ -352,6 +472,11 @@ def audit_v5_evidence_export(
             row["status"], status, reason, row["digest"], ev_digest,
             entry_digest, outcome_digest, context_kind, context_batch_digest,
             context_record_digest, funding_capture_digest, exit_policy_id,
+            counterfactual["batch_digest"] if counterfactual is not None else None,
+            counterfactual["candle_batch_digest"] if counterfactual is not None else None,
+            counterfactual["outcome_digest"] if counterfactual is not None else None,
+            counterfactual["status"] if counterfactual is not None else None,
+            counterfactual["reason"] if counterfactual is not None else None,
         ))
 
     payload = {
