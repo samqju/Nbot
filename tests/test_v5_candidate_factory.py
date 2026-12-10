@@ -29,7 +29,7 @@ class V5CandidateFactoryTests(unittest.TestCase):
             num_boost_round=30, early_stopping_rounds=5, min_data_in_leaf=5,
         )
         training = self._dataset(0, 25)
-        evaluation = self._dataset(20 * 60 * 60 * 1000, 22)
+        evaluation = self._dataset(7_200_000 + 14_400_000, 22)
         candidate = train_candidate(
             training, model_id="candidate-1", code_revision="abc123", now_ms=99_000_000,
             policy=policy,
@@ -48,8 +48,12 @@ class V5CandidateFactoryTests(unittest.TestCase):
             store.initialize()
             store.register(candidate)
             self.assertEqual(store.get("candidate-1"), candidate)
-            with self.assertRaises(Exception):
-                store.register(type(candidate)(**{**candidate.__dict__, "model_id":"candidate-1"}))
+            changed = train_candidate(
+                training, model_id="candidate-1", code_revision="different-revision",
+                now_ms=99_000_001, policy=policy,
+            )
+            with self.assertRaisesRegex(ValueError, "ID_REUSED"):
+                store.register(changed)
 
     def test_rejects_chronological_overlap_and_same_dataset(self):
         policy = TrainingPolicy(
