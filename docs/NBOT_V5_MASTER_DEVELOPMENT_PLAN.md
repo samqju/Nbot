@@ -637,3 +637,15 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 - [ ] Complete latest-head full regression and fix any failures.
 
 The audit deliberately emits zero training examples until all required features, outcome maturity and funding lineage can be verified. This is a fail-closed coverage milestone, not a completed production exporter or a model-training dataset.
+
+
+## Counterfactual replay — first milestone
+
+- [x] Add full-universe matured 4-hour future-candle capture, anchored strictly after an explicit common decision-time boundary.
+- [x] Preserve complete/incomplete coverage for every decision-batch symbol in a separate append-only ledger.
+- [x] Validate exact 48-bar horizon, candle identity/timestamps, clock agreement, and horizon maturity.
+- [ ] Build conservative shadow fill/exit simulation. OHLC intrabar stop/target ambiguity must remain unscorable rather than guessed.
+- [ ] Bind shadow outcomes to the exact entry market context, selected exit policy, funding capture proof and maturity timestamp.
+- [ ] Integrate coverage manifest so rejected/non-entered opportunities are retained and only fully proven outcomes can reach candidate datasets.
+
+This first milestone captures future market evidence only. It is not a counterfactual outcome engine and creates no training labels.
