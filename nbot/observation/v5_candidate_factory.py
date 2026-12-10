@@ -74,22 +74,37 @@ class Dataset:
     digest: str
     feature_version: str = FEATURE_VERSION
 
+    @staticmethod
+    def _content_digest(rows: tuple[TrainingExample, ...]) -> str:
+        payload = {
+            "version": VERSION, "feature_version": FEATURE_VERSION,
+            "feature_names": FEATURE_NAMES, "examples": [asdict(x) for x in rows],
+        }
+        return _digest(payload)
+
+    def validate(self) -> None:
+        if self.feature_version != FEATURE_VERSION or not self.examples:
+            raise ValueError("V5_DATASET_CONTRACT_INVALID")
+        seen = set()
+        for row in self.examples:
+            row.validate()
+            if row.decision_id in seen:
+                raise ValueError("V5_DATASET_DUPLICATE_DECISION")
+            seen.add(row.decision_id)
+        expected = tuple(sorted(self.examples, key=lambda x: (x.event_open_ms, x.decision_id)))
+        if expected != self.examples or self._content_digest(self.examples) != self.digest:
+            raise ValueError("V5_DATASET_DIGEST_INVALID")
+
     @classmethod
     def build(cls, examples: Iterable[TrainingExample]) -> "Dataset":
         rows = tuple(sorted(examples, key=lambda x: (x.event_open_ms, x.decision_id)))
         if not rows:
             raise ValueError("V5_DATASET_EMPTY")
-        seen = set()
         for row in rows:
             row.validate()
-            if row.decision_id in seen:
-                raise ValueError("V5_DATASET_DUPLICATE_DECISION")
-            seen.add(row.decision_id)
-        payload = {
-            "version": VERSION, "feature_version": FEATURE_VERSION,
-            "feature_names": FEATURE_NAMES, "examples": [asdict(x) for x in rows],
-        }
-        return cls(rows, _digest(payload))
+        dataset = cls(rows, cls._content_digest(rows))
+        dataset.validate()
+        return dataset
 
 
 @dataclass(frozen=True)
@@ -176,6 +191,7 @@ def train_candidate(
     if (not isinstance(dataset, Dataset) or dataset.feature_version != FEATURE_VERSION
             or not model_id or not code_revision or type(now_ms) is not int or now_ms <= 0):
         raise ValueError("V5_CANDIDATE_IDENTITY_INVALID")
+    dataset.validate()
     if len(dataset.examples) > policy.max_training_rows:
         raise ValueError("V5_TRAINING_ROW_LIMIT_EXCEEDED")
     events = sorted({row.event_open_ms for row in dataset.examples})
@@ -233,6 +249,18 @@ def evaluate_candidate(
             or evaluation.digest == training.digest
             or not baseline_id):
         raise ValueError("V5_EVALUATION_CANDIDATE_OR_DATASET_INVALID")
+    training.validate()
+    evaluation.validate()
+    candidate_payload = asdict(candidate)
+    candidate_base = {k: v for k, v in candidate_payload.items() if k != "model_digest"}
+    if not _sha(candidate.model_digest) or _digest(candidate_base) != candidate.model_digest:
+        raise ValueError("V5_EVALUATION_CANDIDATE_DIGEST_INVALID")
+    expected_ids = {row.decision_id for row in evaluation.examples}
+    if set(baseline_scores) != expected_ids or any(
+        isinstance(value, bool) or not isinstance(value, (int, float))
+        or not math.isfinite(float(value)) for value in baseline_scores.values()
+    ):
+        raise ValueError("V5_BASELINE_SCORE_COVERAGE_INVALID")
     if not evaluation.examples:
         raise ValueError("V5_EVALUATION_DATASET_EMPTY")
     train_events = {row.event_open_ms for row in training.examples}
@@ -270,8 +298,6 @@ def evaluate_candidate(
             float(baseline_scores.get(evaluation.examples[i].decision_id, -1e9)),
             evaluation.examples[i].decision_id,
         ))
-        if evaluation.examples[baseline_index].decision_id not in baseline_scores:
-            raise ValueError("V5_BASELINE_SCORE_MISSING")
         baseline.append(float(evaluation.examples[baseline_index].net_r))
     outcomes = [float(evaluation.examples[i].net_r) for i in chosen]
     if not all(math.isfinite(x) for x in outcomes + baseline):
@@ -343,7 +369,10 @@ class V5CandidateStore:
         payload = asdict(candidate)
         encoded = _canonical(payload)
         base = {k: v for k, v in payload.items() if k != "model_digest"}
-        if _digest(base) != candidate.model_digest:
+        if (_digest(base) != candidate.model_digest
+                or candidate.feature_version != FEATURE_VERSION
+                or candidate.feature_names != FEATURE_NAMES
+                or not candidate.model_text):
             raise ValueError("V5_CANDIDATE_ARTIFACT_DIGEST_INVALID")
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT OR IGNORE INTO candidate_artifacts VALUES(?,?,?,?,?)",
