@@ -111,7 +111,7 @@ def audit_v5_evidence_export(
         raise ValueError("V5_EXPORT_EXIT_POLICY_UNKNOWN")
     with _read_only(experience_path) as exp, _read_only(evidence_path) as ev:
         exp_rows = exp.execute(
-            "SELECT decision_id,symbol,side,status,digest,payload_json "
+            "SELECT batch_digest,decision_id,symbol,side,status,digest,payload_json "
             "FROM decision_records ORDER BY decision_id"
         ).fetchall()
         evidence_decisions = {
@@ -175,6 +175,7 @@ def audit_v5_evidence_export(
             )
             if (context_payload is None
                     or context_payload.get("decision_id") != decision_id
+                    or context_payload.get("decision_batch_digest") != row["batch_digest"]
                     or context_payload.get("decision_digest") != row["digest"]
                     or context_payload.get("symbol") != row["symbol"]
                     or context_payload.get("side") != row["side"]
@@ -196,7 +197,8 @@ def audit_v5_evidence_export(
             elif context_kind == "UNIVERSE_SNAPSHOT":
                 if (context_batch_digest != exp_payload.get("universe_digest")
                         or not isinstance(context_record_digest, str)
-                        or len(context_record_digest) != 64):
+                        or len(context_record_digest) != 64
+                        or any(ch not in "0123456789abcdef" for ch in context_record_digest)):
                     raise ValueError("V5_EXPORT_UNIVERSE_CONTEXT_REFERENCE_INVALID")
             else:
                 raise ValueError("V5_EXPORT_MARKET_CONTEXT_KIND_INVALID")
