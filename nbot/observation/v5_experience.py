@@ -869,6 +869,8 @@ class V5ExperienceLedger:
                     raise ValueError("V5_DECISION_CONTEXT_REFRESH_NOT_PERSISTED")
                 for row in batch.records:
                     refresh_row = refresh_by_symbol.get(row.symbol)
+                    if row.status == "QUALIFIED" and refresh_row is None:
+                        raise ValueError("V5_QUALIFIED_DECISION_WITHOUT_REFRESH_LINK")
                     if refresh_row is not None:
                         stored_context = db.execute(
                             "SELECT digest FROM market_refresh_records "
