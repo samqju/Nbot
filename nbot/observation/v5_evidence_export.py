@@ -210,6 +210,7 @@ def audit_v5_evidence_export(
                     or link_payload.get("decision_id") != decision_id
                     or link_payload.get("capture_digest") != funding_link["capture_digest"]
                     or link_payload.get("proof") != proof_payload
+                    or json.loads(funding_link["proof_json"]) != proof_payload
                     or link_payload.get("evidence_digest") != funding_link["evidence_digest"]):
                 raise ValueError("V5_EXPORT_FUNDING_LINK_DIGEST_INVALID")
             funding_capture_digest = funding_link["capture_digest"]
@@ -223,6 +224,10 @@ def audit_v5_evidence_export(
                 if (capture_payload is None
                         or capture_payload.get("symbol") != row["symbol"]
                         or capture_payload.get("proof") != proof_payload
+                        or json.loads(capture_row["proof_json"]) != proof_payload
+                        or capture_row["symbol"] != row["symbol"]
+                        or capture_row["coverage_start_ms"] != proof_payload.get("coverage_start_ms")
+                        or capture_row["coverage_end_ms"] != proof_payload.get("coverage_end_ms")
                         or proof_payload.get("source_digest") is None
                         or proof_payload.get("symbol") != row["symbol"]):
                     raise ValueError("V5_EXPORT_FUNDING_CAPTURE_LINEAGE_MISMATCH")
