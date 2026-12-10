@@ -103,14 +103,38 @@ def build_rejected_shadow_sample(
         raise ValueError("V5_SHADOW_SAMPLE_TRACKED_SYMBOLS_INVALID")
 
     records = tuple(decision_batch.records)
+    batch_payload = {
+        "event_open_ms": decision_batch.event_open_ms,
+        "universe_digest": decision_batch.universe_digest,
+        "candle_batch_digest": decision_batch.candle_batch_digest,
+        "policy_id": decision_batch.policy_id,
+        "records": [asdict(row) for row in records],
+    }
+    if _digest(batch_payload) != decision_batch.digest:
+        raise ValueError("V5_SHADOW_SAMPLE_DECISION_BATCH_DIGEST_INVALID")
     ids = [row.decision_id for row in records]
     if len(ids) != len(set(ids)):
         raise ValueError("V5_SHADOW_SAMPLE_DECISION_IDS_DUPLICATE")
     for row in records:
+        decision_payload = {
+            "decision_id": row.decision_id, "event_open_ms": row.event_open_ms,
+            "symbol": row.symbol, "side": row.side, "status": row.status,
+            "reason": row.reason, "setup": row.setup, "regime": row.regime,
+            "feature_digest": row.feature_digest,
+            "cost_r_estimate": row.cost_r_estimate,
+            "initial_stop_price": row.initial_stop_price,
+            "selection_policy_id": row.selection_policy_id,
+            "universe_digest": row.universe_digest,
+            "candle_batch_digest": row.candle_batch_digest,
+        }
         if (not row.decision_id or not row.symbol or row.symbol != row.symbol.upper()
                 or row.side not in ("LONG", "SHORT")
                 or row.status not in ("QUALIFIED", "REJECTED", "UNSCORABLE")
-                or not row.regime):
+                or not isinstance(row.regime, str) or not row.regime
+                or _digest(decision_payload) != row.digest
+                or row.universe_digest != decision_batch.universe_digest
+                or row.candle_batch_digest != decision_batch.candle_batch_digest
+                or row.event_open_ms != decision_batch.event_open_ms):
             raise ValueError("V5_SHADOW_SAMPLE_DECISION_INVALID")
 
     by_symbol: dict[str, list] = {}
