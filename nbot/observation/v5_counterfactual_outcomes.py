@@ -81,10 +81,13 @@ def _verify_persisted_decisions(
             ).fetchone()
             if row is None:
                 raise ValueError("V5_COUNTERFACTUAL_DECISION_RECORD_MISSING")
+            stored_decision = json.loads(row["payload_json"])
+            digest_payload = {key: value for key, value in stored_decision.items()
+                              if key != "digest"}
             if (row["symbol"] != decision.symbol or row["side"] != decision.side
                     or row["status"] != decision.status or row["digest"] != decision.digest
-                    or json.loads(row["payload_json"]) != asdict(decision)
-                    or _digest(json.loads(row["payload_json"])) != decision.digest):
+                    or stored_decision != asdict(decision)
+                    or _digest(digest_payload) != decision.digest):
                 raise ValueError("V5_COUNTERFACTUAL_DECISION_RECORD_MISMATCH")
 
             link = db.execute(
