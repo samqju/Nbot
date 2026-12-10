@@ -302,14 +302,10 @@ class GovernanceLedger:
         }, now_ms)
 
     def current_live_authorisation(self, model_id: str, now_ms: int):
-        with self._connect() as db:
-            rows = db.execute(
-                "SELECT payload FROM governance_events WHERE model_id=? "
-                "AND event_type IN ('LIVE_AUTHORISED','LIVE_WARNING','LIVE_SUSPENDED') "
-                "ORDER BY seq", (model_id,)).fetchall()
+        if type(now_ms) is not int or now_ms < 0:
+            raise ValueError("GOVERNANCE_CURRENT_TIME_INVALID")
         active = None
-        for (raw,) in rows:
-            event = json.loads(raw)
+        for event in self._events(model_id):
             kind, payload = event["event_type"], event["payload"]
             if kind == "LIVE_AUTHORISED":
                 active = payload
@@ -320,7 +316,7 @@ class GovernanceLedger:
                     active = {**active, "warning": True}
                 elif kind == "LIVE_HEALTHY":
                     active = {**active, "warning": False}
-        if active and (active["expires_at_ms"] <= now_ms):
+        if active and active["expires_at_ms"] <= now_ms:
             return None
         return active
 
