@@ -95,6 +95,14 @@ class GovernanceLedger:
                 CREATE TABLE IF NOT EXISTS governance_meta(
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
+                CREATE UNIQUE INDEX IF NOT EXISTS governance_one_candidate
+                ON governance_events(model_id) WHERE event_type='CANDIDATE_CREATED';
+                CREATE UNIQUE INDEX IF NOT EXISTS governance_one_offline_pass
+                ON governance_events(model_id) WHERE event_type='OFFLINE_EVALUATION_PASS';
+                CREATE UNIQUE INDEX IF NOT EXISTS governance_one_paper_start
+                ON governance_events(model_id) WHERE event_type='PAPER_PROBATION_STARTED';
+                CREATE UNIQUE INDEX IF NOT EXISTS governance_one_paper_pass
+                ON governance_events(model_id) WHERE event_type='PAPER_PROBATION_PASS';
                 CREATE TRIGGER IF NOT EXISTS governance_no_update
                 BEFORE UPDATE ON governance_events
                 BEGIN SELECT RAISE(ABORT,'GOVERNANCE_EVENTS_APPEND_ONLY'); END;
@@ -123,7 +131,7 @@ class GovernanceLedger:
                 _, actual_digest = _digest(event)
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError("GOVERNANCE_EVENT_PAYLOAD_INVALID") from exc
-            if (actual_digest != stored_digest or event.get("version") != VERSION
+            if (not isinstance(event, dict) or actual_digest != stored_digest or event.get("version") != VERSION
                     or event.get("event_type") != stored_type
                     or event.get("created_at_ms") != created_at_ms
                     or created_at_ms <= previous_time
