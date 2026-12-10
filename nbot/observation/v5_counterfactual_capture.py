@@ -257,8 +257,39 @@ class V5CounterfactualCandleStore:
         symbols = tuple(row.symbol for row in batch.coverage)
         if (not isinstance(batch, CounterfactualCandleBatch)
                 or batch.version != VERSION or batch.order_authority != ORDER_AUTHORITY
-                or len(set(symbols)) != len(symbols) or not symbols):
+                or len(set(symbols)) != len(symbols) or not symbols
+                or symbols != tuple(sorted(symbols))
+                or any(not isinstance(value, str) or len(value) != 64
+                       or any(char not in "0123456789abcdef" for char in value)
+                       for value in (batch.decision_batch_digest, batch.universe_digest))
+                or type(batch.decision_as_of_ms) is not int
+                or batch.first_future_open_ms != (
+                    batch.decision_as_of_ms // INTERVAL_MS + 1
+                ) * INTERVAL_MS):
             raise ValueError("V5_COUNTERFACTUAL_BATCH_INVALID")
+        expected_times = tuple(
+            batch.first_future_open_ms + i * INTERVAL_MS
+            for i in range(BARS_PER_HORIZON)
+        )
+        last_close = expected_times[-1] + INTERVAL_MS - 1
+        if (batch.started_at_ms < last_close
+                or batch.server_time_before_ms < last_close
+                or batch.finished_at_ms < batch.started_at_ms
+                or batch.server_time_after_ms < batch.server_time_before_ms):
+            raise ValueError("V5_COUNTERFACTUAL_BATCH_TIME_INVALID")
+        for row in batch.coverage:
+            if row.status == "COMPLETE":
+                if (row.reason is not None or len(row.candles) != BARS_PER_HORIZON
+                        or any(not isinstance(candle, Candle)
+                               or candle.symbol != row.symbol
+                               or candle.open_time_ms != stamp
+                               for candle, stamp in zip(row.candles, expected_times))):
+                    raise ValueError("V5_COUNTERFACTUAL_COMPLETE_COVERAGE_INVALID")
+            elif row.status == "INCOMPLETE":
+                if not row.reason or row.candles:
+                    raise ValueError("V5_COUNTERFACTUAL_INCOMPLETE_COVERAGE_INVALID")
+            else:
+                raise ValueError("V5_COUNTERFACTUAL_COVERAGE_STATUS_INVALID")
         payload = {
             "version": VERSION, "event_open_ms": batch.event_open_ms,
             "decision_as_of_ms": batch.decision_as_of_ms,
