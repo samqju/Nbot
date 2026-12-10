@@ -622,3 +622,16 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 - Added focused tests in `tests/test_v5_candidate_factory.py`.
 - This is the model factory core only. The evidence-to-feature exporter that reconstructs training rows from V5's persisted candles, decisions, virtual entries, replay journals and confirmed funding is still required before real V5 experience can train a model. Rejected/non-entered decisions must not be silently labelled as losses or dropped from coverage reporting.
 - Candidate training/evaluation has not yet passed full regression on this commit. No candidate has been generated from live collected V5 experience; no paper contest, scheduler, deployment or live trading is enabled.
+
+
+## PR #51 addendum — evidence export audit — 2026-12-10
+
+- [x] Add read-only decision-to-entry-to-outcome coverage audit with digest and cross-ledger lineage checks.
+- [x] Preserve every experience decision in the manifest; rejected opportunities remain `COUNTERFACTUAL_PENDING`, and missing/invalid outcomes are never converted to losses.
+- [x] Add selected-exit-policy filtering; source ledgers remain untouched.
+- [ ] Build a complete point-in-time feature adapter. Current candle persistence lacks taker-buy imbalance, one of the frozen 17 features.
+- [ ] Persist/query an independently verifiable label-maturity timestamp and directly trace the funding proof used by each scored outcome.
+- [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
+- [ ] Add tests and run full regression on the new audit commit.
+
+The audit deliberately emits zero training examples until all required features, outcome maturity and funding lineage can be verified. This is a fail-closed coverage milestone, not a completed production exporter or a model-training dataset.
