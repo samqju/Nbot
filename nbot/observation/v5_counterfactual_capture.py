@@ -185,6 +185,7 @@ def capture_counterfactual_horizon(
         raise ValueError("V5_COUNTERFACTUAL_CLOCK_CHANGED_DURING_CAPTURE")
     return build_counterfactual_candle_batch(
         decision_batch=decision_batch,
+        decision_as_of_ms=decision_as_of_ms,
         started_at_ms=max(local_before, server_before),
         finished_at_ms=max(local_after, server_after),
         server_time_before_ms=server_before,
