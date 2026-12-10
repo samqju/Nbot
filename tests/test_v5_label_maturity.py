@@ -75,13 +75,19 @@ class V5LabelMaturityTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    class Clock:
+        def __init__(self, now_ms):
+            self.values = [now_ms, now_ms]
+        def server_time_ms(self):
+            return self.values.pop(0)
+
     def build(self, now_ms):
         return build_label_maturity_proof(
             self.funding_path, self.capture_digest,
             symbol="BTCUSDT", entry_time_ms=self.entry_ms,
             exit_time_ms=self.exit_ms,
             accounting_digest=self.accounting_digest,
-            market_path_digest=self.market_path_digest, now_ms=now_ms,
+            market_path_digest=self.market_path_digest, clock_client=self.Clock(now_ms),
         )
 
     def test_exact_funding_capture_can_mature_after_policy_delay(self):
@@ -126,7 +132,7 @@ class V5LabelMaturityTests(unittest.TestCase):
                 symbol="BTCUSDT", entry_time_ms=self.entry_ms,
                 exit_time_ms=self.exit_ms, accounting_digest=self.accounting_digest,
                 market_path_digest=self.market_path_digest,
-                now_ms=self.captured_ms + FINALITY_DELAY_MS,
+                clock_client=self.Clock(self.captured_ms + FINALITY_DELAY_MS),
             )
 
     def test_capture_for_another_symbol_is_rejected(self):
