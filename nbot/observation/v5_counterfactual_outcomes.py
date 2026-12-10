@@ -7,6 +7,7 @@ funding evidence, labels, or order authority.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict
 import hashlib
 import json
@@ -15,10 +16,10 @@ import sqlite3
 
 from .v5_counterfactual_capture import CounterfactualCandleBatch
 from .v5_counterfactual_simulator import (
-    CounterfactualSimulation, CounterfactualPathResult, ORDER_AUTHORITY,
+    CounterfactualSimulation, ORDER_AUTHORITY,
     POLICY_ID, VERSION as SIMULATOR_VERSION,
 )
-from .v5_experience import DecisionBatch, INTERVAL_MS
+from .v5_experience import DecisionBatch
 
 VERSION = "NBOT_V5_COUNTERFACTUAL_OUTCOMES_V1"
 DEFAULT_LEDGER = Path("data/observation/v5/counterfactual_outcomes.db")
@@ -32,12 +33,16 @@ def _digest(value: object) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+@contextmanager
 def _read_only(path: str | Path):
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        yield conn
+    finally:
+        conn.close()
 
 
 def _valid_digest(value: object) -> bool:
