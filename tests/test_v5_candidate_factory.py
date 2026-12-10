@@ -18,7 +18,7 @@ class V5CandidateFactoryTests(unittest.TestCase):
                 examples.append(TrainingExample(
                     f"d-{start}-{e}-{j}", event_ms, event_ms + 5 * 60 * 60 * 1000,
                     f"COIN{j}USDT", "LONG" if j % 2 == 0 else "SHORT",
-                    features, ((e + j) % 9 - 4) / 2.0, "a" * 64,
+                    features, ((e + j) % 9 - 4) / 2.0, "a" * 64, True,
                 ))
         return Dataset.build(examples)
 
@@ -37,7 +37,7 @@ class V5CandidateFactoryTests(unittest.TestCase):
         baseline = {row.decision_id: float(row.features[0]) for row in evaluation.examples}
         result = evaluate_candidate(
             candidate, training, evaluation, baseline_id="frozen-baseline-v1",
-            baseline_scores=baseline, policy=policy,
+            baseline_scores=baseline, evaluation_as_of_ms=99_000_000, policy=policy,
         )
         self.assertEqual(result.independent_events, 22)
         self.assertEqual(result.trades, 22)
@@ -69,7 +69,7 @@ class V5CandidateFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CHRONOLOGY_OR_PURGE"):
             evaluate_candidate(
                 candidate, training, self._dataset(1_000_000, 12, 2),
-                baseline_id="baseline", baseline_scores={}, policy=policy,
+                baseline_id="baseline", baseline_scores={}, evaluation_as_of_ms=99_000_000, policy=policy,
             )
 
 
