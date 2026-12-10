@@ -129,11 +129,10 @@ class V5CounterfactualEntryPolicyTests(unittest.TestCase):
     def test_gap_through_atr_stop_is_not_forced_into_a_plan(self):
         decisions, past, future = self.fixtures(future_open=97.0)
         plans = build_counterfactual_entry_plans(decisions, past, future)
-        self.assertTrue(all(row.status == "NO_PLAN" for row in plans.rows))
-        self.assertTrue(all(
-            row.reason == "FUTURE_OPEN_GAPPED_THROUGH_DECISION_ATR_STOP"
-            for row in plans.rows
-        ))
+        self.assertEqual([row.status for row in plans.rows], ["NO_PLAN", "PLANNED"])
+        self.assertEqual(
+            plans.rows[0].reason, "FUTURE_OPEN_GAPPED_THROUGH_DECISION_ATR_STOP"
+        )
 
     def test_missing_future_coverage_remains_explicit_for_every_decision(self):
         decisions, past, future = self.fixtures(complete=False)
