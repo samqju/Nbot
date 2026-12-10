@@ -80,12 +80,16 @@ def test_audit_preserves_all_decisions_and_blocks_incomplete_training(tmp_path):
         "v": "NBOT_V5_EVIDENCE_V1", "decision_id": entered["decision_id"],
         "decision_digest": evidence_decision_digest,
         "experience_decision_digest": exp_digest,
+        "entry": {"decision_id": entered["decision_id"], "symbol": entered["symbol"],
+                  "side": entered["side"]},
     }
     outcome_payload = {
         "v": "NBOT_V5_EVIDENCE_V1", "decision_id": entered["decision_id"],
         "exit_policy_id": "FIXED_2R_V1", "status": "SCORED",
         "evidence_digest": "c" * 64, "unscorable_reason": None,
-        "accounting": {"net_r": 1.2},
+        "accounting": {"net_r": 1.2, "symbol": entered["symbol"],
+                       "side": entered["side"], "entry_time_ms": 300000,
+                       "exit_time_ms": 14430000},
     }
     with sqlite3.connect(ev) as db:
         db.execute("INSERT INTO v5_decisions VALUES(?,?,?)",
