@@ -158,7 +158,8 @@ class GovernanceLedger:
     def register_candidate(self, model_id: str, model_digest: str, training_digest: str,
                            feature_version: str, code_revision: str, now_ms: int):
         if (any(not isinstance(value, str) or not value for value in
-                (model_id, model_digest, training_digest, feature_version, code_revision))
+                (model_id, feature_version, code_revision))
+                or not _is_sha256(model_digest) or not _is_sha256(training_digest)
                 or type(now_ms) is not int or now_ms <= 0):
             raise ValueError("CANDIDATE_PROVENANCE_REQUIRED")
         if self._events(model_id):
@@ -178,6 +179,8 @@ class GovernanceLedger:
         candidate = events[0]["payload"]
         if result.model_digest != candidate["model_digest"]:
             raise ValueError("OFFLINE_EVALUATION_MODEL_DIGEST_MISMATCH")
+        if not _is_sha256(result.dataset_digest):
+            raise ValueError("OFFLINE_EVALUATION_DATASET_DIGEST_INVALID")
         if result.dataset_digest == candidate["training_digest"]:
             raise ValueError("OFFLINE_EVALUATION_DATASET_NOT_UNSEEN")
         if any(event["event_type"] == "OFFLINE_EVALUATION_PASS" for event in events):
@@ -272,7 +275,7 @@ class GovernanceLedger:
         if paper is None or paper["payload"].get("model_digest") != model_digest:
             raise ValueError("PAPER_PROBATION_EVIDENCE_REQUIRED")
         if (type(explicit_confirmation) is not bool or not explicit_confirmation
-                or not all((operator_id, scope, risk_policy_digest))
+                or not all((operator_id, scope)) or not _is_sha256(risk_policy_digest)
                 or type(expires_at_ms) is not int or type(now_ms) is not int
                 or expires_at_ms <= now_ms):
             raise ValueError("EXPLICIT_SCOPED_UNEXPIRED_APPROVAL_REQUIRED")
