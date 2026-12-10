@@ -60,6 +60,8 @@ class LabelMaturityProof:
     funding_captured_at_ms: int
     mature_at_ms: int
     recorded_at_ms: int
+    clock_before_ms: int
+    clock_after_ms: int
     clock_source_digest: str
     finality_delay_ms: int
     digest: str
@@ -190,6 +192,7 @@ def build_label_maturity_proof(
         "market_path_digest": market_path_digest,
         "funding_captured_at_ms": row["captured_at_ms"],
         "mature_at_ms": mature_at, "recorded_at_ms": clock_after_ms,
+        "clock_before_ms": clock_before_ms, "clock_after_ms": clock_after_ms,
         "clock_source_digest": clock_source_digest,
         "finality_delay_ms": FINALITY_DELAY_MS,
         "order_authority": ORDER_AUTHORITY,
@@ -198,7 +201,8 @@ def build_label_maturity_proof(
         VERSION, POLICY_ID, symbol, entry_time_ms, exit_time_ms,
         funding_capture_digest, funding_proof_digest, accounting_digest,
         market_path_digest, row["captured_at_ms"], mature_at, clock_after_ms,
-        clock_source_digest, FINALITY_DELAY_MS, _digest(proof_payload),
+        clock_before_ms, clock_after_ms, clock_source_digest,
+        FINALITY_DELAY_MS, _digest(proof_payload),
     )
 
 
@@ -255,6 +259,17 @@ class V5LabelMaturityStore:
                 or proof.order_authority != ORDER_AUTHORITY
                 or proof.finality_delay_ms != FINALITY_DELAY_MS
                 or proof.mature_at_ms > proof.recorded_at_ms
+                or type(proof.clock_before_ms) is not int
+                or type(proof.clock_after_ms) is not int
+                or proof.clock_before_ms < 0
+                or proof.clock_after_ms < proof.clock_before_ms
+                or proof.clock_after_ms - proof.clock_before_ms > 10_000
+                or proof.recorded_at_ms != proof.clock_after_ms
+                or proof.clock_source_digest != _digest({
+                    "source": "BINANCE_USDM_PUBLIC_SERVER_TIME",
+                    "before_ms": proof.clock_before_ms,
+                    "after_ms": proof.clock_after_ms,
+                })
                 or not _valid_digest(proof.clock_source_digest)
                 or not all(_valid_digest(x) for x in (
                     proof.digest, proof.funding_capture_digest,
