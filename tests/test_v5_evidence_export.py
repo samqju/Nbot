@@ -2,7 +2,7 @@ import hashlib
 import json
 import sqlite3
 
-import pytest
+import unittest
 
 from nbot.observation.v5_evidence_export import audit_v5_evidence_export
 
@@ -153,5 +153,5 @@ def test_audit_rejects_tampered_experience_decision(tmp_path):
         db.execute("INSERT INTO decision_records VALUES(?,?,?,?,?,?,?)",
                    ("e" * 64, "bad", payload["symbol"], payload["side"],
                     payload["status"], digest, json.dumps(payload)))
-    with pytest.raises(ValueError, match="V5_EXPORT_EXPERIENCE_DECISION_DIGEST_INVALID"):
+    with unittest.TestCase().assertRaisesRegex(ValueError, "V5_EXPORT_EXPERIENCE_DECISION_DIGEST_INVALID"):
         audit_v5_evidence_export(exp, ev)
