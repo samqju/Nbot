@@ -142,7 +142,7 @@ class V5LabelMaturityTests(unittest.TestCase):
                 symbol="ETHUSDT", entry_time_ms=self.entry_ms,
                 exit_time_ms=self.exit_ms, accounting_digest=self.accounting_digest,
                 market_path_digest=self.market_path_digest,
-                now_ms=self.captured_ms + FINALITY_DELAY_MS,
+                clock_client=self.Clock(self.captured_ms + FINALITY_DELAY_MS),
             )
 
     def test_maturity_store_is_append_only_and_idempotent(self):
