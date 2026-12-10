@@ -16,9 +16,10 @@ import math
 from .models import Candle
 from .v5_experience import (
     CandleBatch, DecisionBatch, DecisionRecord, INTERVAL_MS, LOOKBACK,
-    _decision_batch_symbols,
 )
-from .v5_counterfactual_capture import CounterfactualCandleBatch
+from .v5_counterfactual_capture import (
+    CounterfactualCandleBatch, _decision_batch_symbols,
+)
 from .v5_counterfactual_simulator import _validate_candle_batch, ORDER_AUTHORITY
 
 VERSION = "NBOT_V5_COUNTERFACTUAL_ENTRY_POLICY_V1"
