@@ -1,0 +1,224 @@
+"""Read-only audit of V5 decision-to-outcome evidence for model export.
+
+This module deliberately does not fabricate feature values or label timestamps.
+Current V5 candle evidence does not persist all candidate-factory features (notably
+taker-buy imbalance), and scored outcome rows do not persist an independently
+queryable maturity timestamp or funding-proof foreign key. Such rows remain
+visible in the coverage manifest but are not emitted as TrainingExample objects.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Iterable
+
+VERSION = "NBOT_V5_EVIDENCE_EXPORT_AUDIT_V1"
+ORDER_AUTHORITY = "NONE"
+EXIT_POLICIES = ("FIXED_2R_V1", "TIME_EXIT_V1", "INTEGER_TRAIL_V1")
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _read_only(path: str | Path):
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
+@dataclass(frozen=True)
+class ExportCoverageRow:
+    decision_id: str
+    event_open_ms: int
+    symbol: str
+    side: str
+    decision_status: str
+    export_status: str
+    reason: str
+    experience_decision_digest: str
+    evidence_decision_digest: str | None
+    entry_digest: str | None
+    outcome_digest: str | None
+    exit_policy_id: str
+
+
+@dataclass(frozen=True)
+class ExportCoverageManifest:
+    version: str
+    exit_policy_id: str
+    rows: tuple[ExportCoverageRow, ...]
+    digest: str
+    training_examples: tuple = ()
+    order_authority: str = ORDER_AUTHORITY
+
+    @property
+    def counts(self) -> dict[str, int]:
+        result: dict[str, int] = {}
+        for row in self.rows:
+            result[row.export_status] = result.get(row.export_status, 0) + 1
+        return dict(sorted(result.items()))
+
+
+def _experience_decision_valid(payload: dict, stored_digest: str) -> bool:
+    fields = (
+        "decision_id", "event_open_ms", "symbol", "side", "status", "reason",
+        "setup", "regime", "feature_digest", "cost_r_estimate",
+        "initial_stop_price", "selection_policy_id", "universe_digest",
+        "candle_batch_digest",
+    )
+    return (
+        all(key in payload for key in fields)
+        and _digest({key: payload[key] for key in fields}) == stored_digest
+    )
+
+
+def _payload_digest_valid(raw: str, stored_digest: str) -> dict | None:
+    try:
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or _digest(payload) != stored_digest:
+            return None
+        return payload
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def audit_v5_evidence_export(
+    experience_path: str | Path,
+    evidence_path: str | Path,
+    *,
+    exit_policy_id: str = "FIXED_2R_V1",
+) -> ExportCoverageManifest:
+    """Audit every persisted experience decision; never silently drop a row.
+
+    This is a coverage/audit stage, not a feature exporter. It emits no training
+    examples until point-in-time feature reconstruction, funding lineage and
+    label-maturity evidence can all be independently verified.
+    """
+    if exit_policy_id not in EXIT_POLICIES:
+        raise ValueError("V5_EXPORT_EXIT_POLICY_UNKNOWN")
+    with _read_only(experience_path) as exp, _read_only(evidence_path) as ev:
+        exp_rows = exp.execute(
+            "SELECT decision_id,symbol,side,status,digest,payload_json "
+            "FROM decision_records ORDER BY decision_id"
+        ).fetchall()
+        evidence_decisions = {
+            row["decision_id"]: row
+            for row in ev.execute(
+                "SELECT decision_id,payload_json,digest FROM v5_decisions"
+            ).fetchall()
+        }
+        entries = {
+            row["decision_id"]: row
+            for row in ev.execute(
+                "SELECT decision_id,payload_json,digest FROM v5_entries"
+            ).fetchall()
+        }
+        outcomes = {
+            row["decision_id"]: row
+            for row in ev.execute(
+                "SELECT decision_id,status,payload_json,digest FROM v5_outcomes "
+                "WHERE exit_policy_id=?", (exit_policy_id,)
+            ).fetchall()
+        }
+
+    result: list[ExportCoverageRow] = []
+    seen: set[str] = set()
+    for row in exp_rows:
+        decision_id = row["decision_id"]
+        if decision_id in seen:
+            raise ValueError("V5_EXPORT_DUPLICATE_EXPERIENCE_DECISION")
+        seen.add(decision_id)
+        try:
+            exp_payload = json.loads(row["payload_json"])
+        except (TypeError, ValueError, json.JSONDecodeError):
+            exp_payload = {}
+        if not _experience_decision_valid(exp_payload, row["digest"]):
+            raise ValueError("V5_EXPORT_EXPERIENCE_DECISION_DIGEST_INVALID")
+        if (exp_payload.get("decision_id") != decision_id
+                or exp_payload.get("symbol") != row["symbol"]
+                or exp_payload.get("side") != row["side"]
+                or exp_payload.get("status") != row["status"]):
+            raise ValueError("V5_EXPORT_EXPERIENCE_DECISION_ROW_MISMATCH")
+
+        ev_dec = evidence_decisions.get(decision_id)
+        entry = entries.get(decision_id)
+        outcome = outcomes.get(decision_id)
+        ev_digest = entry_digest = outcome_digest = None
+        status, reason = "", ""
+
+        if ev_dec is not None:
+            ev_payload = _payload_digest_valid(ev_dec["payload_json"], ev_dec["digest"])
+            if ev_payload is None:
+                raise ValueError("V5_EXPORT_EVIDENCE_DECISION_DIGEST_INVALID")
+            ev_digest = ev_dec["digest"]
+            if (ev_payload.get("symbol") != row["symbol"]
+                    or ev_payload.get("side") != row["side"]
+                    or ev_payload.get("event_open_ms") != exp_payload["event_open_ms"]
+                    or ev_payload.get("feature_digest") != exp_payload["feature_digest"]):
+                raise ValueError("V5_EXPORT_EVIDENCE_DECISION_LINEAGE_MISMATCH")
+
+        if entry is not None:
+            entry_payload = _payload_digest_valid(entry["payload_json"], entry["digest"])
+            if entry_payload is None:
+                raise ValueError("V5_EXPORT_ENTRY_DIGEST_INVALID")
+            entry_digest = entry["digest"]
+            if (ev_dec is None
+                    or entry_payload.get("decision_digest") != ev_digest
+                    or entry_payload.get("experience_decision_digest") != row["digest"]
+                    or entry_payload.get("decision_id") != decision_id):
+                raise ValueError("V5_EXPORT_ENTRY_LINEAGE_MISMATCH")
+
+        if outcome is not None:
+            out_payload = _payload_digest_valid(outcome["payload_json"], outcome["digest"])
+            if out_payload is None:
+                raise ValueError("V5_EXPORT_OUTCOME_DIGEST_INVALID")
+            outcome_digest = outcome["digest"]
+            if (entry is None or out_payload.get("decision_id") != decision_id
+                    or out_payload.get("exit_policy_id") != exit_policy_id):
+                raise ValueError("V5_EXPORT_OUTCOME_WITHOUT_MATCHED_ENTRY")
+
+        if row["status"] == "UNSCORABLE":
+            status, reason = "UNSCORABLE", "DECISION_HAS_NO_COMPLETE_FEATURE_OR_MARKET_EVIDENCE"
+        elif row["status"] == "REJECTED":
+            status, reason = "COUNTERFACTUAL_PENDING", "REJECTED_OPPORTUNITY_REQUIRES_SHADOW_REPLAY"
+        elif entry is None:
+            status, reason = "NO_ENTRY", "QUALIFIED_DECISION_WAS_NOT_VIRTUALLY_ENTERED"
+        elif outcome is None:
+            status, reason = "NO_OUTCOME", "SELECTED_EXIT_POLICY_OUTCOME_NOT_PERSISTED"
+        elif outcome["status"] != "SCORED":
+            status, reason = "UNSCORABLE", "SELECTED_EXIT_POLICY_OUTCOME_IS_UNSCORABLE"
+        else:
+            # The present schemas cannot independently prove all required export fields.
+            status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                "POINT_IN_TIME_FEATURES_LABEL_MATURITY_AND_FUNDING_PROOF_LINEAGE_NOT_ALL_QUERYABLE"
+            )
+
+        result.append(ExportCoverageRow(
+            decision_id, exp_payload["event_open_ms"], row["symbol"], row["side"],
+            row["status"], status, reason, row["digest"], ev_digest,
+            entry_digest, outcome_digest, exit_policy_id,
+        ))
+
+    payload = {
+        "version": VERSION, "exit_policy_id": exit_policy_id,
+        "rows": [asdict(item) for item in result],
+        "training_examples": [],
+        "order_authority": ORDER_AUTHORITY,
+    }
+    return ExportCoverageManifest(
+        VERSION, exit_policy_id, tuple(result), _digest(payload), (), ORDER_AUTHORITY,
+    )
+
+
+def submit_order(*_args, **_kwargs):
+    raise RuntimeError("V5_EVIDENCE_EXPORT_AUDIT_HAS_NO_ORDER_AUTHORITY")
