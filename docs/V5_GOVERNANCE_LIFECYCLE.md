@@ -145,3 +145,10 @@ A plan is emitted only when both the original 49-bar decision history and the fu
 - [ ] Independently verified bid/ask execution costs, funding proof and label maturity remain mandatory before any result can become a training label.
 
 The new policy simulator is a gross OHLC research path only. It does not establish that rejected opportunities were executable, does not estimate net returns, and emits no training examples.
+
+
+## PR #51 addendum — uniform counterfactual outcome export integration — 2026-12-10
+
+The read-only evidence exporter now accepts the separate all-decision policy outcome ledger. It verifies batch and row digests, decision identity/status, plan digest, and the exact immutable decision-context link before joining the policy outcome to the original experience decision. The exporter exposes the plan batch, plan digest, outcome digest, status and reason without replacing or mixing actual virtual-trade evidence or the earlier selector-based counterfactual ledger.
+
+Both qualified and rejected decisions with a gross-only path are explicitly marked blocked pending verified bid/ask execution costs, funding coverage and label maturity. NO_PLAN and other non-scored statuses remain visible as pending/unscorable and are never converted to losses. The exporter still emits no training examples.
