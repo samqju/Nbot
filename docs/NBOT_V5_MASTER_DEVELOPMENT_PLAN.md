@@ -701,3 +701,13 @@ This is a plan-generation prototype, not a claim that rejected opportunities wer
 - [x] Separate immutable outcome database with source-ledger and context-link lineage, digest verification, exact-retry idempotency and no order authority.
 - [ ] Latest-head full CI and independent review.
 - [ ] Bid/ask fill/cost reconstruction, verified funding, and outcome maturity are still absent. Gross-only results must not enter candidate training.
+
+
+## PR #51 addendum — all-decision counterfactual exporter integration — 2026-12-10
+
+- [x] Extend the read-only evidence exporter with a separate optional input for the uniform all-decision policy outcome ledger.
+- [x] Verify batch/row digests, decision and plan identity, original decision status and exact immutable context-link digest.
+- [x] Preserve qualified, rejected and unscorable statuses; gross-only rejected paths are no longer left as merely "pending" when a hypothetical path exists.
+- [x] Keep the all-decision policy ledger separate from actual virtual-trade and selector-based counterfactual evidence.
+- [x] Keep training examples empty until verified bid/ask costs, funding and label maturity are independently available.
+- [ ] Add executable, point-in-time cost evidence and maturity proof; do not infer historical bid/ask fills from OHLC candles.
