@@ -686,9 +686,14 @@ def audit_v5_evidence_export(
                         or capture_row["coverage_end_ms"] != proof_payload.get("coverage_end_ms")
                         or capture_row["captured_at_ms"] < proof_payload.get("coverage_end_ms", 0)):
                     raise ValueError("V5_EXPORT_FUNDING_COVERAGE_WINDOW_MISMATCH")
-                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
-                    "COUNTERFACTUAL_POPULATION_COVERAGE_INCOMPLETE"
-                )
+                if maturity_payload is None:
+                    status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                        "LABEL_MATURITY_PROOF_MISSING"
+                    )
+                else:
+                    status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                        "POINT_IN_TIME_FEATURE_EXPORT_AND_POPULATION_COVERAGE_REQUIRED"
+                    )
 
         result.append(ExportCoverageRow(
             decision_id, exp_payload["event_open_ms"], row["symbol"], row["side"],
