@@ -733,3 +733,16 @@ The 24-hour delay is a conservative research policy, not an exchange finality gu
 - [x] Exporter validates proof digest, server-clock evidence, 24-hour delay, funding proof/capture, accounting digest, symbol, and trade window.
 - [x] Reject duplicate, orphan, or mismatched maturity proofs.
 - [x] Keep all rows blocked from training until point-in-time feature reconstruction and complete population coverage are implemented.
+
+
+## PR #51 addendum — prospective rejected-opportunity sampling plan — 2026-12-10
+
+- [x] Add a deterministic, versioned stratified sampling manifest for rejected symbol opportunities, capped at 20 unique symbols per cycle.
+- [x] Allocate the bounded sample proportionally across regime strata with deterministic Hamilton rounding and hash-based within-stratum selection.
+- [x] Record every decision row as SAMPLED, NOT_SAMPLED, or NOT_ELIGIBLE; record population, sample count and inclusion probability for each eligible stratum.
+- [x] Exclude symbols already tracked by primary virtual capture so the same symbol does not consume duplicate WSS capacity.
+- [ ] Persist the manifest in an append-only ledger and bind it to the exact decision batch before any capture begins.
+- [ ] Build a separate quote-anchored shadow-entry/replay path using fresh side-correct bid/ask and continuous aggTrade evidence; WSS gaps and stale quotes remain unscorable.
+- [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
+
+This is a sampling plan only. It does not open a feed, create fills, estimate historical quotes, persist a manifest, or emit training labels. Inclusion probabilities describe the deterministic stratified design under its hash-randomization assumption; they are not evidence that the sampled cohort represents the entire market without further weighting and validation.
