@@ -66,9 +66,19 @@ class V5GovernanceTests(unittest.TestCase):
     def test_scope_is_bound_and_approval_digest_is_model_specific(self):
         with self.assertRaisesRegex(ValueError, "CANDIDATE_PROVENANCE_REQUIRED"):
             self.ledger.register_candidate("m1", "", "train", "features", "commit", 1000)
+        self.ledger.register_candidate("m1", "a" * 64, "b" * 64,
+                                       "features-v1", "commit-1", 1000)
+        evaluation = Evaluation("m1", "a" * 64, "c" * 64, "baseline", 100, 30,
+                                2.0, 3.0, -2.0, 1.0, True, True)
+        evaluation_digest = self.ledger.record_offline_evaluation(evaluation, 2000)
+        self.ledger.start_paper_probation("m1", "a" * 64, evaluation_digest, 3000)
+        paper_digest = self.ledger.record_paper_result(
+            PaperResult("m1", "a" * 64, 3000, 9000, 100, 30, 1.0, 2.0, 1.0, True),
+            10000,
+        )
         with self.assertRaisesRegex(ValueError, "EXPLICIT_SCOPED_UNEXPIRED_APPROVAL_REQUIRED"):
-            self.ledger.authorise_live("m1", "sha", "paper", "operator", "", "d" * 64,
-                                       2000, 1000, True)
+            self.ledger.authorise_live("m1", "a" * 64, paper_digest, "operator", "", "d" * 64,
+                                       20000, 11000, True)
 
 
     def test_lifecycle_transitions_require_exact_candidate_and_event_evidence(self):
