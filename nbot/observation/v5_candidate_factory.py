@@ -371,5 +371,35 @@ class V5CandidateStore:
         )
 
 
+def register_candidate_with_governance(ledger, candidate: CandidateArtifact, *, now_ms: int):
+    """Register the exact frozen artifact in the separate lifecycle ledger."""
+    from .v5_governance import GovernanceLedger
+    if not isinstance(ledger, GovernanceLedger):
+        raise ValueError("V5_GOVERNANCE_LEDGER_REQUIRED")
+    if not isinstance(candidate, CandidateArtifact):
+        raise ValueError("V5_CANDIDATE_ARTIFACT_REQUIRED")
+    return ledger.register_candidate(
+        candidate.model_id, candidate.model_digest, candidate.training_digest,
+        candidate.feature_version, candidate.code_revision, now_ms,
+    )
+
+
+def record_governance_evaluation(ledger, result: OfflineEvaluation, *, now_ms: int):
+    """Record evaluation evidence; this does not start paper probation."""
+    from .v5_governance import Evaluation, GovernanceLedger
+    if not isinstance(ledger, GovernanceLedger) or not isinstance(result, OfflineEvaluation):
+        raise ValueError("V5_GOVERNANCE_EVALUATION_INPUT_INVALID")
+    evidence = Evaluation(
+        model_id=result.model_id, model_digest=result.model_digest,
+        dataset_digest=result.dataset_digest, baseline_id=result.baseline_id,
+        trades=result.trades, independent_events=result.independent_events,
+        net_r=result.net_r, max_drawdown_r=result.max_drawdown_r,
+        worst_trade_r=result.worst_trade_r, cost_coverage=result.cost_coverage,
+        unseen_data=result.unseen_data,
+        leakage_checks_passed=result.leakage_checks_passed,
+    )
+    return ledger.record_offline_evaluation(evidence, now_ms)
+
+
 def submit_order(*_args, **_kwargs):
     raise RuntimeError("V5_CANDIDATE_FACTORY_HAS_NO_ORDER_AUTHORITY")
