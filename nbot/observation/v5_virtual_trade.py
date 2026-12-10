@@ -489,6 +489,45 @@ class V5VirtualTradeEngine:
             del self._active[decision_id]
             return bound_rows
 
+    def capture_funding_and_finalize(
+        self,
+        decision_id: str,
+        *,
+        client: object,
+        funding_store: object,
+        now_ms: int,
+    ) -> tuple[ArmResult, ...] | None:
+        """Capture verified public funding history, persist it, then score the path.
+
+        The capture store must be initialized by the caller. A missing or failed
+        capture is persisted as incomplete evidence and produces UNSCORABLE
+        outcomes; this method never substitutes a zero-funding assumption.
+        """
+        from .v5_funding_capture import (
+            V5FundingCaptureStore, capture_funding_for_trade,
+        )
+        if not isinstance(funding_store, V5FundingCaptureStore):
+            raise ValueError("V5_FUNDING_CAPTURE_STORE_REQUIRED")
+        if type(now_ms) is not int or now_ms < 0:
+            raise ValueError("V5_VIRTUAL_FINALIZE_TIME_INVALID")
+        with self._lock:
+            admission = self._active.get(decision_id)
+            if admission is None:
+                raise ValueError("V5_VIRTUAL_ENTRY_NOT_ACTIVE")
+            entry = admission.entry
+            deadline_ms = entry.entry_time_ms + HORIZON_MS
+            if now_ms < deadline_ms:
+                return None
+            capture = capture_funding_for_trade(
+                client, entry.symbol, entry_time_ms=entry.entry_time_ms,
+                exit_time_ms=deadline_ms,
+            )
+            funding_store.append(capture)
+            return self.finalize(
+                decision_id, now_ms=max(now_ms, capture.captured_at_ms),
+                funding_events=capture.settlements, funding_proof=capture.proof,
+            )
+
     @property
     def active_count(self) -> int:
         return self.lab.active_count
