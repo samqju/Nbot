@@ -316,7 +316,7 @@ def evaluate_candidate(
         "net_r": sum(outcomes), "baseline_net_r": sum(baseline),
         "max_drawdown_r": max_drawdown, "worst_trade_r": min(outcomes),
         "positive_rate": sum(x > 0 for x in outcomes) / len(outcomes),
-        "cost_coverage": 1.0,
+        "cost_coverage": sum(row.cost_complete for row in evaluation.examples) / len(evaluation.examples),
     }
     return OfflineEvaluation(
         candidate.model_id, candidate.model_digest, evaluation.digest,
