@@ -261,6 +261,12 @@ class V5LabelMaturityStore:
                 or proof.version != VERSION or proof.policy_id != POLICY_ID
                 or proof.order_authority != ORDER_AUTHORITY
                 or proof.finality_delay_ms != FINALITY_DELAY_MS
+                or not isinstance(proof.decision_id, str) or not proof.decision_id.strip()
+                or not isinstance(proof.symbol, str) or not proof.symbol
+                or proof.symbol != proof.symbol.upper()
+                or type(proof.entry_time_ms) is not int or proof.entry_time_ms < 0
+                or type(proof.exit_time_ms) is not int or proof.exit_time_ms <= proof.entry_time_ms
+                or proof.mature_at_ms != max(proof.exit_time_ms, proof.funding_captured_at_ms) + FINALITY_DELAY_MS
                 or proof.mature_at_ms > proof.recorded_at_ms
                 or type(proof.clock_before_ms) is not int
                 or type(proof.clock_after_ms) is not int
