@@ -631,7 +631,7 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 - [x] Preserve every experience decision in the manifest; rejected opportunities remain `COUNTERFACTUAL_PENDING`, and missing/invalid outcomes are never converted to losses.
 - [x] Add selected-exit-policy filtering; source ledgers remain untouched.
 - [ ] Add an explicit per-decision reference to the exact market-refresh context used for shortlisted decisions; candle rows already persist taker-buy volumes and scored accounting already contains exit timestamps.
-- [ ] Persist/query a directly verifiable funding-capture proof reference for each scored outcome.
+- [x] Persist an immutable per-decision funding-capture digest and proof link; exporter verifies the funding ledger capture payload, proof equality, shared outcome digest and coverage window.
 - [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
 - [x] Add focused tests for evidence coverage, digest rejection and market-context linkage.
 - [ ] Complete latest-head full regression and fix any failures.
