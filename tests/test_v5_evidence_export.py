@@ -140,7 +140,7 @@ def test_audit_preserves_all_decisions_and_blocks_incomplete_training(tmp_path):
     entered_row = next(row for row in manifest.rows
                        if row.decision_id == "qualified-entered")
     assert entered_row.market_context_kind == "UNIVERSE_SNAPSHOT"
-    assert "FUNDING_PROOF_LINEAGE" in entered_row.reason
+    assert "FUNDING_CAPTURE_LINK" in entered_row.reason
 
 
 def test_audit_rejects_tampered_experience_decision(tmp_path):
