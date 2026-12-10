@@ -49,6 +49,9 @@ class ExportCoverageRow:
     evidence_decision_digest: str | None
     entry_digest: str | None
     outcome_digest: str | None
+    market_context_kind: str | None
+    market_context_batch_digest: str | None
+    market_context_record_digest: str | None
     exit_policy_id: str
 
 
@@ -130,6 +133,16 @@ def audit_v5_evidence_export(
                 "WHERE exit_policy_id=?", (exit_policy_id,)
             ).fetchall()
         }
+        try:
+            context_links = {
+                row["decision_id"]: row
+                for row in exp.execute(
+                    "SELECT decision_id,context_kind,context_batch_digest,"
+                    "context_record_digest,digest,payload_json FROM decision_context_links"
+                ).fetchall()
+            }
+        except sqlite3.OperationalError:
+            context_links = {}
 
     result: list[ExportCoverageRow] = []
     seen: set[str] = set()
@@ -154,6 +167,39 @@ def audit_v5_evidence_export(
         entry = entries.get(decision_id)
         outcome = outcomes.get(decision_id)
         ev_digest = entry_digest = outcome_digest = None
+        context_kind = context_batch_digest = context_record_digest = None
+        context_link = context_links.get(decision_id)
+        if context_link is not None:
+            context_payload = _payload_digest_valid(
+                context_link["payload_json"], context_link["digest"]
+            )
+            if (context_payload is None
+                    or context_payload.get("decision_id") != decision_id
+                    or context_payload.get("decision_digest") != row["digest"]
+                    or context_payload.get("symbol") != row["symbol"]
+                    or context_payload.get("side") != row["side"]
+                    or context_payload.get("context_kind") != context_link["context_kind"]
+                    or context_payload.get("context_batch_digest") != context_link["context_batch_digest"]
+                    or context_payload.get("context_record_digest") != context_link["context_record_digest"]):
+                raise ValueError("V5_EXPORT_MARKET_CONTEXT_LINK_INVALID")
+            context_kind = context_link["context_kind"]
+            context_batch_digest = context_link["context_batch_digest"]
+            context_record_digest = context_link["context_record_digest"]
+            if context_kind == "SHORTLIST_REFRESH":
+                source_context = exp.execute(
+                    "SELECT digest FROM market_refresh_records "
+                    "WHERE batch_digest=? AND symbol=?",
+                    (context_batch_digest, row["symbol"]),
+                ).fetchone()
+                if source_context is None or source_context["digest"] != context_record_digest:
+                    raise ValueError("V5_EXPORT_SHORTLIST_CONTEXT_SOURCE_MISMATCH")
+            elif context_kind == "UNIVERSE_SNAPSHOT":
+                if (context_batch_digest != exp_payload.get("universe_digest")
+                        or not isinstance(context_record_digest, str)
+                        or len(context_record_digest) != 64):
+                    raise ValueError("V5_EXPORT_UNIVERSE_CONTEXT_REFERENCE_INVALID")
+            else:
+                raise ValueError("V5_EXPORT_MARKET_CONTEXT_KIND_INVALID")
         status, reason = "", ""
 
         if ev_dec is not None:
@@ -213,15 +259,20 @@ def audit_v5_evidence_export(
         elif outcome["status"] != "SCORED":
             status, reason = "UNSCORABLE", "SELECTED_EXIT_POLICY_OUTCOME_IS_UNSCORABLE"
         else:
-            # The present schemas cannot independently prove all required export fields.
-            status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
-                "MARKET_REFRESH_FUNDING_PROOF_AND_COUNTERFACTUAL_LINEAGE_INCOMPLETE"
-            )
+            if context_link is None:
+                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                    "DECISION_MARKET_CONTEXT_LINK_MISSING"
+                )
+            else:
+                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                    "FUNDING_PROOF_LINEAGE_AND_COUNTERFACTUAL_POPULATION_COVERAGE_INCOMPLETE"
+                )
 
         result.append(ExportCoverageRow(
             decision_id, exp_payload["event_open_ms"], row["symbol"], row["side"],
             row["status"], status, reason, row["digest"], ev_digest,
-            entry_digest, outcome_digest, exit_policy_id,
+            entry_digest, outcome_digest, context_kind, context_batch_digest,
+            context_record_digest, exit_policy_id,
         ))
 
     payload = {
