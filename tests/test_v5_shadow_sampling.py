@@ -80,9 +80,22 @@ class V5RejectedShadowSampleTests(unittest.TestCase):
 
     def test_non_rejected_rows_are_never_sampled(self):
         source = batch(1)
-        qualified = source.records[0].__class__(
-            **{**asdict(source.records[0]), "status": "QUALIFIED"}
-        )
+        changed_row = {**asdict(source.records[0]), "status": "QUALIFIED"}
+        changed_payload = {
+            "decision_id": changed_row["decision_id"],
+            "event_open_ms": changed_row["event_open_ms"],
+            "symbol": changed_row["symbol"], "side": changed_row["side"],
+            "status": changed_row["status"], "reason": changed_row["reason"],
+            "setup": changed_row["setup"], "regime": changed_row["regime"],
+            "feature_digest": changed_row["feature_digest"],
+            "cost_r_estimate": changed_row["cost_r_estimate"],
+            "initial_stop_price": changed_row["initial_stop_price"],
+            "selection_policy_id": changed_row["selection_policy_id"],
+            "universe_digest": changed_row["universe_digest"],
+            "candle_batch_digest": changed_row["candle_batch_digest"],
+        }
+        changed_row["digest"] = digest(changed_payload)
+        qualified = source.records[0].__class__(**changed_row)
         rows = (qualified,) + source.records[1:]
         payload = {
             "event_open_ms": source.event_open_ms,
