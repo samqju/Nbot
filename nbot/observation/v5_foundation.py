@@ -284,10 +284,16 @@ class V5EvidenceStore:
         raw, digest = _encoded(payload)
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT evidence_digest FROM v5_outcomes WHERE decision_id=?",
+                "SELECT payload_json FROM v5_outcomes WHERE decision_id=?",
                 (decision_id,),
             ).fetchall()
-            if len(rows) != 3 or {row[0] for row in rows} != {evidence_digest}:
+            try:
+                stored_evidence_digests = {
+                    json.loads(row[0]).get("evidence_digest") for row in rows
+                }
+            except (TypeError, ValueError, json.JSONDecodeError):
+                stored_evidence_digests = set()
+            if len(rows) != 3 or stored_evidence_digests != {evidence_digest}:
                 raise ValueError("V5_FUNDING_LINK_OUTCOME_MISMATCH")
             self._append(
                 conn, table="v5_outcome_funding_links", key=(decision_id,),
