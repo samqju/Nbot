@@ -50,13 +50,14 @@ def _read_only(path: str | Path):
 class LabelMaturityProof:
     version: str
     policy_id: str
+    decision_id: str
     symbol: str
     entry_time_ms: int
     exit_time_ms: int
     funding_capture_digest: str
     funding_proof_digest: str
     accounting_digest: str
-    market_path_digest: str
+    outcome_evidence_digest: str
     funding_captured_at_ms: int
     mature_at_ms: int
     recorded_at_ms: int
@@ -76,7 +77,8 @@ def build_label_maturity_proof(
     entry_time_ms: int,
     exit_time_ms: int,
     accounting_digest: str,
-    market_path_digest: str,
+    outcome_evidence_digest: str,
+    decision_id: str,
     clock_client: object,
 ) -> LabelMaturityProof:
     """Verify an exact persisted funding capture and apply the frozen maturity rule.
@@ -88,9 +90,10 @@ def build_label_maturity_proof(
     """
     if (not _valid_digest(funding_capture_digest)
             or not _valid_digest(accounting_digest)
-            or not _valid_digest(market_path_digest)):
+            or not _valid_digest(outcome_evidence_digest)):
         raise ValueError("V5_MATURITY_SOURCE_DIGEST_INVALID")
-    if (not isinstance(symbol, str) or not symbol or symbol != symbol.upper()
+    if (not isinstance(decision_id, str) or not decision_id.strip()
+            or not isinstance(symbol, str) or not symbol or symbol != symbol.upper()
             or type(entry_time_ms) is not int or type(exit_time_ms) is not int
             or entry_time_ms < 0 or exit_time_ms <= entry_time_ms
             or not callable(getattr(clock_client, "server_time_ms", None))):
@@ -184,12 +187,12 @@ def build_label_maturity_proof(
         raise ValueError("V5_LABEL_NOT_MATURE")
 
     proof_payload = {
-        "version": VERSION, "policy_id": POLICY_ID, "symbol": symbol,
+        "version": VERSION, "policy_id": POLICY_ID, "decision_id": decision_id, "symbol": symbol,
         "entry_time_ms": entry_time_ms, "exit_time_ms": exit_time_ms,
         "funding_capture_digest": funding_capture_digest,
         "funding_proof_digest": funding_proof_digest,
         "accounting_digest": accounting_digest,
-        "market_path_digest": market_path_digest,
+        "outcome_evidence_digest": outcome_evidence_digest,
         "funding_captured_at_ms": row["captured_at_ms"],
         "mature_at_ms": mature_at, "recorded_at_ms": clock_after_ms,
         "clock_before_ms": clock_before_ms, "clock_after_ms": clock_after_ms,
@@ -198,9 +201,9 @@ def build_label_maturity_proof(
         "order_authority": ORDER_AUTHORITY,
     }
     return LabelMaturityProof(
-        VERSION, POLICY_ID, symbol, entry_time_ms, exit_time_ms,
+        VERSION, POLICY_ID, decision_id, symbol, entry_time_ms, exit_time_ms,
         funding_capture_digest, funding_proof_digest, accounting_digest,
-        market_path_digest, row["captured_at_ms"], mature_at, clock_after_ms,
+        outcome_evidence_digest, row["captured_at_ms"], mature_at, clock_after_ms,
         clock_before_ms, clock_after_ms, clock_source_digest,
         FINALITY_DELAY_MS, _digest(proof_payload),
     )
@@ -228,7 +231,7 @@ class V5LabelMaturityStore:
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS v5_label_maturity_proofs(
-                    digest TEXT PRIMARY KEY, symbol TEXT NOT NULL,
+                    digest TEXT PRIMARY KEY, decision_id TEXT NOT NULL, symbol TEXT NOT NULL,
                     funding_capture_digest TEXT NOT NULL,
                     accounting_digest TEXT NOT NULL,
                     market_path_digest TEXT NOT NULL,
@@ -274,7 +277,7 @@ class V5LabelMaturityStore:
                 or not all(_valid_digest(x) for x in (
                     proof.digest, proof.funding_capture_digest,
                     proof.funding_proof_digest, proof.accounting_digest,
-                    proof.market_path_digest,
+                    proof.outcome_evidence_digest,
                 ))):
             raise ValueError("V5_MATURITY_PROOF_INVALID")
         payload = asdict(proof)
@@ -286,10 +289,10 @@ class V5LabelMaturityStore:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
                 "INSERT OR IGNORE INTO v5_label_maturity_proofs "
-                "(digest,symbol,funding_capture_digest,accounting_digest,"
-                "market_path_digest,mature_at_ms,payload_json) VALUES (?,?,?,?,?,?,?)",
-                (digest, proof.symbol, proof.funding_capture_digest,
-                 proof.accounting_digest, proof.market_path_digest,
+                "(digest,decision_id,symbol,funding_capture_digest,accounting_digest,"
+                "outcome_evidence_digest,mature_at_ms,payload_json) VALUES (?,?,?,?,?,?,?,?)",
+                (digest, proof.decision_id, proof.symbol, proof.funding_capture_digest,
+                 proof.accounting_digest, proof.outcome_evidence_digest,
                  proof.mature_at_ms, raw),
             )
             saved = db.execute(
