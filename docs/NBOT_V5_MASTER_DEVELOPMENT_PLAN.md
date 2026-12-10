@@ -634,7 +634,8 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 - [x] Persist an immutable per-decision funding-capture digest and proof link; exporter verifies the funding ledger capture payload, proof equality, shared outcome digest and coverage window.
 - [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
 - [x] Add focused tests for evidence coverage, digest rejection and market-context linkage.
-- [ ] Complete latest-head full regression and fix any failures.
+- [x] Complete latest-head full regression and fix any failures (1,535 tests passed on commit `5e841d3`).
+- [x] Add focused tests for counterfactual future-candle coverage and append-only persistence.
 
 The audit deliberately emits zero training examples until all required features, outcome maturity and funding lineage can be verified. This is a fail-closed coverage milestone, not a completed production exporter or a model-training dataset.
 
