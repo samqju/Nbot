@@ -166,5 +166,39 @@ class V5CounterfactualEntryPolicyTests(unittest.TestCase):
             submit_order()
 
 
+    def test_all_decision_policy_simulator_walks_planned_qualified_and_rejected_rows(self):
+        from nbot.observation.v5_counterfactual_policy_simulator import (
+            SIMULATION_POLICY_ID, simulate_counterfactual_policy_paths,
+        )
+        decisions, past, future = self.fixtures()
+        plans = build_counterfactual_entry_plans(decisions, past, future)
+        simulation = simulate_counterfactual_policy_paths(decisions, past, future, plans)
+        self.assertEqual(simulation.policy_id, SIMULATION_POLICY_ID)
+        self.assertEqual(len(simulation.rows), len(decisions.records))
+        self.assertEqual([row.decision_status for row in simulation.rows],
+                         ["QUALIFIED", "REJECTED"])
+        self.assertEqual([row.status for row in simulation.rows],
+                         ["GROSS_ONLY_PENDING_COST_FUNDING_AND_MATURITY", "UNSCORABLE"])
+        self.assertEqual(simulation.rows[0].gross_r, 0.0)
+        self.assertEqual(simulation.rows[1].reason,
+                         "AMBIGUOUS_INTRABAR_STOP_AND_TARGET")
+        self.assertEqual(simulation.training_examples, ())
+        self.assertEqual(simulation.order_authority, "NONE")
+
+    def test_policy_simulator_rejects_substituted_plan_and_has_no_order_authority(self):
+        from dataclasses import replace
+        from nbot.observation.v5_counterfactual_policy_simulator import (
+            simulate_counterfactual_policy_paths, submit_order,
+        )
+        decisions, past, future = self.fixtures()
+        plans = build_counterfactual_entry_plans(decisions, past, future)
+        changed = replace(plans.rows[0], reason="tampered")
+        bad_batch = replace(plans, rows=(changed,) + plans.rows[1:])
+        with self.assertRaisesRegex(ValueError, "PLAN_MISMATCH"):
+            simulate_counterfactual_policy_paths(decisions, past, future, bad_batch)
+        with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
+            submit_order()
+
+
 if __name__ == "__main__":
     unittest.main()
