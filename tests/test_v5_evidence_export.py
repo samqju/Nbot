@@ -298,3 +298,132 @@ def test_counterfactual_ledger_is_joined_by_exact_decision_and_context(tmp_path)
         ValueError, "V5_EXPORT_COUNTERFACTUAL_DECISION_CONTEXT_MISMATCH"
     ):
         audit_v5_evidence_export(exp, ev, counterfactual_path=cf)
+
+def test_uniform_all_decision_policy_ledger_is_joined_and_gross_paths_stay_blocked(tmp_path):
+    exp, ev, policy = (tmp_path / "experience.db", tmp_path / "evidence.db",
+                       tmp_path / "counterfactual_policy.db")
+    _setup(exp)
+    _setup(ev, evidence=True)
+    decisions = [
+        _experience_row("qualified", "QUALIFIED"),
+        _experience_row("rejected", "REJECTED", "ETHUSDT"),
+        _experience_row("unscorable", "UNSCORABLE", "SOLUSDT"),
+    ]
+    contexts = {}
+    with sqlite3.connect(exp) as db:
+        for payload, decision_digest in decisions:
+            batch = "e" * 64
+            db.execute(
+                "INSERT INTO decision_records VALUES(?,?,?,?,?,?,?)",
+                (batch, payload["decision_id"], payload["symbol"], payload["side"],
+                 payload["status"], decision_digest,
+                 json.dumps(payload, sort_keys=True, separators=(",", ":"))),
+            )
+            context = {
+                "decision_batch_digest": batch, "decision_id": payload["decision_id"],
+                "event_open_ms": payload["event_open_ms"], "symbol": payload["symbol"],
+                "side": payload["side"], "decision_digest": decision_digest,
+                "context_kind": "UNIVERSE_SNAPSHOT",
+                "context_batch_digest": payload["universe_digest"],
+                "context_record_digest": "d" * 64,
+            }
+            link_digest = _digest(context)
+            contexts[payload["decision_id"]] = link_digest
+            db.execute(
+                "INSERT INTO decision_context_links VALUES(?,?,?,?,?,?,?)",
+                (batch, payload["decision_id"], "UNIVERSE_SNAPSHOT",
+                 payload["universe_digest"], "d" * 64, link_digest,
+                 json.dumps(context, sort_keys=True, separators=(",", ":"))),
+            )
+
+    with sqlite3.connect(policy) as db:
+        db.executescript("""
+            CREATE TABLE v5_cf_policy_batches(
+                digest TEXT PRIMARY KEY,version TEXT,policy_id TEXT,
+                decision_batch_digest TEXT,decision_candle_batch_digest TEXT,
+                future_candle_batch_digest TEXT,plan_batch_digest TEXT,
+                decision_as_of_ms INTEGER,row_count INTEGER,payload_json TEXT
+            );
+            CREATE TABLE v5_cf_policy_outcomes(
+                batch_digest TEXT,decision_id TEXT,symbol TEXT,side TEXT,
+                decision_status TEXT,plan_status TEXT,status TEXT,reason TEXT,
+                decision_digest TEXT,plan_digest TEXT,context_link_digest TEXT,
+                payload_json TEXT,digest TEXT
+            );
+        """)
+        batch_payload = {
+            "version": "NBOT_V5_COUNTERFACTUAL_POLICY_OUTCOMES_V1",
+            "simulation_version": "NBOT_V5_COUNTERFACTUAL_POLICY_SHADOW_V1",
+            "policy_id": "ALL_DECISIONS_ATR1_FIXED2R_OHLC_GROSS_V1",
+            "decision_batch_digest": "e" * 64,
+            "decision_candle_batch_digest": "a" * 64,
+            "future_candle_batch_digest": "b" * 64,
+            "plan_batch_digest": "c" * 64,
+            "simulation_digest": "f" * 64,
+            "decision_as_of_ms": 14400000,
+            "row_count": len(decisions), "order_authority": "NONE",
+        }
+        batch_digest = _digest(batch_payload)
+        db.execute(
+            "INSERT INTO v5_cf_policy_batches VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (batch_digest, batch_payload["simulation_version"], batch_payload["policy_id"],
+             batch_payload["decision_batch_digest"], batch_payload["decision_candle_batch_digest"],
+             batch_payload["future_candle_batch_digest"], batch_payload["plan_batch_digest"],
+             batch_payload["decision_as_of_ms"], batch_payload["row_count"],
+             json.dumps(batch_payload, sort_keys=True, separators=(",", ":"))),
+        )
+        for payload, decision_digest in decisions:
+            status = ("NO_PLAN" if payload["status"] == "UNSCORABLE"
+                      else "GROSS_ONLY_PENDING_COST_FUNDING_AND_MATURITY")
+            reason = "MISSING_PLAN" if status == "NO_PLAN" else "FOUR_HOUR_HORIZON_CLOSE"
+            result = {
+                "decision_id": payload["decision_id"], "symbol": payload["symbol"],
+                "side": payload["side"], "decision_status": payload["status"],
+                "plan_status": "NO_PLAN" if status == "NO_PLAN" else "PLANNED",
+                "status": status, "reason": reason,
+                "entry_time_ms": None if status == "NO_PLAN" else 600000,
+                "entry_reference_price": None if status == "NO_PLAN" else 100.0,
+                "stop_reference_price": None if status == "NO_PLAN" else 99.0,
+                "target_reference_price": None if status == "NO_PLAN" else 102.0,
+                "exit_time_ms": None if status == "NO_PLAN" else 14400000,
+                "exit_reference_price": None if status == "NO_PLAN" else 101.0,
+                "gross_r": None if status == "NO_PLAN" else 1.0,
+                "bars_examined": 0 if status == "NO_PLAN" else 48,
+                "decision_digest": decision_digest, "plan_digest": "9" * 64,
+                "decision_candle_coverage_digest": "7" * 64,
+                "future_candle_coverage_digest": "8" * 64,
+                "policy_id": batch_payload["policy_id"],
+            }
+            row_digest = _digest({
+                "batch_digest": batch_digest,
+                "context_link_digest": contexts[payload["decision_id"]],
+                "result": result,
+            })
+            db.execute(
+                "INSERT INTO v5_cf_policy_outcomes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (batch_digest, payload["decision_id"], payload["symbol"], payload["side"],
+                 payload["status"], result["plan_status"], status, reason, decision_digest,
+                 result["plan_digest"], contexts[payload["decision_id"]],
+                 json.dumps(result, sort_keys=True, separators=(",", ":")), row_digest),
+            )
+
+    manifest = audit_v5_evidence_export(exp, ev, counterfactual_policy_path=policy)
+    rows = {row.decision_id: row for row in manifest.rows}
+    assert rows["qualified"].counterfactual_policy_status == "GROSS_ONLY_PENDING_COST_FUNDING_AND_MATURITY"
+    assert rows["qualified"].export_status == "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE"
+    assert rows["rejected"].counterfactual_policy_status == "GROSS_ONLY_PENDING_COST_FUNDING_AND_MATURITY"
+    assert rows["rejected"].export_status == "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE"
+    assert "BID_ASK_COST_FUNDING_AND_MATURITY" in rows["rejected"].reason
+    assert rows["unscorable"].counterfactual_policy_status == "NO_PLAN"
+    assert rows["unscorable"].export_status == "UNSCORABLE"
+    assert all(row.counterfactual_policy_outcome_digest for row in rows.values())
+    assert manifest.training_examples == ()
+
+    with sqlite3.connect(policy) as db:
+        db.execute(
+            "UPDATE v5_cf_policy_outcomes SET reason='tampered' WHERE decision_id='rejected'"
+        )
+    with unittest.TestCase().assertRaisesRegex(
+        ValueError, "V5_EXPORT_COUNTERFACTUAL_POLICY_OUTCOME_LINEAGE_INVALID"
+    ):
+        audit_v5_evidence_export(exp, ev, counterfactual_policy_path=policy)
