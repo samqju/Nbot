@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 from typing import Iterable
 
-VERSION = "NBOT_V5_EVIDENCE_EXPORT_AUDIT_V4"
+VERSION = "NBOT_V5_EVIDENCE_EXPORT_AUDIT_V5"
 ORDER_AUTHORITY = "NONE"
 EXIT_POLICIES = ("FIXED_2R_V1", "TIME_EXIT_V1", "INTEGER_TRAIL_V1")
 
@@ -68,6 +68,8 @@ class ExportCoverageRow:
     counterfactual_policy_outcome_digest: str | None = None
     counterfactual_policy_status: str | None = None
     counterfactual_policy_reason: str | None = None
+    label_maturity_digest: str | None = None
+    label_maturity_status: str = "NOT_PROVIDED"
 
 
 @dataclass(frozen=True)
@@ -295,6 +297,72 @@ def _load_counterfactual_policy_outcomes(
     return result
 
 
+
+def _load_label_maturity_proofs(path: str | Path | None) -> dict[str, dict]:
+    """Read exact decision-bound maturity proofs from their separate immutable ledger."""
+    if path is None:
+        return {}
+    with _read_only(path) as db:
+        try:
+            metadata = dict(db.execute(
+                "SELECT key,value FROM v5_maturity_metadata"
+            ).fetchall())
+            rows = db.execute(
+                "SELECT digest,decision_id,symbol,funding_capture_digest,"
+                "accounting_digest,outcome_evidence_digest,mature_at_ms,payload_json "
+                "FROM v5_label_maturity_proofs ORDER BY decision_id"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            raise ValueError("V5_EXPORT_LABEL_MATURITY_LEDGER_SCHEMA_INVALID") from exc
+    if (metadata.get("version") != "NBOT_V5_LABEL_MATURITY_V1"
+            or metadata.get("order_authority") != ORDER_AUTHORITY):
+        raise ValueError("V5_EXPORT_LABEL_MATURITY_LEDGER_CONTRACT_INVALID")
+
+    result = {}
+    for row in rows:
+        try:
+            payload = json.loads(row["payload_json"])
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("V5_EXPORT_LABEL_MATURITY_PAYLOAD_INVALID") from exc
+        digest_payload = dict(payload) if isinstance(payload, dict) else {}
+        digest_payload.pop("digest", None)
+        clock_digest = _digest({
+            "source": "BINANCE_USDM_PUBLIC_SERVER_TIME",
+            "before_ms": payload.get("clock_before_ms"),
+            "after_ms": payload.get("clock_after_ms"),
+        }) if isinstance(payload, dict) else None
+        if (not isinstance(payload, dict)
+                or _digest(digest_payload) != row["digest"]
+                or payload.get("digest") != row["digest"]
+                or payload.get("version") != "NBOT_V5_LABEL_MATURITY_V1"
+                or payload.get("policy_id") != "V5_FUNDING_CAPTURE_PLUS_24H_FINALITY_DELAY_V1"
+                or payload.get("order_authority") != ORDER_AUTHORITY
+                or payload.get("decision_id") != row["decision_id"]
+                or payload.get("symbol") != row["symbol"]
+                or payload.get("funding_capture_digest") != row["funding_capture_digest"]
+                or payload.get("accounting_digest") != row["accounting_digest"]
+                or payload.get("outcome_evidence_digest") != row["outcome_evidence_digest"]
+                or payload.get("mature_at_ms") != row["mature_at_ms"]
+                or payload.get("finality_delay_ms") != 86_400_000
+                or type(payload.get("entry_time_ms")) is not int
+                or type(payload.get("exit_time_ms")) is not int
+                or payload.get("exit_time_ms") <= payload.get("entry_time_ms")
+                or type(payload.get("clock_before_ms")) is not int
+                or type(payload.get("clock_after_ms")) is not int
+                or payload.get("clock_after_ms") < payload.get("clock_before_ms")
+                or payload.get("clock_after_ms") - payload.get("clock_before_ms") > 10_000
+                or payload.get("recorded_at_ms") != payload.get("clock_after_ms")
+                or payload.get("recorded_at_ms") < payload.get("mature_at_ms")
+                or payload.get("clock_source_digest") != clock_digest
+                or not isinstance(payload.get("funding_proof_digest"), str)
+                or len(payload.get("funding_proof_digest", "")) != 64):
+            raise ValueError("V5_EXPORT_LABEL_MATURITY_PROOF_INVALID")
+        if row["decision_id"] in result:
+            raise ValueError("V5_EXPORT_LABEL_MATURITY_DUPLICATE_DECISION")
+        result[row["decision_id"]] = payload
+    return result
+
+
 def audit_v5_evidence_export(
     experience_path: str | Path,
     evidence_path: str | Path,
@@ -302,6 +370,7 @@ def audit_v5_evidence_export(
     funding_path: str | Path | None = None,
     counterfactual_path: str | Path | None = None,
     counterfactual_policy_path: str | Path | None = None,
+    label_maturity_path: str | Path | None = None,
     exit_policy_id: str = "FIXED_2R_V1",
 ) -> ExportCoverageManifest:
     """Audit every persisted experience decision; never silently drop a row.
@@ -375,6 +444,8 @@ def audit_v5_evidence_export(
 
     counterfactual_rows = _load_counterfactual_outcomes(counterfactual_path)
     counterfactual_policy_rows = _load_counterfactual_policy_outcomes(counterfactual_policy_path)
+    label_maturity_rows = _load_label_maturity_proofs(label_maturity_path)
+    used_maturity: set[str] = set()
     result: list[ExportCoverageRow] = []
     seen: set[str] = set()
     for row in exp_rows:
@@ -400,6 +471,9 @@ def audit_v5_evidence_export(
         ev_digest = entry_digest = outcome_digest = None
         context_kind = context_batch_digest = context_record_digest = None
         funding_capture_digest = None
+        maturity_payload = label_maturity_rows.get(decision_id)
+        maturity_digest = maturity_payload.get("digest") if maturity_payload is not None else None
+        maturity_status = "NOT_PROVIDED"
         funding_link = funding_links.get(decision_id)
         context_link = context_links.get(decision_id)
         counterfactual = counterfactual_rows.get((row["batch_digest"], decision_id))
@@ -535,6 +609,22 @@ def audit_v5_evidence_export(
                         or accounting.get("exit_time_ms") <= accounting.get("entry_time_ms", -1)
                     ))):
                 raise ValueError("V5_EXPORT_OUTCOME_WITHOUT_MATCHED_ENTRY")
+            if maturity_payload is not None:
+                if (outcome["status"] != "SCORED" or not isinstance(accounting, dict)
+                        or entry is None or funding_link is None
+                        or maturity_payload.get("decision_id") != decision_id
+                        or maturity_payload.get("symbol") != row["symbol"]
+                        or maturity_payload.get("entry_time_ms") != entry_fields.get("entry_time_ms")
+                        or maturity_payload.get("exit_time_ms") != accounting.get("exit_time_ms")
+                        or maturity_payload.get("funding_capture_digest") != funding_link["capture_digest"]
+                        or maturity_payload.get("funding_proof_digest") != _digest(proof_payload)
+                        or maturity_payload.get("accounting_digest") != _digest(accounting)
+                        or maturity_payload.get("outcome_evidence_digest") != out_payload.get("evidence_digest")):
+                    raise ValueError("V5_EXPORT_LABEL_MATURITY_OUTCOME_LINEAGE_MISMATCH")
+                maturity_status = "VERIFIED_MATURE"
+                used_maturity.add(decision_id)
+        elif maturity_payload is not None:
+            raise ValueError("V5_EXPORT_LABEL_MATURITY_WITHOUT_SCORED_OUTCOME")
 
         if row["status"] == "UNSCORABLE":
             status, reason = "UNSCORABLE", "DECISION_HAS_NO_COMPLETE_FEATURE_OR_MARKET_EVIDENCE"
@@ -615,8 +705,11 @@ def audit_v5_evidence_export(
             counterfactual_policy["outcome_digest"] if counterfactual_policy is not None else None,
             counterfactual_policy["status"] if counterfactual_policy is not None else None,
             counterfactual_policy["reason"] if counterfactual_policy is not None else None,
+            maturity_digest, maturity_status,
         ))
 
+    if set(label_maturity_rows) != used_maturity:
+        raise ValueError("V5_EXPORT_LABEL_MATURITY_ORPHAN_PROOF")
     payload = {
         "version": VERSION, "exit_policy_id": exit_policy_id,
         "rows": [asdict(item) for item in result],
