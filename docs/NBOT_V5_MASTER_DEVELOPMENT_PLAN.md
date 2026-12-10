@@ -610,3 +610,6 @@ The public history endpoint is treated as a successful source response, not as a
 - [ ] Candidate generation/training, model artefact verification, leakage-safe dataset construction, forward paper execution, operational risk monitoring and live integration remain outstanding.
 
 This is governance-ledger hardening only. It does not train a model, approve live trading, or grant any order authority.
+
+
+Additional governance rule: once a candidate version is SUSPENDED, that same candidate ID cannot be reauthorised. A replacement or revised model must use a new candidate identity and repeat offline evaluation, forward paper probation and explicit approval.
