@@ -182,9 +182,9 @@ def _simulate_one(
                 target_hit = candle.high_price >= target
                 if stop_hit and target_hit:
                     return CounterfactualPathResult(
-                        **result_base, status="UNSCORABLE",
+                        **{**result_base, "bars_examined": index + 1},
+                        status="UNSCORABLE",
                         reason="AMBIGUOUS_INTRABAR_STOP_AND_TARGET",
-                        bars_examined=index + 1,
                     )
                 if stop_hit:
                     exit_price, reason = stop, "STOP_TOUCHED"
@@ -214,19 +214,29 @@ def _simulate_one(
                     continue
         gross_r = direction * (exit_price - entry) / risk
         return CounterfactualPathResult(
-            **result_base, status="GROSS_ONLY_PENDING_COST_AND_FUNDING",
-            reason=reason, exit_time_ms=candle.close_time_ms,
-            exit_reference_price=exit_price, gross_r=gross_r,
-            bars_examined=index + 1,
+            **{
+                **result_base,
+                "exit_time_ms": candle.close_time_ms,
+                "exit_reference_price": exit_price,
+                "gross_r": gross_r,
+                "bars_examined": index + 1,
+            },
+            status="GROSS_ONLY_PENDING_COST_AND_FUNDING",
+            reason=reason,
         )
 
     last = bars[-1]
     gross_r = direction * (last.close_price - entry) / risk
     return CounterfactualPathResult(
-        **result_base, status="GROSS_ONLY_PENDING_COST_AND_FUNDING",
-        reason="FOUR_HOUR_HORIZON_CLOSE", exit_time_ms=last.close_time_ms,
-        exit_reference_price=last.close_price, gross_r=gross_r,
-        bars_examined=len(bars),
+        **{
+            **result_base,
+            "exit_time_ms": last.close_time_ms,
+            "exit_reference_price": last.close_price,
+            "gross_r": gross_r,
+            "bars_examined": len(bars),
+        },
+        status="GROSS_ONLY_PENDING_COST_AND_FUNDING",
+        reason="FOUR_HOUR_HORIZON_CLOSE",
     )
 
 
