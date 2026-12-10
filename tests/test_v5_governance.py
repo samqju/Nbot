@@ -95,6 +95,8 @@ class V5GovernanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "EVIDENCE_REQUIRED"):
             self.ledger.start_paper_probation("m1", "model-sha", "not-the-event", 3000)
         self.ledger.start_paper_probation("m1", "model-sha", evaluation_digest, 3000)
+        self.ledger.register_candidate("m2", "model-sha", "train-sha",
+                                       "features-v1", "commit-2", 1000)
         with self.assertRaisesRegex(ValueError, "PAPER_PROBATION_NOT_STARTED"):
             self.ledger.record_paper_result(
                 PaperResult("m2", "model-sha", 3000, 9000, 100, 30, 1.0, 2.0, 1.0, True),
