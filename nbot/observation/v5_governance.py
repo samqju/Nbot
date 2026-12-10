@@ -108,9 +108,45 @@ class GovernanceLedger:
             if meta.get("version") != VERSION or meta.get("order_authority") != "NONE":
                 raise ValueError("GOVERNANCE_CONTRACT_MISMATCH")
 
+    def _events(self, model_id: str) -> tuple[dict, ...]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT payload,digest,created_at_ms FROM governance_events "
+                "WHERE model_id=? ORDER BY seq", (model_id,)
+            ).fetchall()
+        events = []
+        for raw, stored_digest, created_at_ms in rows:
+            try:
+                event = json.loads(raw)
+                _, actual_digest = _digest(event)
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise ValueError("GOVERNANCE_EVENT_PAYLOAD_INVALID") from exc
+            if (actual_digest != stored_digest
+                    or event.get("created_at_ms") != created_at_ms
+                    or event.get("model_id") != model_id):
+                raise ValueError("GOVERNANCE_EVENT_DIGEST_INVALID")
+            events.append({**event, "digest": stored_digest})
+        return tuple(events)
+
+    def _candidate(self, model_id: str) -> dict:
+        events = self._events(model_id)
+        if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
+            raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
+        if any(event["event_type"] == "CANDIDATE_CREATED" for event in events[1:]):
+            raise ValueError("GOVERNANCE_CANDIDATE_ID_REUSED")
+        return events[0]
+
+    @staticmethod
+    def _event_by_digest(events: tuple[dict, ...], digest: str, event_type: str):
+        return next((event for event in events
+                     if event["digest"] == digest and event["event_type"] == event_type), None)
+
     def _append(self, model_id: str, event_type: str, payload: dict, now_ms: int):
         if not model_id or type(now_ms) is not int or now_ms <= 0:
             raise ValueError("GOVERNANCE_EVENT_IDENTITY_INVALID")
+        events = self._events(model_id)
+        if events and now_ms <= events[-1]["created_at_ms"]:
+            raise ValueError("GOVERNANCE_EVENT_TIME_NOT_INCREASING")
         body = {"version": VERSION, "model_id": model_id, "event_type": event_type,
                 "created_at_ms": now_ms, "payload": payload}
         raw, digest = _digest(body)
@@ -121,8 +157,11 @@ class GovernanceLedger:
 
     def register_candidate(self, model_id: str, model_digest: str, training_digest: str,
                            feature_version: str, code_revision: str, now_ms: int):
-        if not all((model_digest, training_digest, feature_version, code_revision)):
+        if (not all((model_id, model_digest, training_digest, feature_version, code_revision))
+                or type(now_ms) is not int or now_ms <= 0):
             raise ValueError("CANDIDATE_PROVENANCE_REQUIRED")
+        if self._events(model_id):
+            raise ValueError("GOVERNANCE_CANDIDATE_ID_REUSED")
         return self._append(model_id, "CANDIDATE_CREATED", {
             "model_digest": model_digest, "training_digest": training_digest,
             "feature_version": feature_version, "code_revision": code_revision,
@@ -130,39 +169,110 @@ class GovernanceLedger:
 
     def record_offline_evaluation(self, result: Evaluation, now_ms: int,
                                   min_trades: int = 100, min_events: int = 30):
+        if not isinstance(result, Evaluation):
+            raise ValueError("OFFLINE_EVALUATION_RESULT_INVALID")
+        events = self._events(result.model_id)
+        if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
+            raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
+        candidate = events[0]["payload"]
+        if result.model_digest != candidate["model_digest"]:
+            raise ValueError("OFFLINE_EVALUATION_MODEL_DIGEST_MISMATCH")
+        if result.dataset_digest == candidate["training_digest"]:
+            raise ValueError("OFFLINE_EVALUATION_DATASET_NOT_UNSEEN")
+        if any(event["event_type"] == "OFFLINE_EVALUATION_PASS" for event in events):
+            raise ValueError("OFFLINE_EVALUATION_ALREADY_RECORDED")
+        try:
+            finite = all(math.isfinite(float(value)) for value in (
+                result.net_r, result.max_drawdown_r, result.worst_trade_r,
+                result.cost_coverage,
+            ))
+        except (TypeError, ValueError, OverflowError):
+            finite = False
+        if (type(result.trades) is not int or type(result.independent_events) is not int
+                or not finite or not 0.0 <= result.cost_coverage <= 1.0
+                or not result.baseline_id):
+            raise ValueError("OFFLINE_EVALUATION_METRICS_INVALID")
         if (not result.unseen_data or not result.leakage_checks_passed
                 or result.trades < min_trades or result.independent_events < min_events
                 or result.cost_coverage < 1.0 or result.net_r <= 0
                 or result.max_drawdown_r < 0 or result.worst_trade_r >= 0):
             raise ValueError("OFFLINE_EVALUATION_GATE_FAILED")
         return self._append(result.model_id, "OFFLINE_EVALUATION_PASS", {
-            **result.__dict__, "gate_version": "V1",
+            **result.__dict__, "gate_version": "V2",
         }, now_ms)
 
     def start_paper_probation(self, model_id: str, model_digest: str,
                               evaluation_digest: str, now_ms: int):
-        if not evaluation_digest:
+        events = self._events(model_id)
+        if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
+            raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
+        if model_digest != events[0]["payload"]["model_digest"]:
+            raise ValueError("PAPER_PROBATION_MODEL_DIGEST_MISMATCH")
+        evaluation = self._event_by_digest(
+            events, evaluation_digest, "OFFLINE_EVALUATION_PASS"
+        )
+        if evaluation is None:
             raise ValueError("OFFLINE_EVALUATION_EVIDENCE_REQUIRED")
+        if any(event["event_type"] == "PAPER_PROBATION_STARTED" for event in events):
+            raise ValueError("PAPER_PROBATION_ALREADY_STARTED")
         return self._append(model_id, "PAPER_PROBATION_STARTED", {
             "model_digest": model_digest, "evaluation_event_digest": evaluation_digest,
         }, now_ms)
 
     def record_paper_result(self, result: PaperResult, now_ms: int,
                             min_trades: int = 100, min_events: int = 30):
-        if (result.period_end_ms <= result.period_start_ms or result.trades < min_trades
-                or result.independent_events < min_events or result.cost_coverage < 1.0
-                or result.net_r <= 0 or not result.execution_parity_passed):
+        if not isinstance(result, PaperResult):
+            raise ValueError("PAPER_PROBATION_RESULT_INVALID")
+        events = self._events(result.model_id)
+        if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
+            raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
+        if result.model_digest != events[0]["payload"]["model_digest"]:
+            raise ValueError("PAPER_PROBATION_MODEL_DIGEST_MISMATCH")
+        started = next((event for event in events
+                        if event["event_type"] == "PAPER_PROBATION_STARTED"), None)
+        if started is None:
+            raise ValueError("PAPER_PROBATION_NOT_STARTED")
+        if any(event["event_type"] == "PAPER_PROBATION_PASS" for event in events):
+            raise ValueError("PAPER_PROBATION_ALREADY_RECORDED")
+        try:
+            finite = all(math.isfinite(float(value)) for value in (
+                result.net_r, result.max_drawdown_r, result.cost_coverage,
+            ))
+        except (TypeError, ValueError, OverflowError):
+            finite = False
+        if (type(result.period_start_ms) is not int or type(result.period_end_ms) is not int
+                or result.period_start_ms < started["created_at_ms"]
+                or result.period_end_ms <= result.period_start_ms
+                or result.period_end_ms > now_ms
+                or type(result.trades) is not int or type(result.independent_events) is not int
+                or not finite or not 0.0 <= result.cost_coverage <= 1.0
+                or result.max_drawdown_r < 0):
+            raise ValueError("PAPER_PROBATION_METRICS_OR_PERIOD_INVALID")
+        if (result.trades < min_trades or result.independent_events < min_events
+                or result.cost_coverage < 1.0 or result.net_r <= 0
+                or not result.execution_parity_passed):
             raise ValueError("PAPER_PROBATION_GATE_FAILED")
         return self._append(result.model_id, "PAPER_PROBATION_PASS", {
-            **result.__dict__, "gate_version": "V1",
+            **result.__dict__, "gate_version": "V2",
         }, now_ms)
 
     def authorise_live(self, model_id: str, model_digest: str, paper_event_digest: str,
                        operator_id: str, scope: str, risk_policy_digest: str,
                        expires_at_ms: int, now_ms: int, explicit_confirmation: bool):
-        if (not explicit_confirmation or not all((model_digest, paper_event_digest,
-                operator_id, scope, risk_policy_digest)) or expires_at_ms <= now_ms):
+        events = self._events(model_id)
+        if not events or events[0]["event_type"] != "CANDIDATE_CREATED":
+            raise ValueError("GOVERNANCE_CANDIDATE_NOT_REGISTERED")
+        if model_digest != events[0]["payload"]["model_digest"]:
+            raise ValueError("LIVE_APPROVAL_MODEL_DIGEST_MISMATCH")
+        paper = self._event_by_digest(events, paper_event_digest, "PAPER_PROBATION_PASS")
+        if paper is None or paper["payload"].get("model_digest") != model_digest:
+            raise ValueError("PAPER_PROBATION_EVIDENCE_REQUIRED")
+        if (not explicit_confirmation or not all((operator_id, scope, risk_policy_digest))
+                or type(expires_at_ms) is not int or type(now_ms) is not int
+                or expires_at_ms <= now_ms):
             raise ValueError("EXPLICIT_SCOPED_UNEXPIRED_APPROVAL_REQUIRED")
+        if self.current_live_authorisation(model_id, now_ms) is not None:
+            raise ValueError("LIVE_AUTHORISATION_ALREADY_ACTIVE")
         return self._append(model_id, "LIVE_AUTHORISED", {
             "model_digest": model_digest, "paper_event_digest": paper_event_digest,
             "operator_id": operator_id, "scope": scope,
@@ -171,8 +281,17 @@ class GovernanceLedger:
 
     def record_live_health(self, model_id: str, model_digest: str, status: str,
                            metrics: dict, now_ms: int):
-        if status not in {"HEALTHY", "WARNING", "SUSPENDED"}:
+        if status not in {"HEALTHY", "WARNING", "SUSPENDED"} or not isinstance(metrics, dict):
             raise ValueError("LIVE_HEALTH_STATUS_INVALID")
+        active = self.current_live_authorisation(model_id, now_ms)
+        if active is None:
+            raise ValueError("LIVE_HEALTH_REQUIRES_ACTIVE_AUTHORISATION")
+        if model_digest != active.get("model_digest"):
+            raise ValueError("LIVE_HEALTH_MODEL_DIGEST_MISMATCH")
+        try:
+            _digest(metrics)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("LIVE_HEALTH_METRICS_INVALID") from exc
         return self._append(model_id, "LIVE_" + status, {
             "model_digest": model_digest, "metrics": metrics,
         }, now_ms)
@@ -194,6 +313,8 @@ class GovernanceLedger:
                     active = None
                 elif kind == "LIVE_WARNING":
                     active = {**active, "warning": True}
+                elif kind == "LIVE_HEALTHY":
+                    active = {**active, "warning": False}
         if active and (active["expires_at_ms"] <= now_ms):
             return None
         return active
