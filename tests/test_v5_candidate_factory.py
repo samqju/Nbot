@@ -69,7 +69,10 @@ class V5CandidateFactoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CHRONOLOGY_OR_PURGE"):
             evaluate_candidate(
                 candidate, training, self._dataset(1_000_000, 12, 2),
-                baseline_id="baseline", baseline_scores={}, evaluation_as_of_ms=99_000_000, policy=policy,
+                baseline_id="baseline",
+                baseline_scores={row.decision_id: float(row.features[0])
+                                  for row in self._dataset(1_000_000, 12, 2).examples},
+                evaluation_as_of_ms=99_000_000, policy=policy,
             )
 
 
