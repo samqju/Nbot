@@ -60,6 +60,7 @@ class LabelMaturityProof:
     funding_captured_at_ms: int
     mature_at_ms: int
     recorded_at_ms: int
+    clock_source_digest: str
     finality_delay_ms: int
     digest: str
     order_authority: str = ORDER_AUTHORITY
@@ -74,7 +75,7 @@ def build_label_maturity_proof(
     exit_time_ms: int,
     accounting_digest: str,
     market_path_digest: str,
-    now_ms: int,
+    clock_client: object,
 ) -> LabelMaturityProof:
     """Verify an exact persisted funding capture and apply the frozen maturity rule.
 
@@ -89,8 +90,8 @@ def build_label_maturity_proof(
         raise ValueError("V5_MATURITY_SOURCE_DIGEST_INVALID")
     if (not isinstance(symbol, str) or not symbol or symbol != symbol.upper()
             or type(entry_time_ms) is not int or type(exit_time_ms) is not int
-            or type(now_ms) is not int or entry_time_ms < 0
-            or exit_time_ms <= entry_time_ms or now_ms < 0):
+            or entry_time_ms < 0 or exit_time_ms <= entry_time_ms
+            or not callable(getattr(clock_client, "server_time_ms", None))):
         raise ValueError("V5_MATURITY_TRADE_WINDOW_INVALID")
     if not Path(funding_path).is_file():
         raise ValueError("V5_MATURITY_FUNDING_LEDGER_MISSING")
@@ -162,9 +163,22 @@ def build_label_maturity_proof(
     if stored_events != expected_events:
         raise ValueError("V5_MATURITY_FUNDING_EVENT_COVERAGE_MISMATCH")
 
+    try:
+        clock_before_ms = clock_client.server_time_ms()
+        clock_after_ms = clock_client.server_time_ms()
+    except Exception as exc:
+        raise ValueError("V5_MATURITY_SERVER_CLOCK_UNAVAILABLE") from exc
+    if (type(clock_before_ms) is not int or type(clock_after_ms) is not int
+            or clock_before_ms < 0 or clock_after_ms < clock_before_ms
+            or clock_after_ms - clock_before_ms > 10_000):
+        raise ValueError("V5_MATURITY_SERVER_CLOCK_INVALID")
+    clock_source_digest = _digest({
+        "source": "BINANCE_USDM_PUBLIC_SERVER_TIME",
+        "before_ms": clock_before_ms, "after_ms": clock_after_ms,
+    })
     funding_proof_digest = _digest(proof)
     mature_at = max(exit_time_ms, row["captured_at_ms"]) + FINALITY_DELAY_MS
-    if now_ms < mature_at:
+    if clock_after_ms < mature_at:
         raise ValueError("V5_LABEL_NOT_MATURE")
 
     proof_payload = {
@@ -175,15 +189,16 @@ def build_label_maturity_proof(
         "accounting_digest": accounting_digest,
         "market_path_digest": market_path_digest,
         "funding_captured_at_ms": row["captured_at_ms"],
-        "mature_at_ms": mature_at, "recorded_at_ms": now_ms,
+        "mature_at_ms": mature_at, "recorded_at_ms": clock_after_ms,
+        "clock_source_digest": clock_source_digest,
         "finality_delay_ms": FINALITY_DELAY_MS,
         "order_authority": ORDER_AUTHORITY,
     }
     return LabelMaturityProof(
         VERSION, POLICY_ID, symbol, entry_time_ms, exit_time_ms,
         funding_capture_digest, funding_proof_digest, accounting_digest,
-        market_path_digest, row["captured_at_ms"], mature_at, now_ms,
-        FINALITY_DELAY_MS, _digest(proof_payload),
+        market_path_digest, row["captured_at_ms"], mature_at, clock_after_ms,
+        clock_source_digest, FINALITY_DELAY_MS, _digest(proof_payload),
     )
 
 
@@ -240,6 +255,7 @@ class V5LabelMaturityStore:
                 or proof.order_authority != ORDER_AUTHORITY
                 or proof.finality_delay_ms != FINALITY_DELAY_MS
                 or proof.mature_at_ms > proof.recorded_at_ms
+                or not _valid_digest(proof.clock_source_digest)
                 or not all(_valid_digest(x) for x in (
                     proof.digest, proof.funding_capture_digest,
                     proof.funding_proof_digest, proof.accounting_digest,
