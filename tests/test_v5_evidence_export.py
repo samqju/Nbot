@@ -17,8 +17,8 @@ def _setup(path, evidence=False):
         if not evidence:
             db.executescript("""
                 CREATE TABLE decision_records(
-                    decision_id TEXT, symbol TEXT, side TEXT, status TEXT,
-                    digest TEXT, payload_json TEXT
+                    batch_digest TEXT, decision_id TEXT, symbol TEXT, side TEXT,
+                    status TEXT, digest TEXT, payload_json TEXT
                 );
                 CREATE TABLE decision_context_links(
                     batch_digest TEXT, decision_id TEXT, context_kind TEXT,
@@ -70,8 +70,8 @@ def test_audit_preserves_all_decisions_and_blocks_incomplete_training(tmp_path):
     with sqlite3.connect(exp) as db:
         for payload, digest in decisions:
             db.execute(
-                "INSERT INTO decision_records VALUES(?,?,?,?,?,?)",
-                (payload["decision_id"], payload["symbol"], payload["side"],
+                "INSERT INTO decision_records VALUES(?,?,?,?,?,?,?)",
+                ("e" * 64, payload["decision_id"], payload["symbol"], payload["side"],
                  payload["status"], digest, json.dumps(payload, sort_keys=True,
                  separators=(",", ":"))),
             )
@@ -150,8 +150,8 @@ def test_audit_rejects_tampered_experience_decision(tmp_path):
     payload, digest = _experience_row("bad", "REJECTED")
     payload["reason"] = "tampered"
     with sqlite3.connect(exp) as db:
-        db.execute("INSERT INTO decision_records VALUES(?,?,?,?,?,?)",
-                   ("bad", payload["symbol"], payload["side"], payload["status"],
-                    digest, json.dumps(payload)))
+        db.execute("INSERT INTO decision_records VALUES(?,?,?,?,?,?,?)",
+                   ("e" * 64, "bad", payload["symbol"], payload["side"],
+                    payload["status"], digest, json.dumps(payload)))
     with pytest.raises(ValueError, match="V5_EXPORT_EXPERIENCE_DECISION_DIGEST_INVALID"):
         audit_v5_evidence_export(exp, ev)
