@@ -2,8 +2,8 @@
 
 This audit verifies decision context, virtual-entry, selected-outcome and (when
 supplied) funding-capture lineage. It deliberately emits no training examples:
-counterfactual outcomes for rejected/non-entered opportunities and independently
-verified point-in-time label maturity are still required before broad training.
+uniform all-decision counterfactual gross paths are now joined separately; independently
+verified bid/ask costs, funding and point-in-time label maturity remain required before training.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlite3
 from typing import Iterable
 
-VERSION = "NBOT_V5_EVIDENCE_EXPORT_AUDIT_V3"
+VERSION = "NBOT_V5_EVIDENCE_EXPORT_AUDIT_V4"
 ORDER_AUTHORITY = "NONE"
 EXIT_POLICIES = ("FIXED_2R_V1", "TIME_EXIT_V1", "INTEGER_TRAIL_V1")
 
