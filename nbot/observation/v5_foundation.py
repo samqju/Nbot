@@ -121,7 +121,7 @@ class V5EvidenceStore:
     @staticmethod
     def _append(conn: sqlite3.Connection, *, table: str, key: tuple, columns: tuple,
                 values: tuple, digest: str) -> None:
-        if table not in {"v5_decisions", "v5_entries", "v5_outcomes"}:
+        if table not in {"v5_decisions", "v5_entries", "v5_outcomes", "v5_outcome_funding_links"}:
             raise ValueError("V5_TABLE_INVALID")
         column_sql = ",".join(columns)
         marks = ",".join("?" for _ in columns)
