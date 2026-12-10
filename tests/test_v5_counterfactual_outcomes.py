@@ -110,6 +110,19 @@ def persist_sources(root, decisions, candles):
     experience = root / "experience.db"
     with sqlite3.connect(experience) as db:
         db.executescript("""
+            CREATE TABLE candle_batches(
+                digest TEXT PRIMARY KEY,event_open_ms INTEGER,universe_digest TEXT,
+                started_at_ms INTEGER,finished_at_ms INTEGER,complete INTEGER,
+                expected_symbols INTEGER,complete_symbols INTEGER,payload_json TEXT
+            );
+            CREATE TABLE candle_coverage(
+                batch_digest TEXT,symbol TEXT,status TEXT,reason TEXT,digest TEXT,payload_json TEXT,
+                PRIMARY KEY(batch_digest,symbol)
+            );
+            CREATE TABLE candle_rows(
+                batch_digest TEXT,symbol TEXT,open_time_ms INTEGER,digest TEXT,payload_json TEXT,
+                PRIMARY KEY(batch_digest,symbol,open_time_ms)
+            );
             CREATE TABLE decision_batches(
                 digest TEXT PRIMARY KEY,event_open_ms INTEGER,universe_digest TEXT,
                 candle_batch_digest TEXT,policy_id TEXT,record_count INTEGER,payload_json TEXT
@@ -124,6 +137,47 @@ def persist_sources(root, decisions, candles):
                 PRIMARY KEY(batch_digest,decision_id)
             );
         """)
+        event = decisions.event_open_ms
+        first_past = event - (LOOKBACK - 1) * INTERVAL_MS
+        past_rows = tuple(
+            Candle("BTCUSDT", first_past + i * INTERVAL_MS,
+                   first_past + i * INTERVAL_MS + INTERVAL_MS - 1,
+                   100.0, 101.0, 99.0, 100.0, 10.0, 1000.0, 20, 6.0, 600.0)
+            for i in range(LOOKBACK)
+        )
+        cov_payload = {"symbol":"BTCUSDT","status":"COMPLETE","reason":None,
+                       "candles":[asdict(row) for row in past_rows]}
+        past_cov = CandleCoverage("BTCUSDT","COMPLETE",None,past_rows,digest(cov_payload))
+        stamp = event + INTERVAL_MS - 1
+        source = SourceCapture("fixture",stamp,stamp)
+        past_payload = {
+            "version":"NBOT_V5_FULL_CANDLE_EXPERIENCE_V1",
+            "event_open_ms":event,"universe_digest":decisions.universe_digest,
+            "started_at_ms":stamp,"finished_at_ms":stamp,
+            "source_capture":asdict(source),"coverage":[asdict(past_cov)],
+        }
+        past_digest = digest(past_payload)
+        assert past_digest == decisions.candle_batch_digest
+        past_summary = {
+            "event_open_ms":event,"universe_digest":decisions.universe_digest,
+            "started_at_ms":stamp,"finished_at_ms":stamp,
+            "source_capture":asdict(source),"digest":past_digest,
+            "complete":True,"expected_symbols":1,"complete_symbols":1,
+        }
+        db.execute("INSERT INTO candle_batches VALUES(?,?,?,?,?,?,?,?,?)",(
+            past_digest,event,decisions.universe_digest,stamp,stamp,1,1,1,
+            canonical(past_summary),
+        ))
+        db.execute("INSERT INTO candle_coverage VALUES(?,?,?,?,?,?)",(
+            past_digest,"BTCUSDT","COMPLETE",None,past_cov.digest,
+            canonical({"symbol":"BTCUSDT","status":"COMPLETE","reason":None,
+                       "digest":past_cov.digest}),
+        ))
+        for candle in past_rows:
+            db.execute("INSERT INTO candle_rows VALUES(?,?,?,?,?)",(
+                past_digest,"BTCUSDT",candle.open_time_ms,digest(asdict(candle)),
+                canonical(asdict(candle)),
+            ))
         summary = {
             "event_open_ms": decisions.event_open_ms,
             "universe_digest": decisions.universe_digest,
