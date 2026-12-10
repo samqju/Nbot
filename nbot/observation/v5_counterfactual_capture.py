@@ -107,7 +107,10 @@ def build_counterfactual_candle_batch(
     if (any(type(x) is not int or x < 0 for x in (
             started_at_ms, finished_at_ms, server_time_before_ms, server_time_after_ms))
             or started_at_ms < last_close or finished_at_ms < started_at_ms
-            or server_time_before_ms < last_close or server_time_after_ms < server_time_before_ms
+            or server_time_before_ms < last_close
+            or started_at_ms < server_time_before_ms
+            or server_time_after_ms < server_time_before_ms
+            or finished_at_ms < server_time_after_ms
             or set(candles_by_symbol) - set(symbols)
             or set(errors_by_symbol) - set(symbols)
             or set(candles_by_symbol) & set(errors_by_symbol)):
@@ -118,7 +121,7 @@ def build_counterfactual_candle_batch(
         raw = candles_by_symbol.get(symbol)
         error = errors_by_symbol.get(symbol)
         if error is not None:
-            status, reason, candles = "INCOMPLETE", str(error)[:500], ()
+            status, reason, candles = "INCOMPLETE", (str(error).strip()[:500] or "FUTURE_CANDLE_FETCH_FAILED"), ()
         elif raw is None:
             status, reason, candles = "INCOMPLETE", "FUTURE_CANDLE_RESPONSE_MISSING", ()
         else:
@@ -205,6 +208,7 @@ class V5CounterfactualCandleStore:
 
     def _connect(self):
         conn = sqlite3.connect(str(self.path), timeout=30)
+        conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=30000")
         return conn
 
