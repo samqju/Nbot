@@ -257,10 +257,18 @@ class V5CounterfactualCandleStore:
                   BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_COUNTERFACTUAL_CANDLE'); END;
             """)
 
-    def append(self, batch: CounterfactualCandleBatch) -> str:
+    def append(
+        self, batch: CounterfactualCandleBatch, *,
+        decision_batch: DecisionBatch,
+    ) -> str:
+        source_symbols = _decision_batch_symbols(decision_batch)
         symbols = tuple(row.symbol for row in batch.coverage)
         if (not isinstance(batch, CounterfactualCandleBatch)
                 or batch.version != VERSION or batch.order_authority != ORDER_AUTHORITY
+                or batch.decision_batch_digest != decision_batch.digest
+                or batch.event_open_ms != decision_batch.event_open_ms
+                or batch.universe_digest != decision_batch.universe_digest
+                or symbols != source_symbols
                 or len(set(symbols)) != len(symbols) or not symbols
                 or symbols != tuple(sorted(symbols))
                 or any(not isinstance(value, str) or len(value) != 64
