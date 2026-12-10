@@ -225,8 +225,10 @@ def audit_v5_evidence_export(
                         or capture_payload.get("proof") != proof_payload
                         or proof_payload.get("source_digest") is None
                         or proof_payload.get("symbol") != row["symbol"]
-                        or proof_payload.get("coverage_start_ms") > exp_payload["event_open_ms"]
-                        or proof_payload.get("coverage_end_ms") < capture_row["coverage_end_ms"]):
+                        or proof_payload.get("coverage_start_ms") > entry_fields.get("entry_time_ms", -1)
+                        or proof_payload.get("coverage_end_ms") < accounting.get("exit_time_ms", -1)
+                        or capture_row["coverage_start_ms"] != proof_payload.get("coverage_start_ms")
+                        or capture_row["coverage_end_ms"] != proof_payload.get("coverage_end_ms")):
                     raise ValueError("V5_EXPORT_FUNDING_CAPTURE_LINEAGE_MISMATCH")
         if context_link is not None:
             context_payload = _payload_digest_valid(
