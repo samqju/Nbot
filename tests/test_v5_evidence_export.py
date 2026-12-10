@@ -155,3 +155,149 @@ def test_audit_rejects_tampered_experience_decision(tmp_path):
                     payload["status"], digest, json.dumps(payload)))
     with unittest.TestCase().assertRaisesRegex(ValueError, "V5_EXPORT_EXPERIENCE_DECISION_DIGEST_INVALID"):
         audit_v5_evidence_export(exp, ev)
+
+
+def test_counterfactual_ledger_is_joined_by_exact_decision_and_context(tmp_path):
+    exp, ev, cf = (tmp_path / "experience.db", tmp_path / "evidence.db",
+                   tmp_path / "counterfactual_outcomes.db")
+    _setup(exp)
+    _setup(ev, evidence=True)
+    decisions = [
+        _experience_row("qualified-gross-only", "QUALIFIED"),
+        _experience_row("qualified-second", "QUALIFIED", "ETHUSDT"),
+        _experience_row("rejected", "REJECTED", "SOLUSDT"),
+        _experience_row("unscorable", "UNSCORABLE", "XRPUSDT"),
+    ]
+    links = {}
+    with sqlite3.connect(exp) as db:
+        for payload, decision_digest in decisions:
+            batch_digest = "e" * 64
+            db.execute(
+                "INSERT INTO decision_records VALUES(?,?,?,?,?,?,?)",
+                (batch_digest, payload["decision_id"], payload["symbol"], payload["side"],
+                 payload["status"], decision_digest,
+                 json.dumps(payload, sort_keys=True, separators=(",", ":"))),
+            )
+            context = {
+                "decision_batch_digest": batch_digest,
+                "decision_id": payload["decision_id"],
+                "event_open_ms": payload["event_open_ms"],
+                "symbol": payload["symbol"], "side": payload["side"],
+                "decision_digest": decision_digest,
+                "context_kind": "UNIVERSE_SNAPSHOT",
+                "context_batch_digest": payload["universe_digest"],
+                "context_record_digest": "d" * 64,
+            }
+            link_digest = _digest(context)
+            links[payload["decision_id"]] = (context, link_digest)
+            db.execute(
+                "INSERT INTO decision_context_links VALUES(?,?,?,?,?,?,?)",
+                (batch_digest, payload["decision_id"], "UNIVERSE_SNAPSHOT",
+                 payload["universe_digest"], "d" * 64, link_digest,
+                 json.dumps(context, sort_keys=True, separators=(",", ":"))),
+            )
+
+    with sqlite3.connect(cf) as db:
+        db.executescript("""
+            CREATE TABLE v5_cf_outcome_batches(
+                digest TEXT PRIMARY KEY,simulator_version TEXT,policy_id TEXT,
+                decision_batch_digest TEXT,candle_batch_digest TEXT,
+                decision_as_of_ms INTEGER,row_count INTEGER,payload_json TEXT
+            );
+            CREATE TABLE v5_cf_outcomes(
+                batch_digest TEXT,decision_id TEXT,symbol TEXT,side TEXT,
+                decision_status TEXT,status TEXT,reason TEXT,decision_digest TEXT,
+                context_kind TEXT,context_batch_digest TEXT,context_record_digest TEXT,
+                context_link_digest TEXT,candle_coverage_digest TEXT,payload_json TEXT,digest TEXT
+            );
+        """)
+        batch_payload = {
+            "version": "NBOT_V5_COUNTERFACTUAL_OUTCOMES_V1",
+            "simulator_version": "NBOT_V5_COUNTERFACTUAL_SHADOW_V1",
+            "policy_id": "FIRST_FUTURE_OPEN_FIXED_2R_OHLC_GROSS_V1",
+            "decision_batch_digest": "e" * 64,
+            "candle_batch_digest": "f" * 64,
+            "simulation_digest": "c" * 64,
+            "decision_as_of_ms": 600000,
+            "row_count": len(decisions),
+            "order_authority": "NONE",
+        }
+        batch_digest = _digest(batch_payload)
+        db.execute(
+            "INSERT INTO v5_cf_outcome_batches VALUES(?,?,?,?,?,?,?,?)",
+            (batch_digest, batch_payload["simulator_version"], batch_payload["policy_id"],
+             batch_payload["decision_batch_digest"], batch_payload["candle_batch_digest"],
+             batch_payload["decision_as_of_ms"], batch_payload["row_count"],
+             json.dumps(batch_payload, sort_keys=True, separators=(",", ":"))),
+        )
+        for payload, decision_digest in decisions:
+            context, context_link_digest = links[payload["decision_id"]]
+            if payload["status"] == "REJECTED":
+                cf_status = "NOT_SELECTED_NO_ENTRY"
+                reason = "DECISION_WAS_NOT_QUALIFIED; NOT COUNTED AS A LOSS"
+            elif payload["status"] == "UNSCORABLE":
+                cf_status = "NO_OUTCOME"
+                reason = "FUTURE_CANDLE_COVERAGE_INCOMPLETE"
+            else:
+                cf_status = "GROSS_ONLY_PENDING_COST_AND_FUNDING"
+                reason = "FOUR_HOUR_HORIZON_CLOSE"
+            outcome = {
+                "decision_id": payload["decision_id"], "symbol": payload["symbol"],
+                "side": payload["side"], "decision_status": payload["status"],
+                "status": cf_status, "reason": reason,
+                "entry_time_ms": 600000 if payload["status"] == "QUALIFIED" else None,
+                "entry_reference_price": 100.0 if payload["status"] == "QUALIFIED" else None,
+                "stop_reference_price": payload["initial_stop_price"],
+                "target_reference_price": 102.0 if payload["status"] == "QUALIFIED" else None,
+                "exit_time_ms": 14400000 if payload["status"] == "QUALIFIED" else None,
+                "exit_reference_price": 101.0 if payload["status"] == "QUALIFIED" else None,
+                "gross_r": 1.0 if payload["status"] == "QUALIFIED" else None,
+                "bars_examined": 48 if payload["status"] == "QUALIFIED" else 0,
+                "decision_digest": decision_digest,
+                "candle_coverage_digest": "b" * 64,
+                "policy_id": batch_payload["policy_id"],
+            }
+            row_digest = _digest({
+                "simulation_digest": batch_payload["simulation_digest"],
+                "decision_batch_digest": batch_payload["decision_batch_digest"],
+                "candle_batch_digest": batch_payload["candle_batch_digest"],
+                "decision_context_link_digest": context_link_digest,
+                "result": outcome,
+            })
+            db.execute(
+                "INSERT INTO v5_cf_outcomes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (batch_digest, payload["decision_id"], payload["symbol"], payload["side"],
+                 payload["status"], cf_status, reason, decision_digest,
+                 context["context_kind"], context["context_batch_digest"],
+                 context["context_record_digest"], context_link_digest, "b" * 64,
+                 json.dumps(outcome, sort_keys=True, separators=(",", ":")), row_digest),
+            )
+
+    manifest = audit_v5_evidence_export(exp, ev, counterfactual_path=cf)
+    rows = {row.decision_id: row for row in manifest.rows}
+    assert rows["qualified-gross-only"].counterfactual_status == "GROSS_ONLY_PENDING_COST_AND_FUNDING"
+    assert rows["qualified-gross-only"].export_status == "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE"
+    assert "VERIFIED_COST_AND_FUNDING_REQUIRED" in rows["qualified-gross-only"].reason
+    assert rows["rejected"].counterfactual_status == "NOT_SELECTED_NO_ENTRY"
+    assert rows["rejected"].export_status == "COUNTERFACTUAL_PENDING"
+    assert "NOT A LOSS" in rows["rejected"].reason
+    assert rows["unscorable"].counterfactual_status == "NO_OUTCOME"
+    assert rows["unscorable"].export_status == "UNSCORABLE"
+    assert all(row.counterfactual_outcome_digest for row in rows.values())
+    assert manifest.training_examples == ()
+
+    # A different, internally valid context link cannot be substituted after
+    # the counterfactual outcome has been persisted.
+    changed_context = dict(links["rejected"][0])
+    changed_context["context_record_digest"] = "9" * 64
+    with sqlite3.connect(exp) as db:
+        db.execute(
+            "UPDATE decision_context_links SET context_record_digest=?,digest=?,payload_json=? "
+            "WHERE decision_id=?",
+            ("9" * 64, _digest(changed_context),
+             json.dumps(changed_context, sort_keys=True, separators=(",", ":")), "rejected"),
+        )
+    with unittest.TestCase().assertRaisesRegex(
+        ValueError, "V5_EXPORT_COUNTERFACTUAL_DECISION_CONTEXT_MISMATCH"
+    ):
+        audit_v5_evidence_export(exp, ev, counterfactual_path=cf)
