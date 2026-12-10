@@ -21,7 +21,7 @@ from .v5_experience import DecisionBatch, INTERVAL_MS
 VERSION = "NBOT_V5_COUNTERFACTUAL_CANDLES_V1"
 ORDER_AUTHORITY = "NONE"
 HORIZON_MS = 4 * 60 * 60 * 1000
-BARS_PER_HORIZON = HORIZON_MS // INTERVAL_MS + 1
+BARS_PER_HORIZON = HORIZON_MS // INTERVAL_MS
 DEFAULT_LEDGER = Path("data/observation/v5/counterfactual.db")
 
 
@@ -45,6 +45,8 @@ class CounterfactualSymbolCoverage:
 @dataclass(frozen=True)
 class CounterfactualCandleBatch:
     event_open_ms: int
+    decision_as_of_ms: int
+    first_future_open_ms: int
     decision_batch_digest: str
     universe_digest: str
     started_at_ms: int
@@ -88,6 +90,7 @@ def _decision_batch_symbols(batch: DecisionBatch) -> tuple[str, ...]:
 def build_counterfactual_candle_batch(
     *,
     decision_batch: DecisionBatch,
+    decision_as_of_ms: int,
     started_at_ms: int,
     finished_at_ms: int,
     server_time_before_ms: int,
@@ -96,7 +99,9 @@ def build_counterfactual_candle_batch(
     errors_by_symbol: Mapping[str, str],
 ) -> CounterfactualCandleBatch:
     symbols = _decision_batch_symbols(decision_batch)
-    first_open = decision_batch.event_open_ms + INTERVAL_MS
+    if type(decision_as_of_ms) is not int or decision_as_of_ms < decision_batch.event_open_ms + INTERVAL_MS:
+        raise ValueError("V5_COUNTERFACTUAL_DECISION_AS_OF_INVALID")
+    first_open = (decision_as_of_ms // INTERVAL_MS + 1) * INTERVAL_MS
     expected_times = tuple(first_open + i * INTERVAL_MS for i in range(BARS_PER_HORIZON))
     last_close = expected_times[-1] + INTERVAL_MS - 1
     if (any(type(x) is not int or x < 0 for x in (
@@ -137,6 +142,7 @@ def build_counterfactual_candle_batch(
 
     payload = {
         "version": VERSION, "event_open_ms": decision_batch.event_open_ms,
+        "decision_as_of_ms": decision_as_of_ms, "first_future_open_ms": first_open,
         "decision_batch_digest": decision_batch.digest,
         "universe_digest": decision_batch.universe_digest,
         "started_at_ms": started_at_ms, "finished_at_ms": finished_at_ms,
@@ -145,7 +151,8 @@ def build_counterfactual_candle_batch(
         "coverage": [asdict(row) for row in rows],
     }
     return CounterfactualCandleBatch(
-        decision_batch.event_open_ms, decision_batch.digest, decision_batch.universe_digest,
+        decision_batch.event_open_ms, decision_as_of_ms, first_open,
+        decision_batch.digest, decision_batch.universe_digest,
         started_at_ms, finished_at_ms, server_time_before_ms, server_time_after_ms,
         tuple(rows), _digest(payload),
     )
@@ -153,12 +160,15 @@ def build_counterfactual_candle_batch(
 
 def capture_counterfactual_horizon(
     client: BinanceUsdMPublicClient, *, decision_batch: DecisionBatch,
+    decision_as_of_ms: int,
 ) -> CounterfactualCandleBatch:
-    """Fetch 49 completed 5m bars spanning the 4h forward horizon for all symbols."""
+    """Fetch 48 completed 5m bars after the common decision-time boundary."""
     if not isinstance(client, BinanceUsdMPublicClient):
         raise ValueError("V5_COUNTERFACTUAL_PUBLIC_CLIENT_REQUIRED")
     symbols = _decision_batch_symbols(decision_batch)
-    first_open = decision_batch.event_open_ms + INTERVAL_MS
+    if type(decision_as_of_ms) is not int or decision_as_of_ms < decision_batch.event_open_ms + INTERVAL_MS:
+        raise ValueError("V5_COUNTERFACTUAL_DECISION_AS_OF_INVALID")
+    first_open = (decision_as_of_ms // INTERVAL_MS + 1) * INTERVAL_MS
     open_times = tuple(first_open + i * INTERVAL_MS for i in range(BARS_PER_HORIZON))
     last_close = open_times[-1] + INTERVAL_MS - 1
     local_before = client.local_time_ms()
@@ -250,6 +260,8 @@ class V5CounterfactualCandleStore:
             raise ValueError("V5_COUNTERFACTUAL_BATCH_INVALID")
         payload = {
             "version": VERSION, "event_open_ms": batch.event_open_ms,
+            "decision_as_of_ms": batch.decision_as_of_ms,
+            "first_future_open_ms": batch.first_future_open_ms,
             "decision_batch_digest": batch.decision_batch_digest,
             "universe_digest": batch.universe_digest,
             "started_at_ms": batch.started_at_ms, "finished_at_ms": batch.finished_at_ms,
@@ -263,6 +275,8 @@ class V5CounterfactualCandleStore:
             conn.execute("BEGIN IMMEDIATE")
             raw = _canonical({
                 "version": VERSION, "event_open_ms": batch.event_open_ms,
+                "decision_as_of_ms": batch.decision_as_of_ms,
+                "first_future_open_ms": batch.first_future_open_ms,
                 "decision_batch_digest": batch.decision_batch_digest,
                 "universe_digest": batch.universe_digest,
                 "started_at_ms": batch.started_at_ms, "finished_at_ms": batch.finished_at_ms,
