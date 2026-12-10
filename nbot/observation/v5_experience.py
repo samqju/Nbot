@@ -478,7 +478,7 @@ def run_v5_experience_cycle(
         universe=universe, candles=candles, policy=policy,
         instruments=instruments, screen_batch=screen, market_refresh=refresh,
     )
-    experience_store.record_decisions(decisions)
+    experience_store.record_decisions(decisions, universe=universe, market_refresh=refresh)
 
     return ExperienceCycleResult(
         event_open_ms=event_open_ms, universe_digest=universe.digest,
@@ -557,6 +557,17 @@ class V5ExperienceLedger:
                     PRIMARY KEY(batch_digest,decision_id),
                     FOREIGN KEY(batch_digest) REFERENCES decision_batches(digest)
                 );
+                CREATE TABLE IF NOT EXISTS decision_context_links(
+                    batch_digest TEXT NOT NULL, decision_id TEXT NOT NULL,
+                    context_kind TEXT NOT NULL CHECK(context_kind IN ('SHORTLIST_REFRESH','UNIVERSE_SNAPSHOT')),
+                    context_batch_digest TEXT NOT NULL,
+                    context_record_digest TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY(batch_digest,decision_id),
+                    FOREIGN KEY(batch_digest,decision_id)
+                      REFERENCES decision_records(batch_digest,decision_id)
+                );
                 CREATE TABLE IF NOT EXISTS market_refresh_batches(
                     digest TEXT PRIMARY KEY, event_open_ms INTEGER NOT NULL,
                     screen_digest TEXT NOT NULL, record_count INTEGER NOT NULL,
@@ -594,6 +605,12 @@ class V5ExperienceLedger:
                 CREATE TRIGGER IF NOT EXISTS decision_records_no_update BEFORE UPDATE ON decision_records
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
                 CREATE TRIGGER IF NOT EXISTS decision_records_no_delete BEFORE DELETE ON decision_records
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_context_links_no_update
+                  BEFORE UPDATE ON decision_context_links
+                  BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
+                CREATE TRIGGER IF NOT EXISTS decision_context_links_no_delete
+                  BEFORE DELETE ON decision_context_links
                   BEGIN SELECT RAISE(ABORT,'V5_EXPERIENCE_APPEND_ONLY'); END;
                 CREATE TRIGGER IF NOT EXISTS market_refresh_batches_no_update
                   BEFORE UPDATE ON market_refresh_batches
@@ -756,7 +773,11 @@ class V5ExperienceLedger:
                     raise ValueError("V5_SHORTLIST_REFRESH_RECORD_COLLISION")
         return batch.digest
 
-    def record_decisions(self, batch: DecisionBatch) -> str:
+    def record_decisions(
+        self, batch: DecisionBatch, *,
+        universe: UniverseSnapshot | None = None,
+        market_refresh=None,
+    ) -> str:
         if not isinstance(batch, DecisionBatch):
             raise ValueError("V5_DECISION_BATCH_INVALID")
         expected_batch_digest = _digest({
@@ -789,6 +810,22 @@ class V5ExperienceLedger:
             }
             if _digest(row_payload) != row.digest:
                 raise ValueError("V5_DECISION_RECORD_DIGEST_INVALID")
+        context_by_symbol = {}
+        if (universe is None) != (market_refresh is None):
+            raise ValueError("V5_DECISION_CONTEXT_LINK_PAIR_REQUIRED")
+        if universe is not None:
+            from .v5_shortlist_refresh import ShortlistMarketRefresh
+            if (not isinstance(universe, UniverseSnapshot)
+                    or universe.digest != batch.universe_digest
+                    or universe.event_open_ms != batch.event_open_ms
+                    or not isinstance(market_refresh, ShortlistMarketRefresh)
+                    or market_refresh.event_open_ms != batch.event_open_ms
+                    or market_refresh.order_authority != ORDER_AUTHORITY):
+                raise ValueError("V5_DECISION_CONTEXT_SOURCE_MISMATCH")
+            context_by_symbol = {row.symbol: row for row in universe.records}
+            refresh_by_symbol = {row.symbol: row for row in market_refresh.records}
+            if len(refresh_by_symbol) != len(market_refresh.records):
+                raise ValueError("V5_DECISION_CONTEXT_REFRESH_DUPLICATE")
         summary = {
             "event_open_ms": batch.event_open_ms, "universe_digest": batch.universe_digest,
             "candle_batch_digest": batch.candle_batch_digest, "policy_id": batch.policy_id,
@@ -823,6 +860,55 @@ class V5ExperienceLedger:
                     ("batch_digest","decision_id","symbol","side","status","digest","payload_json"),
                     (batch.digest,row.decision_id,row.symbol,row.side,row.status,row.digest,payload),
                     ("batch_digest","decision_id"),(batch.digest,row.decision_id),row.digest)
+            if universe is not None:
+                stored_refresh = db.execute(
+                    "SELECT 1 FROM market_refresh_batches WHERE digest=?",
+                    (market_refresh.digest,),
+                ).fetchone()
+                if stored_refresh is None:
+                    raise ValueError("V5_DECISION_CONTEXT_REFRESH_NOT_PERSISTED")
+                for row in batch.records:
+                    refresh_row = refresh_by_symbol.get(row.symbol)
+                    if refresh_row is not None:
+                        context_kind = "SHORTLIST_REFRESH"
+                        context_batch_digest = market_refresh.digest
+                        context_record_digest = refresh_row.digest
+                    else:
+                        universe_row = context_by_symbol.get(row.symbol)
+                        if universe_row is None:
+                            raise ValueError("V5_DECISION_CONTEXT_UNIVERSE_SYMBOL_MISSING")
+                        context_kind = "UNIVERSE_SNAPSHOT"
+                        context_batch_digest = universe.digest
+                        context_record_digest = _digest(asdict(universe_row))
+                    link_payload = {
+                        "decision_batch_digest": batch.digest,
+                        "decision_id": row.decision_id,
+                        "event_open_ms": row.event_open_ms,
+                        "symbol": row.symbol,
+                        "side": row.side,
+                        "decision_digest": row.digest,
+                        "context_kind": context_kind,
+                        "context_batch_digest": context_batch_digest,
+                        "context_record_digest": context_record_digest,
+                    }
+                    link_digest = _digest(link_payload)
+                    link_raw = json.dumps(
+                        link_payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+                    )
+                    db.execute(
+                        "INSERT OR IGNORE INTO decision_context_links "
+                        "(batch_digest,decision_id,context_kind,context_batch_digest,"
+                        "context_record_digest,digest,payload_json) VALUES (?,?,?,?,?,?,?)",
+                        (batch.digest,row.decision_id,context_kind,context_batch_digest,
+                         context_record_digest,link_digest,link_raw),
+                    )
+                    stored_link = db.execute(
+                        "SELECT digest,payload_json FROM decision_context_links "
+                        "WHERE batch_digest=? AND decision_id=?",
+                        (batch.digest,row.decision_id),
+                    ).fetchone()
+                    if stored_link != (link_digest,link_raw):
+                        raise ValueError("V5_DECISION_CONTEXT_LINK_COLLISION")
         return batch.digest
 
     def status(self) -> dict[str, int | str]:
