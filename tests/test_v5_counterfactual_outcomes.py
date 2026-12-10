@@ -8,12 +8,19 @@ import tempfile
 import unittest
 
 from nbot.observation.models import Candle
-from nbot.observation.v5_experience import (\n    CandleBatch, CandleCoverage, DecisionBatch, DecisionRecord,\n    INTERVAL_MS, LOOKBACK,\n)\nfrom nbot.observation.models import SourceCapture
+from nbot.observation.v5_experience import (
+    CandleBatch, CandleCoverage, DecisionBatch, DecisionRecord,
+    INTERVAL_MS, LOOKBACK,
+)
+from nbot.observation.models import SourceCapture
 from nbot.observation.v5_counterfactual_capture import (
     BARS_PER_HORIZON, build_counterfactual_candle_batch,
 )
 from nbot.observation.v5_counterfactual_simulator import simulate_counterfactual_paths
-from nbot.observation.v5_counterfactual_outcomes import V5CounterfactualOutcomeStore\nfrom nbot.observation.v5_counterfactual_policy import build_counterfactual_entry_plans\nfrom nbot.observation.v5_counterfactual_policy_simulator import simulate_counterfactual_policy_paths\nfrom nbot.observation.v5_counterfactual_policy_outcomes import V5CounterfactualPolicyOutcomeStore
+from nbot.observation.v5_counterfactual_outcomes import V5CounterfactualOutcomeStore
+from nbot.observation.v5_counterfactual_policy import build_counterfactual_entry_plans
+from nbot.observation.v5_counterfactual_policy_simulator import simulate_counterfactual_policy_paths
+from nbot.observation.v5_counterfactual_policy_outcomes import V5CounterfactualPolicyOutcomeStore
 
 
 def canonical(value):
@@ -27,7 +34,29 @@ def digest(value):
 def fixtures():
     event = 15_000_000
     universe_digest = "a" * 64
-    candle_digest = "b" * 64
+    first_past = event - (LOOKBACK - 1) * INTERVAL_MS
+    past_rows = tuple(
+        Candle("BTCUSDT", first_past + i * INTERVAL_MS,
+               first_past + i * INTERVAL_MS + INTERVAL_MS - 1,
+               100.0, 101.0, 99.0, 100.0, 10.0, 1000.0, 20, 6.0, 600.0)
+        for i in range(LOOKBACK)
+    )
+    coverage_payload = {
+        "symbol": "BTCUSDT", "status": "COMPLETE", "reason": None,
+        "candles": [asdict(row) for row in past_rows],
+    }
+    past_coverage = CandleCoverage(
+        "BTCUSDT", "COMPLETE", None, past_rows, digest(coverage_payload),
+    )
+    capture_time = event + INTERVAL_MS - 1
+    source = SourceCapture("fixture", capture_time, capture_time)
+    past_payload = {
+        "version": "NBOT_V5_FULL_CANDLE_EXPERIENCE_V1",
+        "event_open_ms": event, "universe_digest": universe_digest,
+        "started_at_ms": capture_time, "finished_at_ms": capture_time,
+        "source_capture": asdict(source), "coverage": [asdict(past_coverage)],
+    }
+    candle_digest = digest(past_payload)
     records = []
     for side, status, stop in (("LONG", "QUALIFIED", 99.0), ("SHORT", "REJECTED", None)):
         payload = {
