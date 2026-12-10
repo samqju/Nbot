@@ -870,6 +870,13 @@ class V5ExperienceLedger:
                 for row in batch.records:
                     refresh_row = refresh_by_symbol.get(row.symbol)
                     if refresh_row is not None:
+                        stored_context = db.execute(
+                            "SELECT digest FROM market_refresh_records "
+                            "WHERE batch_digest=? AND symbol=?",
+                            (market_refresh.digest,row.symbol),
+                        ).fetchone()
+                        if stored_context is None or stored_context[0] != refresh_row.digest:
+                            raise ValueError("V5_DECISION_CONTEXT_REFRESH_RECORD_MISMATCH")
                         context_kind = "SHORTLIST_REFRESH"
                         context_batch_digest = market_refresh.digest
                         context_record_digest = refresh_row.digest
