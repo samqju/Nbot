@@ -70,7 +70,8 @@ class V5LabelMaturityTests(unittest.TestCase):
         self.capture_store.append(capture)
         self.capture_digest = capture.capture_digest
         self.accounting_digest = "b" * 64
-        self.market_path_digest = "c" * 64
+        self.outcome_evidence_digest = "c" * 64
+        self.decision_id = "decision-btc-long"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -87,12 +88,15 @@ class V5LabelMaturityTests(unittest.TestCase):
             symbol="BTCUSDT", entry_time_ms=self.entry_ms,
             exit_time_ms=self.exit_ms,
             accounting_digest=self.accounting_digest,
-            market_path_digest=self.market_path_digest, clock_client=self.Clock(now_ms),
+            outcome_evidence_digest=self.outcome_evidence_digest,
+            decision_id=self.decision_id, clock_client=self.Clock(now_ms),
         )
 
     def test_exact_funding_capture_can_mature_after_policy_delay(self):
         proof = self.build(self.captured_ms + FINALITY_DELAY_MS)
         self.assertEqual(proof.symbol, "BTCUSDT")
+        self.assertEqual(proof.decision_id, self.decision_id)
+        self.assertEqual(proof.outcome_evidence_digest, self.outcome_evidence_digest)
         self.assertEqual(proof.funding_capture_digest, self.capture_digest)
         self.assertEqual(proof.mature_at_ms, self.captured_ms + FINALITY_DELAY_MS)
         self.assertEqual(proof.order_authority, "NONE")
@@ -131,7 +135,8 @@ class V5LabelMaturityTests(unittest.TestCase):
                 self.funding_path, bad_capture.capture_digest,
                 symbol="BTCUSDT", entry_time_ms=self.entry_ms,
                 exit_time_ms=self.exit_ms, accounting_digest=self.accounting_digest,
-                market_path_digest=self.market_path_digest,
+                outcome_evidence_digest=self.outcome_evidence_digest,
+                decision_id=self.decision_id,
                 clock_client=self.Clock(self.captured_ms + FINALITY_DELAY_MS),
             )
 
@@ -168,7 +173,7 @@ class V5LabelMaturityTests(unittest.TestCase):
         proof = self.build(self.captured_ms + FINALITY_DELAY_MS)
         store = V5LabelMaturityStore(self.v5 / "maturity.db")
         store.initialize()
-        changed = replace(proof, market_path_digest="e" * 64)
+        changed = replace(proof, outcome_evidence_digest="e" * 64)
         with self.assertRaisesRegex(ValueError, "V5_MATURITY_PROOF_DIGEST_INVALID"):
             store.append(changed)
 
