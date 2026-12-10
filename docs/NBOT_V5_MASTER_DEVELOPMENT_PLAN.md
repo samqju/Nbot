@@ -596,3 +596,17 @@ This addendum is not evidence of a running feed or deployed V5 service. The adap
 - [ ] Candidate generation/evaluation, forward paper probation, live approval/monitoring lifecycle remain outstanding.
 
 The public history endpoint is treated as a successful source response, not as a cryptographic attestation. A successful empty response is recorded as zero returned settlement events for that interval; no events are fabricated. No scheduler, deployment, private endpoint, or order authority is added.
+
+
+## PR #51 addendum — governance state-machine hardening
+
+- [x] Offline evaluation must bind to the registered candidate digest and a distinct unseen dataset digest.
+- [x] Paper probation requires the exact offline-pass event for that candidate.
+- [x] Paper results require the matching candidate digest and a valid period beginning after probation starts and ending before result recording.
+- [x] Live authorisation requires the exact paper-pass event, matching model digest, explicit confirmation, scope, risk-policy digest and expiry.
+- [x] Live health events require an active, unexpired authorisation for the same model digest; WARNING is visible, HEALTHY clears warning, SUSPENDED revokes authority.
+- [x] Governance event payload digests are verified on read; event timestamps must strictly increase; non-finite metrics are rejected.
+- [ ] Latest-head full regression and adversarial transition tests are pending.
+- [ ] Candidate generation/training, model artefact verification, leakage-safe dataset construction, forward paper execution, operational risk monitoring and live integration remain outstanding.
+
+This is governance-ledger hardening only. It does not train a model, approve live trading, or grant any order authority.
