@@ -355,7 +355,8 @@ def _load_label_maturity_proofs(path: str | Path | None) -> dict[str, dict]:
                 or payload.get("recorded_at_ms") < payload.get("mature_at_ms")
                 or payload.get("clock_source_digest") != clock_digest
                 or not isinstance(payload.get("funding_proof_digest"), str)
-                or len(payload.get("funding_proof_digest", "")) != 64):
+                or len(payload.get("funding_proof_digest", "")) != 64
+                or any(ch not in "0123456789abcdef" for ch in payload.get("funding_proof_digest", ""))):
             raise ValueError("V5_EXPORT_LABEL_MATURITY_PROOF_INVALID")
         if row["decision_id"] in result:
             raise ValueError("V5_EXPORT_LABEL_MATURITY_DUPLICATE_DECISION")
@@ -611,7 +612,7 @@ def audit_v5_evidence_export(
                 raise ValueError("V5_EXPORT_OUTCOME_WITHOUT_MATCHED_ENTRY")
             if maturity_payload is not None:
                 if (outcome["status"] != "SCORED" or not isinstance(accounting, dict)
-                        or entry is None or funding_link is None
+                        or entry is None or funding_link is None or funding is None
                         or maturity_payload.get("decision_id") != decision_id
                         or maturity_payload.get("symbol") != row["symbol"]
                         or maturity_payload.get("entry_time_ms") != entry_fields.get("entry_time_ms")
