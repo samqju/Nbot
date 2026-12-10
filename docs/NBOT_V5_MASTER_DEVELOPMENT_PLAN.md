@@ -692,3 +692,12 @@ This integration audits and exposes the counterfactual evidence population; it d
 - [ ] Add verified bid/ask fill costs, funding proof and label maturity before any counterfactual result can reach training.
 
 This is a plan-generation prototype, not a claim that rejected opportunities were actually tradable or profitable. No training examples or order authority are added.
+
+
+## 2026-12-10 — uniform all-decision counterfactual replay milestone
+
+- [x] Separate all-decision entry-plan policy: first future open, one ATR stop from the last completed decision candle close, fixed 2R target.
+- [x] Separate gross-only OHLC simulator that revalidates the plan batch and emits one explicit result per qualified, rejected or unscorable decision.
+- [x] Separate immutable outcome database with source-ledger and context-link lineage, digest verification, exact-retry idempotency and no order authority.
+- [ ] Latest-head full CI and independent review.
+- [ ] Bid/ask fill/cost reconstruction, verified funding, and outcome maturity are still absent. Gross-only results must not enter candidate training.
