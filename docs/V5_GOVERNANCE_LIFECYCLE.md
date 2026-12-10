@@ -132,3 +132,16 @@ The optional ledger is never substituted for actual virtual-trade execution evid
 Added `nbot/observation/v5_counterfactual_policy.py` as a separate retrospective policy-plan stage. Unlike the original selector-only shadow simulator, this policy applies one identical hypothetical rule to every directional decision, including rejected/non-shortlisted decisions: enter at the first future 5-minute open, anchor a one-ATR stop to the last completed decision-time candle close, and set a fixed 2R target. ATR uses the same 14-period true-range calculation as the existing V5 selector. The rule is independent of whether the original decision qualified and does not reuse the selector's stop, which may be absent for rejected records.
 
 A plan is emitted only when both the original 49-bar decision history and the future-candle coverage are complete, ATR and prices are valid, and the first future open has not gapped through the stop. Every decision still receives a PLANNED or NO_PLAN row with decision/candle provenance digests. This is a gross reference-price research policy only: it does not prove bid/ask fills, fees, spread, slippage or funding, and it emits no training labels or orders. The plan builder is not yet wired into the durable outcome simulator; that integration and independent cost/funding coverage remain subsequent gates.
+
+
+## PR #51 addendum — all-decision counterfactual gross replay — 2026-12-10
+
+- [x] Add a separate simulator consuming the uniform all-decision one-ATR/fixed-2R plan batch; it re-derives plans from frozen decision candles and future candles before replay.
+- [x] Simulate every directional decision, including rejected/non-shortlisted rows; preserve NO_PLAN, NO_OUTCOME and ambiguous stop/target paths as explicit non-loss statuses.
+- [x] Persist results in a separate append-only SQLite ledger, distinct from the selector-based counterfactual ledger and actual virtual-trade evidence.
+- [x] Bind rows to exact decision, plan, future-candle and immutable decision-context-link digests; verify persisted decision and future-candle source ledgers before append.
+- [x] Add exact-retry idempotency, immutable update/delete triggers, digest-checked reads and no-order-authority tests.
+- [ ] Full latest-head regression and adversarial review.
+- [ ] Independently verified bid/ask execution costs, funding proof and label maturity remain mandatory before any result can become a training label.
+
+The new policy simulator is a gross OHLC research path only. It does not establish that rejected opportunities were executable, does not estimate net returns, and emits no training examples.
