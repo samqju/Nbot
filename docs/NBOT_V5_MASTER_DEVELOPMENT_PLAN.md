@@ -613,3 +613,12 @@ This is governance-ledger hardening only. It does not train a model, approve liv
 
 
 Additional governance rule: once a candidate version is SUSPENDED, that same candidate ID cannot be reauthorised. A replacement or revised model must use a new candidate identity and repeat offline evaluation, forward paper probation and explicit approval.
+
+
+## V5 candidate factory progress — 2026-12-10
+
+- Added `nbot/observation/v5_candidate_factory.py`: frozen feature/label dataset contract, content-addressed datasets, deterministic LightGBM candidate training, exact model/training provenance, isolated immutable candidate registry, chronological unseen evaluation with a four-hour purge boundary, top-one-per-event candidate selection, and comparison against an explicitly supplied frozen baseline.
+- Added explicit governance bridge functions to register the exact candidate digest and record offline evaluation evidence. These calls do not start paper probation or grant live permission.
+- Added focused tests in `tests/test_v5_candidate_factory.py`.
+- This is the model factory core only. The evidence-to-feature exporter that reconstructs training rows from V5's persisted candles, decisions, virtual entries, replay journals and confirmed funding is still required before real V5 experience can train a model. Rejected/non-entered decisions must not be silently labelled as losses or dropped from coverage reporting.
+- Candidate training/evaluation has not yet passed full regression on this commit. No candidate has been generated from live collected V5 experience; no paper contest, scheduler, deployment or live trading is enabled.
