@@ -60,6 +60,9 @@ class V5GovernanceTests(unittest.TestCase):
         self.ledger.record_live_health("m1", "a" * 64, "SUSPENDED",
                                        {"reason": "risk_limit"}, 12000)
         self.assertIsNone(self.ledger.current_live_authorisation("m1", 13000))
+        with self.assertRaisesRegex(ValueError, "CANNOT_REAUTHORISE"):
+            self.ledger.authorise_live("m1", "a" * 64, pd, "operator",
+                                       "scope", "d" * 64, 30000, 14000, True)
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
             self.ledger.submit_order("BTCUSDT", "BUY")
 
