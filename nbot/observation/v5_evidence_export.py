@@ -8,6 +8,7 @@ visible in the coverage manifest but are not emitted as TrainingExample objects.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -52,6 +53,7 @@ class ExportCoverageRow:
     market_context_kind: str | None
     market_context_batch_digest: str | None
     market_context_record_digest: str | None
+    funding_capture_digest: str | None
     exit_policy_id: str
 
 
@@ -99,6 +101,7 @@ def audit_v5_evidence_export(
     experience_path: str | Path,
     evidence_path: str | Path,
     *,
+    funding_path: str | Path | None = None,
     exit_policy_id: str = "FIXED_2R_V1",
 ) -> ExportCoverageManifest:
     """Audit every persisted experience decision; never silently drop a row.
@@ -109,7 +112,10 @@ def audit_v5_evidence_export(
     """
     if exit_policy_id not in EXIT_POLICIES:
         raise ValueError("V5_EXPORT_EXIT_POLICY_UNKNOWN")
-    with _read_only(experience_path) as exp, _read_only(evidence_path) as ev:
+    with ExitStack() as stack:
+        exp = stack.enter_context(_read_only(experience_path))
+        ev = stack.enter_context(_read_only(evidence_path))
+        funding = stack.enter_context(_read_only(funding_path)) if funding_path is not None else None
         exp_rows = exp.execute(
             "SELECT batch_digest,decision_id,symbol,side,status,digest,payload_json "
             "FROM decision_records ORDER BY decision_id"
@@ -133,6 +139,29 @@ def audit_v5_evidence_export(
                 "WHERE exit_policy_id=?", (exit_policy_id,)
             ).fetchall()
         }
+        try:
+            funding_links = {
+                row["decision_id"]: row
+                for row in ev.execute(
+                    "SELECT decision_id,capture_digest,proof_json,evidence_digest,"
+                    "payload_json,digest FROM v5_outcome_funding_links"
+                ).fetchall()
+            }
+        except sqlite3.OperationalError:
+            funding_links = {}
+        funding_captures = {}
+        if funding is not None:
+            try:
+                funding_captures = {
+                    row["capture_digest"]: row
+                    for row in funding.execute(
+                        "SELECT capture_digest,symbol,coverage_start_ms,coverage_end_ms,"
+                        "captured_at_ms,proof_json,payload_json FROM v5_funding_captures"
+                    ).fetchall()
+                }
+            except sqlite3.OperationalError:
+                funding_captures = {}
+
         try:
             context_links = {
                 row["decision_id"]: row
@@ -168,7 +197,37 @@ def audit_v5_evidence_export(
         outcome = outcomes.get(decision_id)
         ev_digest = entry_digest = outcome_digest = None
         context_kind = context_batch_digest = context_record_digest = None
-        context_link = context_links.get(decision_id)
+        funding_capture_digest = None
+        funding_link = funding_links.get(decision_id)
+        if funding_link is not None:
+            link_payload = _payload_digest_valid(
+                funding_link["payload_json"], funding_link["digest"]
+            )
+            proof_payload = _payload_digest_valid(
+                funding_link["proof_json"], _digest(json.loads(funding_link["proof_json"]))
+            )
+            if (link_payload is None or proof_payload is None
+                    or link_payload.get("decision_id") != decision_id
+                    or link_payload.get("capture_digest") != funding_link["capture_digest"]
+                    or link_payload.get("proof") != proof_payload
+                    or link_payload.get("evidence_digest") != funding_link["evidence_digest"]):
+                raise ValueError("V5_EXPORT_FUNDING_LINK_DIGEST_INVALID")
+            funding_capture_digest = funding_link["capture_digest"]
+            if funding is not None:
+                capture_row = funding_captures.get(funding_capture_digest)
+                if capture_row is None:
+                    raise ValueError("V5_EXPORT_FUNDING_CAPTURE_NOT_FOUND")
+                capture_payload = _payload_digest_valid(
+                    capture_row["payload_json"], funding_capture_digest
+                )
+                if (capture_payload is None
+                        or capture_payload.get("symbol") != row["symbol"]
+                        or capture_payload.get("proof") != proof_payload
+                        or proof_payload.get("source_digest") is None
+                        or proof_payload.get("symbol") != row["symbol"]
+                        or proof_payload.get("coverage_start_ms") > exp_payload["event_open_ms"]
+                        or proof_payload.get("coverage_end_ms") < capture_row["coverage_end_ms"]):
+                    raise ValueError("V5_EXPORT_FUNDING_CAPTURE_LINEAGE_MISMATCH")
         if context_link is not None:
             context_payload = _payload_digest_valid(
                 context_link["payload_json"], context_link["digest"]
@@ -265,16 +324,25 @@ def audit_v5_evidence_export(
                 status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
                     "DECISION_MARKET_CONTEXT_LINK_MISSING"
                 )
+            elif funding_link is None or funding is None:
+                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                    "FUNDING_CAPTURE_LINK_OR_SOURCE_LEDGER_MISSING"
+                )
+            elif (proof_payload.get("complete") is not True or proof_payload.get("gaps")
+                    or funding_link["evidence_digest"] != out_payload.get("evidence_digest")):
+                status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
+                    "FUNDING_PROOF_INCOMPLETE_OR_OUTCOME_DIGEST_MISMATCH"
+                )
             else:
                 status, reason = "BLOCKED_INCOMPLETE_EXPORT_EVIDENCE", (
-                    "FUNDING_PROOF_LINEAGE_AND_COUNTERFACTUAL_POPULATION_COVERAGE_INCOMPLETE"
+                    "COUNTERFACTUAL_POPULATION_COVERAGE_INCOMPLETE"
                 )
 
         result.append(ExportCoverageRow(
             decision_id, exp_payload["event_open_ms"], row["symbol"], row["side"],
             row["status"], status, reason, row["digest"], ev_digest,
             entry_digest, outcome_digest, context_kind, context_batch_digest,
-            context_record_digest, exit_policy_id,
+            context_record_digest, funding_capture_digest, exit_policy_id,
         ))
 
     payload = {
