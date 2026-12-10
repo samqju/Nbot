@@ -679,3 +679,16 @@ The new ledger stores the current simulator's gross-only reference-price results
 - [ ] Build a conservative, separately labelled counterfactual entry/exit policy for rejected and non-entered decisions; validate fill/cost/funding evidence and label maturity before any training export.
 
 This integration audits and exposes the counterfactual evidence population; it does not claim unbiased counterfactual labels or enable model training from these gross-only paths.
+
+
+## PR #51 addendum — uniform all-decision counterfactual plan builder — 2026-12-10
+
+- [x] Add a separate versioned policy that plans the same hypothetical first-future-open entry for qualified and rejected directional decisions.
+- [x] Derive a one-ATR stop from the last completed decision-time close using the selector's 14-period true-range calculation; set a fixed 2R target.
+- [x] Require verified decision-candle and future-candle batch lineage; emit one PLANNED/NO_PLAN row per decision.
+- [x] Fail closed on incomplete history, invalid ATR/prices, or a future open that has already gapped through the stop; never force an entry.
+- [x] Add focused tests proving rejected decisions can receive the same hypothetical plan without changing their original decision status.
+- [ ] Connect these plans to a separate all-decision gross-path simulator and durable outcome ledger without mixing them with actual virtual trades.
+- [ ] Add verified bid/ask fill costs, funding proof and label maturity before any counterfactual result can reach training.
+
+This is a plan-generation prototype, not a claim that rejected opportunities were actually tradable or profitable. No training examples or order authority are added.
