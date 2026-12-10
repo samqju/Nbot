@@ -157,7 +157,8 @@ class GovernanceLedger:
 
     def register_candidate(self, model_id: str, model_digest: str, training_digest: str,
                            feature_version: str, code_revision: str, now_ms: int):
-        if (not all((model_id, model_digest, training_digest, feature_version, code_revision))
+        if (any(not isinstance(value, str) or not value for value in
+                (model_id, model_digest, training_digest, feature_version, code_revision))
                 or type(now_ms) is not int or now_ms <= 0):
             raise ValueError("CANDIDATE_PROVENANCE_REQUIRED")
         if self._events(model_id):
@@ -190,7 +191,9 @@ class GovernanceLedger:
             finite = False
         if (type(result.trades) is not int or type(result.independent_events) is not int
                 or not finite or not 0.0 <= result.cost_coverage <= 1.0
-                or not result.baseline_id):
+                or not result.dataset_digest or not result.baseline_id
+                or type(result.unseen_data) is not bool
+                or type(result.leakage_checks_passed) is not bool):
             raise ValueError("OFFLINE_EVALUATION_METRICS_INVALID")
         if (not result.unseen_data or not result.leakage_checks_passed
                 or result.trades < min_trades or result.independent_events < min_events
@@ -246,7 +249,8 @@ class GovernanceLedger:
                 or result.period_end_ms > now_ms
                 or type(result.trades) is not int or type(result.independent_events) is not int
                 or not finite or not 0.0 <= result.cost_coverage <= 1.0
-                or result.max_drawdown_r < 0):
+                or result.max_drawdown_r < 0
+                or type(result.execution_parity_passed) is not bool):
             raise ValueError("PAPER_PROBATION_METRICS_OR_PERIOD_INVALID")
         if (result.trades < min_trades or result.independent_events < min_events
                 or result.cost_coverage < 1.0 or result.net_r <= 0
@@ -267,7 +271,8 @@ class GovernanceLedger:
         paper = self._event_by_digest(events, paper_event_digest, "PAPER_PROBATION_PASS")
         if paper is None or paper["payload"].get("model_digest") != model_digest:
             raise ValueError("PAPER_PROBATION_EVIDENCE_REQUIRED")
-        if (not explicit_confirmation or not all((operator_id, scope, risk_policy_digest))
+        if (type(explicit_confirmation) is not bool or not explicit_confirmation
+                or not all((operator_id, scope, risk_policy_digest))
                 or type(expires_at_ms) is not int or type(now_ms) is not int
                 or expires_at_ms <= now_ms):
             raise ValueError("EXPLICIT_SCOPED_UNEXPIRED_APPROVAL_REQUIRED")
