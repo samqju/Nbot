@@ -164,7 +164,8 @@ def audit_v5_evidence_export(
             if (ev_payload.get("symbol") != row["symbol"]
                     or ev_payload.get("side") != row["side"]
                     or ev_payload.get("event_open_ms") != exp_payload["event_open_ms"]
-                    or ev_payload.get("feature_digest") != exp_payload["feature_digest"]):
+                    or ev_payload.get("feature_digest") != exp_payload["feature_digest"]
+                    or ev_payload.get("qualified") is not (row["status"] == "QUALIFIED")):
                 raise ValueError("V5_EXPORT_EVIDENCE_DECISION_LINEAGE_MISMATCH")
 
         if entry is not None:
@@ -172,10 +173,15 @@ def audit_v5_evidence_export(
             if entry_payload is None:
                 raise ValueError("V5_EXPORT_ENTRY_DIGEST_INVALID")
             entry_digest = entry["digest"]
-            if (ev_dec is None
+            entry_fields = entry_payload.get("entry")
+            if (ev_dec is None or row["status"] != "QUALIFIED"
                     or entry_payload.get("decision_digest") != ev_digest
                     or entry_payload.get("experience_decision_digest") != row["digest"]
-                    or entry_payload.get("decision_id") != decision_id):
+                    or entry_payload.get("decision_id") != decision_id
+                    or not isinstance(entry_fields, dict)
+                    or entry_fields.get("decision_id") != decision_id
+                    or entry_fields.get("symbol") != row["symbol"]
+                    or entry_fields.get("side") != row["side"]):
                 raise ValueError("V5_EXPORT_ENTRY_LINEAGE_MISMATCH")
 
         if outcome is not None:
@@ -183,8 +189,17 @@ def audit_v5_evidence_export(
             if out_payload is None:
                 raise ValueError("V5_EXPORT_OUTCOME_DIGEST_INVALID")
             outcome_digest = outcome["digest"]
+            accounting = out_payload.get("accounting")
             if (entry is None or out_payload.get("decision_id") != decision_id
-                    or out_payload.get("exit_policy_id") != exit_policy_id):
+                    or out_payload.get("exit_policy_id") != exit_policy_id
+                    or out_payload.get("status") != outcome["status"]
+                    or (outcome["status"] == "SCORED" and (
+                        not isinstance(accounting, dict)
+                        or accounting.get("symbol") != row["symbol"]
+                        or accounting.get("side") != row["side"]
+                        or type(accounting.get("exit_time_ms")) is not int
+                        or accounting.get("exit_time_ms") <= accounting.get("entry_time_ms", -1)
+                    ))):
                 raise ValueError("V5_EXPORT_OUTCOME_WITHOUT_MATCHED_ENTRY")
 
         if row["status"] == "UNSCORABLE":
