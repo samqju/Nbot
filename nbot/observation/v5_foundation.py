@@ -46,6 +46,19 @@ CREATE TABLE IF NOT EXISTS v5_outcomes (
     PRIMARY KEY(decision_id,exit_policy_id),
     FOREIGN KEY(decision_id) REFERENCES v5_decisions(decision_id)
 );
+CREATE TABLE IF NOT EXISTS v5_outcome_funding_links (
+    decision_id TEXT PRIMARY KEY,
+    capture_digest TEXT NOT NULL,
+    proof_json TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    FOREIGN KEY(decision_id) REFERENCES v5_decisions(decision_id)
+);
+CREATE TRIGGER IF NOT EXISTS v5_outcome_funding_links_no_update
+BEFORE UPDATE ON v5_outcome_funding_links BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_FUNDING_LINK'); END;
+CREATE TRIGGER IF NOT EXISTS v5_outcome_funding_links_no_delete
+BEFORE DELETE ON v5_outcome_funding_links BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_FUNDING_LINK'); END;
 CREATE TRIGGER IF NOT EXISTS v5_decisions_no_update
 BEFORE UPDATE ON v5_decisions BEGIN SELECT RAISE(ABORT,'IMMUTABLE_V5_DECISION'); END;
 CREATE TRIGGER IF NOT EXISTS v5_decisions_no_delete
@@ -255,6 +268,34 @@ class V5EvidenceStore:
                     values=(result.decision_id, result.policy_id, status, raw, digest),
                     digest=digest,
                 )
+
+    def record_funding_capture_link(
+        self, *, decision_id: str, capture_digest: str,
+        proof: dict, evidence_digest: str,
+    ) -> None:
+        if (not decision_id or not _valid_digest(capture_digest)
+                or not _valid_digest(evidence_digest) or not isinstance(proof, dict)):
+            raise ValueError("V5_FUNDING_LINK_IDENTITY_INVALID")
+        proof_raw, _ = _encoded(proof)
+        payload = {
+            "decision_id": decision_id, "capture_digest": capture_digest,
+            "proof": proof, "evidence_digest": evidence_digest,
+        }
+        raw, digest = _encoded(payload)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT evidence_digest FROM v5_outcomes WHERE decision_id=?",
+                (decision_id,),
+            ).fetchall()
+            if len(rows) != 3 or {row[0] for row in rows} != {evidence_digest}:
+                raise ValueError("V5_FUNDING_LINK_OUTCOME_MISMATCH")
+            self._append(
+                conn, table="v5_outcome_funding_links", key=(decision_id,),
+                columns=("decision_id","capture_digest","proof_json","evidence_digest",
+                         "payload_json","digest"),
+                values=(decision_id,capture_digest,proof_raw,evidence_digest,raw,digest),
+                digest=digest,
+            )
 
     def entry_count_for_event(self, event_open_ms: int) -> int:
         if not self.path.is_file():
