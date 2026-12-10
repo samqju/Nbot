@@ -72,6 +72,27 @@ def _validate_decision_candles(
     decisions: DecisionBatch, candles: CandleBatch,
 ) -> dict[str, object]:
     symbols = _decision_batch_symbols(decisions)
+    for decision in decisions.records:
+        decision_payload = {
+            "decision_id": decision.decision_id,
+            "event_open_ms": decision.event_open_ms,
+            "symbol": decision.symbol, "side": decision.side,
+            "status": decision.status, "reason": decision.reason,
+            "setup": decision.setup, "regime": decision.regime,
+            "feature_digest": decision.feature_digest,
+            "cost_r_estimate": decision.cost_r_estimate,
+            "initial_stop_price": decision.initial_stop_price,
+            "selection_policy_id": decision.selection_policy_id,
+            "universe_digest": decision.universe_digest,
+            "candle_batch_digest": decision.candle_batch_digest,
+        }
+        if (_digest(decision_payload) != decision.digest
+                or decision.event_open_ms != decisions.event_open_ms
+                or decision.universe_digest != decisions.universe_digest
+                or decision.candle_batch_digest != decisions.candle_batch_digest
+                or decision.side not in ("LONG", "SHORT")
+                or decision.status not in ("QUALIFIED", "REJECTED", "UNSCORABLE")):
+            raise ValueError("V5_COUNTERFACTUAL_POLICY_DECISION_RECORD_INVALID")
     if (not isinstance(candles, CandleBatch)
             or candles.version != "NBOT_V5_FULL_CANDLE_EXPERIENCE_V1"
             or candles.order_authority != ORDER_AUTHORITY
