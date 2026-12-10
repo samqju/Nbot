@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 import tempfile
 import sqlite3
+import json
 import unittest
 
 from nbot.observation.v5_experience import DecisionRecord
