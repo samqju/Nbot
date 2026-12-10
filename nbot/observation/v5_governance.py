@@ -60,6 +60,15 @@ class PaperResult:
     execution_parity_passed: bool
 
 
+def _is_sha256(value: str) -> bool:
+    """Return whether value is a lowercase, 64-character SHA-256 hex digest."""
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
 def _digest(payload: dict[str, Any]) -> tuple[str, str]:
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return raw, hashlib.sha256(raw.encode()).hexdigest()
