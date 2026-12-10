@@ -172,7 +172,6 @@ def capture_funding_for_trade(
     *,
     entry_time_ms: int,
     exit_time_ms: int,
-    captured_at_ms: int | None = None,
 ) -> FundingCapture:
     """Capture exact trade-window settlements through Binance's public history API.
 
@@ -236,13 +235,9 @@ def capture_funding_for_trade(
         except Exception:
             end_server_ms = -1
 
-    final_capture_ms = (
-        end_server_ms if captured_at_ms is None else captured_at_ms
-    )
-    if type(final_capture_ms) is not int or final_capture_ms < 0:
-        raise ValueError("V5_FUNDING_CAPTURE_TIME_INVALID")
     if end_server_ms < 0:
         gaps.append("SERVER_TIME_UNAVAILABLE")
+    final_capture_ms = end_server_ms if end_server_ms >= 0 else max(0, start_server_ms)
     payload = {
         "version": VERSION, "source": "BINANCE_USDM_PUBLIC_FUNDING_RATE",
         "symbol": symbol, "coverage_start_ms": entry_time_ms,
