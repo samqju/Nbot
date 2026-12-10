@@ -582,3 +582,17 @@ This addendum is not evidence of a running feed or deployed V5 service. The adap
 |---|---|---|
 | 2026-12-10 | Persist V5 virtual replay events before in-memory processing; recover only from a verified event chain | A restart can reconstruct the exact observed path without inventing missed events; sequence or feed gaps remain unscorable. |
 | 2026-12-10 | Use a read-only combined Binance USD-M bookTicker/aggTrade stream, bounded to the current shortlist cap | Pair actual trades with a fresh preceding quote; explicit disconnects and quote gaps invalidate affected paths. |
+
+
+## PR #51 addendum — funding capture integration
+
+- [x] Read-only capture through the existing credential-free Binance USD-M public funding-history client.
+- [x] Exact per-trade funding interval query with the public server clock checked before and after capture.
+- [x] Preserve all returned symbol-matching settlement records; reject missing mark prices, duplicate timestamps, invalid events, API errors, and windows that have not closed.
+- [x] Persist capture proof and settlement events in a separate append-only V5 SQLite ledger with digest-bound idempotency and immutable rows.
+- [x] Add an explicit virtual-trade operation that persists funding capture before finalizing the three exit-policy outcomes. Incomplete capture remains UNSCORABLE.
+- [ ] Latest-head full regression and code review; latest changes are not yet CI-verified.
+- [ ] Controlled read-only live endpoint smoke test, funding pagination test against realistic API responses, and operational scheduling/recovery.
+- [ ] Candidate generation/evaluation, forward paper probation, live approval/monitoring lifecycle remain outstanding.
+
+The public history endpoint is treated as a successful source response, not as a cryptographic attestation. A successful empty response is recorded as zero returned settlement events for that interval; no events are fabricated. No scheduler, deployment, private endpoint, or order authority is added.
