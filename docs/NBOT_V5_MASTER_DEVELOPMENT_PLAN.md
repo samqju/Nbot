@@ -711,3 +711,16 @@ This is a plan-generation prototype, not a claim that rejected opportunities wer
 - [x] Keep the all-decision policy ledger separate from actual virtual-trade and selector-based counterfactual evidence.
 - [x] Keep training examples empty until verified bid/ask costs, funding and label maturity are independently available.
 - [ ] Add executable, point-in-time cost evidence and maturity proof; do not infer historical bid/ask fills from OHLC candles.
+
+
+## PR #51 addendum — explicit label maturity proof — 2026-12-10
+
+- [x] Add a separate maturity-proof builder that verifies the exact persisted funding capture and its immutable event rows.
+- [x] Require gap-free funding proof covering the complete entry-to-exit interval for the same symbol.
+- [x] Apply a versioned 24-hour finality delay after the later of trade exit and funding-capture time.
+- [x] Persist proofs in a separate append-only V5 ledger with digest verification, exact retry and immutable update/delete guards.
+- [x] Add focused tests for valid maturity, early rejection, incomplete coverage, symbol mismatch, tampered proof digest and immutable storage.
+- [ ] Integrate maturity proofs into the read-only evidence exporter and verify their exact linkage to actual virtual outcomes.
+- [ ] Build prospective quote-based cost evidence for counterfactual opportunities; historical OHLC paths without contemporaneous quotes remain ineligible for after-cost labels.
+
+The 24-hour delay is a conservative research policy, not an exchange finality guarantee. No training examples or order authority are added by this milestone.
