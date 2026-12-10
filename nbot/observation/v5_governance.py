@@ -294,6 +294,8 @@ class GovernanceLedger:
         paper = self._event_by_digest(events, paper_event_digest, "PAPER_PROBATION_PASS")
         if paper is None or paper["payload"].get("model_digest") != model_digest:
             raise ValueError("PAPER_PROBATION_EVIDENCE_REQUIRED")
+        if any(event["event_type"] == "LIVE_SUSPENDED" for event in events):
+            raise ValueError("LIVE_SUSPENDED_CANDIDATE_CANNOT_REAUTHORISE")
         if (type(explicit_confirmation) is not bool or not explicit_confirmation
                 or not all((operator_id, scope)) or not _is_sha256(risk_policy_digest)
                 or type(expires_at_ms) is not int or type(now_ms) is not int
