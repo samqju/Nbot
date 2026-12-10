@@ -427,3 +427,68 @@ def test_uniform_all_decision_policy_ledger_is_joined_and_gross_paths_stay_block
         ValueError, "V5_EXPORT_COUNTERFACTUAL_POLICY_OUTCOME_LINEAGE_INVALID"
     ):
         audit_v5_evidence_export(exp, ev, counterfactual_policy_path=policy)
+
+
+
+def test_label_maturity_proof_loader_verifies_decision_and_clock_lineage(tmp_path):
+    from nbot.observation.v5_evidence_export import _load_label_maturity_proofs
+
+    path = tmp_path / "label_maturity.db"
+    before_ms = 90_000_000
+    after_ms = before_ms
+    clock_digest = _digest({
+        "source": "BINANCE_USDM_PUBLIC_SERVER_TIME",
+        "before_ms": before_ms, "after_ms": after_ms,
+    })
+    payload = {
+        "version": "NBOT_V5_LABEL_MATURITY_V1",
+        "policy_id": "V5_FUNDING_CAPTURE_PLUS_24H_FINALITY_DELAY_V1",
+        "decision_id": "decision-1", "symbol": "BTCUSDT",
+        "entry_time_ms": 1_000, "exit_time_ms": 2_000,
+        "funding_capture_digest": "a" * 64,
+        "funding_proof_digest": "b" * 64,
+        "accounting_digest": "c" * 64,
+        "outcome_evidence_digest": "d" * 64,
+        "funding_captured_at_ms": 3_000,
+        "mature_at_ms": 86_403_000, "recorded_at_ms": after_ms,
+        "clock_before_ms": before_ms, "clock_after_ms": after_ms,
+        "clock_source_digest": clock_digest,
+        "finality_delay_ms": 86_400_000, "order_authority": "NONE",
+    }
+    payload["digest"] = _digest(payload)
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+            CREATE TABLE v5_maturity_metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE v5_label_maturity_proofs(
+                digest TEXT PRIMARY KEY,decision_id TEXT,symbol TEXT,
+                funding_capture_digest TEXT,accounting_digest TEXT,
+                outcome_evidence_digest TEXT,mature_at_ms INTEGER,payload_json TEXT
+            );
+        """)
+        db.executemany(
+            "INSERT INTO v5_maturity_metadata VALUES(?,?)",
+            [("version", "NBOT_V5_LABEL_MATURITY_V1"), ("order_authority", "NONE")],
+        )
+        db.execute(
+            "INSERT INTO v5_label_maturity_proofs VALUES(?,?,?,?,?,?,?,?)",
+            (payload["digest"], payload["decision_id"], payload["symbol"],
+             payload["funding_capture_digest"], payload["accounting_digest"],
+             payload["outcome_evidence_digest"], payload["mature_at_ms"],
+             json.dumps(payload, sort_keys=True, separators=(",", ":"))),
+        )
+
+    loaded = _load_label_maturity_proofs(path)
+    assert loaded["decision-1"]["digest"] == payload["digest"]
+    assert loaded["decision-1"]["outcome_evidence_digest"] == "d" * 64
+
+    with sqlite3.connect(path) as db:
+        changed = dict(payload)
+        changed["symbol"] = "ETHUSDT"
+        db.execute(
+            "UPDATE v5_label_maturity_proofs SET payload_json=? WHERE decision_id=?",
+            (json.dumps(changed, sort_keys=True, separators=(",", ":")), "decision-1"),
+        )
+    with unittest.TestCase().assertRaisesRegex(
+        ValueError, "V5_EXPORT_LABEL_MATURITY_PROOF_INVALID"
+    ):
+        _load_label_maturity_proofs(path)
