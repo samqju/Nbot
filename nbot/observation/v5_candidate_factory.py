@@ -41,6 +41,22 @@ def _sha(value: object) -> bool:
             and all(c in "0123456789abcdef" for c in value))
 
 
+def _evaluation_payload(result: "OfflineEvaluation") -> dict:
+    return {
+        "candidate_digest": result.model_digest,
+        "training_digest": result.training_digest,
+        "evaluation_digest": result.dataset_digest,
+        "baseline_id": result.baseline_id,
+        "selected": list(result.selected_decision_ids),
+        "net_r": result.net_r,
+        "baseline_net_r": result.baseline_net_r,
+        "max_drawdown_r": result.max_drawdown_r,
+        "worst_trade_r": result.worst_trade_r,
+        "positive_rate": result.positive_rate,
+        "cost_coverage": result.cost_coverage,
+    }
+
+
 @dataclass(frozen=True)
 class TrainingExample:
     decision_id: str
@@ -132,6 +148,7 @@ class OfflineEvaluation:
     model_id: str
     model_digest: str
     dataset_digest: str
+    training_digest: str
     trades: int
     independent_events: int
     net_r: float
@@ -266,8 +283,9 @@ def evaluate_candidate(
     if (not evaluation.examples or type(evaluation_as_of_ms) is not int
             or evaluation_as_of_ms <= 0):
         raise ValueError("V5_EVALUATION_DATASET_EMPTY_OR_CLOCK_INVALID")
-    if any(row.matured_at_ms > evaluation_as_of_ms for row in evaluation.examples):
-        raise ValueError("V5_EVALUATION_LABEL_NOT_MATURE")
+    if (evaluation_as_of_ms < candidate.trained_at_ms
+            or any(row.matured_at_ms > evaluation_as_of_ms for row in evaluation.examples)):
+        raise ValueError("V5_EVALUATION_LABEL_NOT_MATURE_OR_MODEL_NOT_YET_FROZEN")
     train_events = {row.event_open_ms for row in training.examples}
     eval_events = sorted({row.event_open_ms for row in evaluation.examples})
     if (not eval_events or min(eval_events) <= max(train_events)
@@ -318,12 +336,13 @@ def evaluate_candidate(
         "positive_rate": sum(x > 0 for x in outcomes) / len(outcomes),
         "cost_coverage": sum(row.cost_complete for row in evaluation.examples) / len(evaluation.examples),
     }
-    return OfflineEvaluation(
-        candidate.model_id, candidate.model_digest, evaluation.digest,
+    result = OfflineEvaluation(
+        candidate.model_id, candidate.model_digest, evaluation.digest, training.digest,
         len(outcomes), len(eval_events), sum(outcomes), max_drawdown,
         min(outcomes), payload["positive_rate"], payload["cost_coverage"], sum(baseline),
         baseline_id, True, True, tuple(payload["selected"]), _digest(payload),
     )
+    return result
 
 
 class V5CandidateStore:
@@ -347,6 +366,19 @@ class V5CandidateStore:
                     training_digest TEXT NOT NULL, created_at_ms INTEGER NOT NULL,
                     artifact_json TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS candidate_evaluations(
+                    evaluation_digest TEXT PRIMARY KEY, model_id TEXT NOT NULL,
+                    model_digest TEXT NOT NULL, training_digest TEXT NOT NULL,
+                    dataset_digest TEXT NOT NULL, recorded_at_ms INTEGER NOT NULL,
+                    evaluation_json TEXT NOT NULL,
+                    FOREIGN KEY(model_id) REFERENCES candidate_artifacts(model_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS candidate_evaluations_no_update
+                BEFORE UPDATE ON candidate_evaluations
+                BEGIN SELECT RAISE(ABORT,'V5_CANDIDATE_EVALUATION_IMMUTABLE'); END;
+                CREATE TRIGGER IF NOT EXISTS candidate_evaluations_no_delete
+                BEFORE DELETE ON candidate_evaluations
+                BEGIN SELECT RAISE(ABORT,'V5_CANDIDATE_EVALUATION_IMMUTABLE'); END;
                 CREATE TRIGGER IF NOT EXISTS candidate_artifacts_no_update
                 BEFORE UPDATE ON candidate_artifacts
                 BEGIN SELECT RAISE(ABORT,'V5_CANDIDATE_ARTIFACT_IMMUTABLE'); END;
@@ -386,6 +418,35 @@ class V5CandidateStore:
             if row != (candidate.model_digest, encoded):
                 raise ValueError("V5_CANDIDATE_ID_REUSED")
         return candidate.model_digest
+
+    def record_evaluation(self, result: OfflineEvaluation, *, now_ms: int) -> str:
+        if (not isinstance(result, OfflineEvaluation) or type(now_ms) is not int
+                or now_ms <= 0 or not _sha(result.dataset_digest)
+                or not _sha(result.training_digest) or not _sha(result.model_digest)
+                or result.dataset_digest == result.training_digest):
+            raise ValueError("V5_CANDIDATE_EVALUATION_INVALID")
+        payload = _evaluation_payload(result)
+        digest = _digest(payload)
+        if digest != result.evaluation_digest:
+            raise ValueError("V5_CANDIDATE_EVALUATION_DIGEST_INVALID")
+        encoded = _canonical(asdict(result))
+        with sqlite3.connect(self.path) as db:
+            candidate = db.execute(
+                "SELECT model_digest,training_digest FROM candidate_artifacts WHERE model_id=?",
+                (result.model_id,),
+            ).fetchone()
+            if candidate != (result.model_digest, result.training_digest):
+                raise ValueError("V5_CANDIDATE_EVALUATION_ARTIFACT_MISMATCH")
+            db.execute("INSERT OR IGNORE INTO candidate_evaluations VALUES(?,?,?,?,?,?,?)",
+                       (digest, result.model_id, result.model_digest, result.training_digest,
+                        result.dataset_digest, now_ms, encoded))
+            stored = db.execute(
+                "SELECT evaluation_json FROM candidate_evaluations WHERE evaluation_digest=?",
+                (digest,),
+            ).fetchone()
+            if stored is None or stored[0] != encoded:
+                raise ValueError("V5_CANDIDATE_EVALUATION_ID_COLLISION")
+        return digest
 
     def get(self, model_id: str) -> CandidateArtifact | None:
         if not self.path.is_file():
