@@ -48,6 +48,10 @@ class V5CandidateFactoryTests(unittest.TestCase):
             store.initialize()
             store.register(candidate)
             self.assertEqual(store.get("candidate-1"), candidate)
+            self.assertEqual(
+                store.record_evaluation(result, now_ms=100_000_000),
+                result.evaluation_digest,
+            )
             changed = train_candidate(
                 training, model_id="candidate-1", code_revision="different-revision",
                 now_ms=99_000_001, policy=policy,
