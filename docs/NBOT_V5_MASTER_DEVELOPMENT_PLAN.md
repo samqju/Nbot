@@ -627,11 +627,13 @@ Additional governance rule: once a candidate version is SUSPENDED, that same can
 ## PR #51 addendum — evidence export audit — 2026-12-10
 
 - [x] Add read-only decision-to-entry-to-outcome coverage audit with digest and cross-ledger lineage checks.
+- [x] Persist an append-only per-decision link to the exact shortlist-refresh record or original universe-snapshot record; qualified decisions require a refresh link.
 - [x] Preserve every experience decision in the manifest; rejected opportunities remain `COUNTERFACTUAL_PENDING`, and missing/invalid outcomes are never converted to losses.
 - [x] Add selected-exit-policy filtering; source ledgers remain untouched.
 - [ ] Add an explicit per-decision reference to the exact market-refresh context used for shortlisted decisions; candle rows already persist taker-buy volumes and scored accounting already contains exit timestamps.
 - [ ] Persist/query a directly verifiable funding-capture proof reference for each scored outcome.
 - [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
-- [ ] Add tests and run full regression on the new audit commit.
+- [x] Add focused tests for evidence coverage, digest rejection and market-context linkage.
+- [ ] Complete latest-head full regression and fix any failures.
 
 The audit deliberately emits zero training examples until all required features, outcome maturity and funding lineage can be verified. This is a fail-closed coverage milestone, not a completed production exporter or a model-training dataset.
