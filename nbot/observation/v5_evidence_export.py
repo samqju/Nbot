@@ -163,6 +163,10 @@ def _load_counterfactual_outcomes(path: str | Path | None) -> dict[tuple[str, st
                 or outcome.get("status") != row["status"]
                 or outcome.get("reason") != row["reason"]
                 or outcome.get("decision_digest") != row["decision_digest"]
+                or (row["decision_status"] != "QUALIFIED"
+                    and row["status"] != "NOT_SELECTED_NO_ENTRY")
+                or (row["decision_status"] == "QUALIFIED"
+                    and row["status"] == "NOT_SELECTED_NO_ENTRY")
                 or not isinstance(row["context_link_digest"], str)
                 or len(row["context_link_digest"]) != 64
                 or outcome.get("candle_coverage_digest") != row["candle_coverage_digest"]):
