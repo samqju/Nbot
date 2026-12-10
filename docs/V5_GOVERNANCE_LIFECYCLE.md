@@ -57,3 +57,10 @@ A separate, explicit virtual-trade bridge accepts only a QUALIFIED decision plus
 - Test authorisation expiry, revocation, risk trips, replacement, rollback and restart recovery.
 - Run full regression suite and operational parity tests.
 - Back up databases consistently; deploy only after separate explicit review. Never enable real trading as part of this branch.
+
+
+## Funding settlement capture and scoring boundary
+
+V5 now has a read-only funding-history adapter that uses the existing credential-free Binance USD-M public client and its paginated `/fapi/v1/fundingRate` history reader. It captures the exact virtual-entry-to-exit horizon, binds the returned symbol-specific settlements and public server-clock observations into a SHA-256 evidence digest, and writes a separate append-only V5 funding ledger. Funding rows without a mark price, duplicate settlement timestamps, API errors, invalid rows, unavailable server time, or a window that has not closed produce an incomplete proof. The virtual-trade engine has an explicit `capture_funding_and_finalize` operation: it persists the capture first, then finalizes; incomplete coverage is recorded as UNSCORABLE, never as zero funding.
+
+A successful empty funding-history response is retained as an empty response (zero settlement events in the queried interval), not fabricated funding data. The proof relies on the existing public client's recursive page splitting when Binance returns its 1,000-row page limit; it is evidence of a successful source query, not a cryptographic exchange attestation. This capture path is opt-in, requires a caller-supplied initialized V5 funding ledger and the existing public client, and does not schedule itself or place orders. It has not yet passed latest-head CI or been exercised against a live endpoint.
