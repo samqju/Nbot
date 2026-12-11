@@ -759,3 +759,17 @@ The source review is recorded in [NBOT V5 Architecture Consolidation](NBOT_V5_AR
 - No legacy file is deleted. V3/V4 runtime, stores and operator workflows remain protected until a separately approved, verified cutover. Current VPS process state has not been rechecked by this source-only review; older status rows below are historical last-reported state, not a current live check.
 
 **Consolidation status: architecture boundary documented; runtime consolidation not complete.** Next: complete the dependency/reference map, persist the rejected-sample manifest, build quote-anchored rejected shadow replay, then connect primary V5 feed/replay/funding before building the evidence-to-feature exporter. No scheduling or V5 runtime cutover until those gates pass.
+
+
+## Dependency-map audit — 2026-12-11
+
+- [x] Inspect the V5 experience, screening, market-quality, shortlist, selection, virtual-trade, feed, replay, funding, evidence, candidate and governance import paths.
+- [x] Confirm legacy `run_observation.py` and `run_observation_control.py` do not initialize the V5 experience or trading-research pipeline.
+- [x] Classify `v5_selection.py` as shared core; retain `v5_market_quality.py` because the persisted capture path imports its depth parser; classify `v5_universe_scan.py` as an optional pure planner not used by the canonical experience orchestrator.
+- [x] Record two delayed two-way dependency seams: experience/preliminary-screen contracts and virtual-trade/funding proof contracts. Extract shared contracts before runtime integration.
+- [ ] Add import-order tests and end-to-end tests for the complete experience cycle.
+- [ ] Persist the rejected-opportunity sample manifest and build isolated quote-anchored shadow replay.
+- [ ] Connect primary feed, replay recovery, funding and virtual-trade processing under one bounded stream manager.
+- [ ] Complete point-in-time feature reconstruction, verified after-cost labels, population coverage and justified sample weighting before candidate training.
+
+The source dependency map is documented in [NBOT V5 Architecture Consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md). This audit made documentation changes only: no modules were deleted, no legacy runtime or data was changed, and no V5 service was activated.
