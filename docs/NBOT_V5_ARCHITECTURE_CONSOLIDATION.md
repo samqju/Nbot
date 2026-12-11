@@ -80,3 +80,43 @@ No module is deleted by this review. A future retirement requires: (a) a reposit
 - V3/V4 remain operationally protected. V6/V7 remain untouched pending a later pre-release audit.
 - No historical OHLC path is upgraded into a verified fill. No missing quote, funding, event or population coverage is imputed.
 - V5 remains research-only with no order authority.
+
+
+## Dependency and entry-point audit — 2026-12-11
+
+This section records direct source imports inspected on the PR branch. It is a static Python dependency map, not a runtime trace or proof of deployment state.
+
+### Main dependency paths
+
+- **Observation cycle:** `v5_experience` uses `v5_universe_capture`, `v5_market_quality_capture`, and `v5_selection`; it imports `v5_preliminary_screen` and `v5_shortlist_refresh` locally when the cycle is invoked. The preliminary screen itself imports `CandleBatch` and `LOOKBACK` from `v5_experience`. This is a delayed two-way module dependency. It currently works under the tested import/call paths, but it is a refactoring seam: move shared data contracts to a small neutral contracts module before attempting to simplify either side.
+- **Market quality:** `v5_market_quality_capture` calls the parser in `v5_market_quality`; the latter also contains the earlier public capture bridge. Do not retire `v5_market_quality.py` while the newer capture module imports its parser.
+- **Decision primitives:** `v5_preliminary_screen`, `v5_universe_scan`, `v5_market_quality*`, `v5_shortlist_refresh`, and `v5_virtual_trade` all depend on `v5_selection` types or helpers. Treat `v5_selection.py` as a shared domain module, not a duplicate scanner.
+- **Primary paper path:** `v5_virtual_trade` depends on `v5_experience.DecisionRecord`, `v5_foundation`, `v5_paired_exits`, `v5_selection.Instrument`, and `v5_replay_journal`. The WebSocket adapter `v5_binance_wss` emits the paired-tick/gap events consumed by the virtual-trade engine; it is not automatically started by the application entry points.
+- **Replay:** `v5_replay_journal` persists `PairedTick` events from `v5_paired_exits`; `v5_binance_wss` also imports that event contract. This makes `v5_paired_exits` a shared event-contract dependency, not just an exit-policy implementation.
+- **Funding:** `v5_funding_capture` imports `FundingCoverageProof` from `v5_virtual_trade`, while the virtual-trade funding operation loads funding-capture functions locally. This is another delayed two-way dependency. It should be untangled by moving the proof data contract to a neutral module before a runtime integration.
+- **Evidence and learning:** `v5_evidence_export` and `v5_label_maturity` read and verify separate ledgers rather than forming a single runtime pipeline. `v5_candidate_factory` optionally connects to `v5_governance`; neither module is wired to the legacy application entry points. `v5_shadow_sampling` consumes the `DecisionBatch` contract from `v5_experience` and remains a planner only.
+- **Retrospective research:** the older selector-oriented counterfactual path and the uniform all-decision policy path remain separate. Keep their output stores and semantics separate; no evidence from either path is a verified marketable fill.
+
+### Retirement classification from inspected references
+
+| Component | Current classification | Safe action now |
+|---|---|---|
+| `v5_selection.py` | Shared core contracts and setup logic | Retain |
+| `v5_market_quality.py` | Parser dependency of persisted market-quality capture; older bridge also present | Retain; consider extracting parser before retirement |
+| `v5_universe_scan.py` | Pure scan-plan helper; not used by the experience-cycle orchestrator found in this audit | Isolate as optional research utility; do not delete until repository-wide tests/imports are checked |
+| `v5_counterfactual_simulator.py` and `v5_counterfactual_outcomes.py` | Earlier selector-oriented comparison path | Mark historical; retain data and tests |
+| `v5_counterfactual_policy_*.py` | Uniform all-decision retrospective diagnostic path | Retain as the canonical OHLC diagnostic family, still gross-only |
+| `v5_binance_wss.py`, `v5_replay_journal.py`, `v5_virtual_trade.py`, `v5_funding_capture.py` | Separate primary-paper building blocks, not yet an unattended service | Retain; integration is still required |
+| `v5_shadow_sampling.py` | Rejected-opportunity sampling planner only | Retain; persistence/replay are pending |
+
+### Integration blockers confirmed
+
+1. `run_observation.py` and `run_observation_control.py` still construct legacy observation/control services. The inspected entry points do not import the V5 experience cycle, feed, replay, funding, evidence export or candidate lifecycle.
+2. `nbot/observation/__init__.py` continues to export legacy interfaces and does not expose a V5 runtime service.
+3. The experience cycle is callable as one explicit cycle, but no scheduler, restart supervisor, durable feed-to-engine orchestration or resource guard is wired around the complete lifecycle.
+4. The primary paper path and rejected-opportunity shadow path are not one integrated stream manager. Any future manager must enforce a combined 20-unique-symbol subscription budget and keep the two evidence populations distinct.
+5. The evidence exporter currently emits no training examples. Point-in-time feature reconstruction, verified after-cost counterfactual outcomes, population coverage and statistically justified sample weighting remain hard blockers to model training on real V5 experience.
+
+### Next safe implementation
+
+Before any retirement, extract the shared data contracts that currently create delayed two-way imports (experience/preliminary-screen and virtual-trade/funding), then add import-order tests and end-to-end cycle tests. Do not remove a module based only on a lack of direct imports: tests, dynamic imports, CLI use, persisted database formats and operator workflows also count as dependencies. No runtime file, service, database or legacy component was changed by this audit.
