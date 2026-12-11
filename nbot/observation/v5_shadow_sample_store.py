@@ -127,15 +127,9 @@ class V5ShadowSampleStore:
                 or manifest.decision_batch_digest != decision_batch.digest
                 or not _valid_digest(manifest.digest)):
             raise ValueError("V5_SHADOW_SAMPLE_SOURCE_MISMATCH")
-        if not self.path.parent.is_dir() or not Path(experience_path).is_file():
-            raise ValueError("V5_SHADOW_SAMPLE_SOURCE_LEDGER_MISSING")
-
-        # The decision rows and their point-in-time context links must already
-        # exist in the immutable experience store before the sample is durable.
-        links = _verify_persisted_decisions(experience_path, decision_batch)
-        if set(links) != {row.decision_id for row in decision_batch.records}:
-            raise ValueError("V5_SHADOW_SAMPLE_CONTEXT_COVERAGE_INVALID")
-
+        # Validate the manifest itself before consulting external source state.
+        # This gives altered manifests a deterministic failure independent of
+        # whether the source ledger is available.
         recomputed = build_rejected_shadow_sample(
             decision_batch,
             cycle_id=manifest.cycle_id,
@@ -144,6 +138,14 @@ class V5ShadowSampleStore:
         )
         if recomputed != manifest:
             raise ValueError("V5_SHADOW_SAMPLE_MANIFEST_RECOMPUTE_MISMATCH")
+        if not self.path.parent.is_dir() or not Path(experience_path).is_file():
+            raise ValueError("V5_SHADOW_SAMPLE_DECISION_BATCH_NOT_PERSISTED")
+
+        # The decision rows and their point-in-time context links must already
+        # exist in the immutable experience store before the sample is durable.
+        links = _verify_persisted_decisions(experience_path, decision_batch)
+        if set(links) != {row.decision_id for row in decision_batch.records}:
+            raise ValueError("V5_SHADOW_SAMPLE_CONTEXT_COVERAGE_INVALID")
 
         batch_payload = {
             "version": VERSION,
