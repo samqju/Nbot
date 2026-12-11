@@ -202,13 +202,13 @@ class V5ShadowSampleStore:
                     decision_digest, context_link_digest, payload_raw, row_digest,
                 )
                 db.execute(
-                    "INSERT OR IGNORE INTO v5_shadow_sample_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO v5_shadow_sample_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     values,
                 )
                 saved = db.execute(
                     "SELECT decision_id,symbol,side,decision_status,disposition,reason,"
                     "stratum,stratum_population,stratum_sample_count,inclusion_probability,"
-                    "selection_rank_digest,payload_json,digest FROM v5_shadow_sample_rows "
+                    "selection_rank_digest,decision_digest,context_link_digest,payload_json,digest FROM v5_shadow_sample_rows "
                     "WHERE batch_digest=? AND decision_id=?",
                     (batch_digest, row.decision_id),
                 ).fetchone()
@@ -232,16 +232,22 @@ class V5ShadowSampleStore:
             if _digest(payload) != batch_digest:
                 raise ValueError("V5_SHADOW_SAMPLE_BATCH_DIGEST_INVALID")
             stored = db.execute(
-                "SELECT decision_id,payload_json,digest FROM v5_shadow_sample_rows "
+                "SELECT decision_id,payload_json,digest,decision_digest,context_link_digest FROM v5_shadow_sample_rows "
                 "WHERE batch_digest=? ORDER BY decision_id", (batch_digest,),
             ).fetchall()
         output = []
         for row in stored:
             item = json.loads(row["payload_json"])
-            # The source-context digest is included in the immutable row digest;
-            # it is also checked again on append against the source experience DB.
             if item.get("decision_id") != row["decision_id"]:
                 raise ValueError("V5_SHADOW_SAMPLE_ROW_ID_MISMATCH")
+            if _digest({
+                "batch_digest": batch_digest,
+                "decision_batch_digest": payload["decision_batch_digest"],
+                "decision_digest": row["decision_digest"],
+                "context_link_digest": row["context_link_digest"],
+                "row": item,
+            }) != row["digest"]:
+                raise ValueError("V5_SHADOW_SAMPLE_ROW_DIGEST_INVALID")
             output.append(item)
         if len(output) != payload["row_count"]:
             raise ValueError("V5_SHADOW_SAMPLE_ROW_COVERAGE_INVALID")
