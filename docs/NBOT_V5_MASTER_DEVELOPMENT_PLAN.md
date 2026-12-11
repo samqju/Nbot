@@ -746,3 +746,16 @@ The 24-hour delay is a conservative research policy, not an exchange finality gu
 - [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
 
 This is a sampling plan only. It does not open a feed, create fills, estimate historical quotes, persist a manifest, or emit training labels. Inclusion probabilities describe the deterministic stratified design under its hash-randomization assumption; they are not evidence that the sampled cohort represents the entire market without further weighting and validation.
+
+
+## Architecture consolidation review — 2026-12-11
+
+The source review is recorded in [NBOT V5 Architecture Consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md). Key findings:
+
+- The application entry points remain the legacy V3 Observation runtime and V3.8 control plane; the latter still has an explicit V4 paper-selection path. The V5 modules are not imported by these entry points and are not deployed or scheduled.
+- The explicit `run_v5_experience_cycle` is the canonical one-cycle V5 capture path: full eligible universe -> 49 completed 5m candles -> full-universe instrument rules -> preliminary screen (max 20 unique symbols) -> fresh shortlist market/depth refresh -> persisted LONG/SHORT decisions.
+- The V5 scanner's 20-symbol limit is owned by `v5_preliminary_screen.py`; `v5_selection.py` provides setup evaluation, and `v5_universe_scan.py` is a separate pure planner not called by that orchestrator. Do not confuse its historical 100-capacity selector constant with the final 20-symbol shortlist.
+- Parallel counterfactual implementations are retained but assigned different roles: the earlier selector-oriented gross OHLC simulator is a historical comparator; the later uniform all-decision policy simulator is the canonical retrospective diagnostic. Neither proves fills or net labels.
+- No legacy file is deleted. V3/V4 runtime, stores and operator workflows remain protected until a separately approved, verified cutover. Current VPS process state has not been rechecked by this source-only review; older status rows below are historical last-reported state, not a current live check.
+
+**Consolidation status: architecture boundary documented; runtime consolidation not complete.** Next: complete the dependency/reference map, persist the rejected-sample manifest, build quote-anchored rejected shadow replay, then connect primary V5 feed/replay/funding before building the evidence-to-feature exporter. No scheduling or V5 runtime cutover until those gates pass.
