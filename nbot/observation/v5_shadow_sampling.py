@@ -48,6 +48,7 @@ class ShadowSampleManifest:
     cycle_id: str
     decision_batch_digest: str
     capacity_symbols: int
+    already_tracked_symbols: tuple[str, ...]
     selected_symbols: tuple[str, ...]
     rows: tuple[ShadowSampleRow, ...]
     stratum_counts: tuple[tuple[str, int, int], ...]
@@ -206,13 +207,14 @@ def build_rejected_shadow_sample(
         "version": VERSION, "policy_id": POLICY_ID, "cycle_id": cycle_id,
         "decision_batch_digest": decision_batch.digest,
         "capacity_symbols": capacity_symbols,
+        "already_tracked_symbols": tuple(sorted(tracked)),
         "selected_symbols": selected_symbols,
         "rows": [asdict(row) for row in rows_out],
         "stratum_counts": stratum_counts, "order_authority": ORDER_AUTHORITY,
     }
     return ShadowSampleManifest(
         VERSION, POLICY_ID, cycle_id, decision_batch.digest, capacity_symbols,
-        selected_symbols, tuple(rows_out), stratum_counts, _digest(payload),
+        tuple(sorted(tracked)), selected_symbols, tuple(rows_out), stratum_counts, _digest(payload),
     )
 
 
