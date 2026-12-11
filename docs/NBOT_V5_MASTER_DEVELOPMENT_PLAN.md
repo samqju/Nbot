@@ -741,7 +741,7 @@ The 24-hour delay is a conservative research policy, not an exchange finality gu
 - [x] Allocate the bounded sample proportionally across regime strata with deterministic Hamilton rounding and hash-based within-stratum selection.
 - [x] Record every decision row as SAMPLED, NOT_SAMPLED, or NOT_ELIGIBLE; record population, sample count and inclusion probability for each eligible stratum.
 - [x] Exclude symbols already tracked by primary virtual capture so the same symbol does not consume duplicate WSS capacity.
-- [ ] Persist the manifest in an append-only ledger and bind it to the exact decision batch before any capture begins.
+- [x] Persist the manifest in an append-only ledger and bind it to the exact decision batch and context links before any capture begins.
 - [ ] Build a separate quote-anchored shadow-entry/replay path using fresh side-correct bid/ask and continuous aggTrade evidence; WSS gaps and stale quotes remain unscorable.
 - [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
 
@@ -773,3 +773,17 @@ The source review is recorded in [NBOT V5 Architecture Consolidation](NBOT_V5_AR
 - [ ] Complete point-in-time feature reconstruction, verified after-cost labels, population coverage and justified sample weighting before candidate training.
 
 The source dependency map is documented in [NBOT V5 Architecture Consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md). This audit made documentation changes only: no modules were deleted, no legacy runtime or data was changed, and no V5 service was activated.
+
+
+### Durable rejected-sample manifest milestone — 2026-12-11
+
+- [x] Bind the sample manifest digest to the exact primary-tracked symbol set used during sampling.
+- [x] Add a separate append-only SQLite ledger for manifests and every sampled/not-sampled/not-eligible decision row.
+- [x] Require the exact decision batch and persisted decision/context-link rows in the experience ledger before append.
+- [x] Recompute the deterministic manifest from the original batch and tracked-symbol set before persistence.
+- [x] Add immutable update/delete guards, idempotent exact retries, source digests and row-level integrity checks.
+- [x] Keep the ledger research-only with no feed, fills, training labels or order authority.
+- [ ] Build the separate quote-anchored shadow-entry/replay path using fresh side-correct bid/ask and continuous aggTrade evidence; WSS gaps and stale quotes remain unscorable.
+- [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
+
+The manifest can now be durably recorded against an already-persisted decision batch. This does not itself start capture or establish sample representativeness.
