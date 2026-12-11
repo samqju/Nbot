@@ -67,7 +67,7 @@ No module is deleted by this review. A future retirement requires: (a) a reposit
 ## Next implementation order
 
 1. Finish the architecture dependency/reference map and classify unused V5 prototypes. Do not delete legacy files.
-2. Complete durable rejected-sample manifest persistence with exact decision-batch verification.
+2. [Completed in this branch] Persist the rejected-sample manifest in an append-only ledger, recomputed from and bound to the exact persisted decision batch and context links.
 3. Build the isolated quote-anchored rejected-opportunity replay. Keep its capture budget separate from primary open positions and enforce the 20-symbol combined stream capacity.
 4. Connect primary V5 quote/trade feed, replay checkpoints and funding proof to the primary virtual-trade path, with restart/gap tests.
 5. Build the point-in-time feature and after-cost label exporter, including population coverage and sampling rules.
