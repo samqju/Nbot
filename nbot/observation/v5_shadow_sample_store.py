@@ -96,6 +96,8 @@ class V5ShadowSampleStore:
                     stratum_sample_count INTEGER NOT NULL,
                     inclusion_probability REAL NOT NULL,
                     selection_rank_digest TEXT,
+                    decision_digest TEXT NOT NULL,
+                    context_link_digest TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
                     digest TEXT NOT NULL,
                     PRIMARY KEY(batch_digest,decision_id),
@@ -172,7 +174,10 @@ class V5ShadowSampleStore:
                 "context_link_digest": link["digest"],
                 "row": payload,
             })
-            row_values.append((row, _canonical(payload), row_digest))
+            decision_digest = next(
+                d.digest for d in decision_batch.records if d.decision_id == row.decision_id
+            )
+            row_values.append((row, link[\"digest\"], decision_digest, _canonical(payload), row_digest))
 
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -188,13 +193,13 @@ class V5ShadowSampleStore:
             ).fetchone()
             if saved_batch is None or saved_batch["payload_json"] != batch_raw:
                 raise ValueError("V5_SHADOW_SAMPLE_BATCH_ID_COLLISION")
-            for row, payload_raw, row_digest in row_values:
+            for row, context_link_digest, decision_digest, payload_raw, row_digest in row_values:
                 values = (
                     batch_digest, row.decision_id, row.symbol, row.side,
                     row.decision_status, row.disposition, row.reason, row.stratum,
                     row.stratum_population, row.stratum_sample_count,
                     row.inclusion_probability, row.selection_rank_digest,
-                    payload_raw, row_digest,
+                    decision_digest, context_link_digest, payload_raw, row_digest,
                 )
                 db.execute(
                     "INSERT OR IGNORE INTO v5_shadow_sample_rows VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
