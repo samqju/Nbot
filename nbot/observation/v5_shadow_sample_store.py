@@ -177,7 +177,7 @@ class V5ShadowSampleStore:
             decision_digest = next(
                 d.digest for d in decision_batch.records if d.decision_id == row.decision_id
             )
-            row_values.append((row, link[\"digest\"], decision_digest, _canonical(payload), row_digest))
+            row_values.append((row, link["digest"], decision_digest, _canonical(payload), row_digest))
 
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
