@@ -138,6 +138,7 @@ the intended release and preserve test evidence.
 | [Seven safety fixes](SEVEN_SAFETY_FIXES.md) | Historical changes/test record and migration cautions |
 | [Historical operator gap ledger](PRE_V310_GAP_LEDGER.md) | Preserved numbered-phase deployment, operational and evidence requirements; not the current version label |
 | [V3 roadmap](NBOT_V3_ROADMAP.md) | Current addendum, original architecture, historical phases and future goals |
+| [V5 architecture consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md) | Canonical V5 module ownership, legacy V3/V4 protection, duplicate-stage boundaries and next implementation order |
 
 V1/V2 roadmaps and source snapshots are historical Git references, not additional
 active Markdown deployment guides in this V3 tree. Root-path examples, one-time
