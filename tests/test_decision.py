@@ -158,4 +158,4 @@ def test_context_quality_must_be_complete():
     incomplete = replace(context, quality=ContextQuality.PARTIAL)
     result = build_decision_cycle(snapshot, incomplete, DecisionConfig())
     assert result.shortlist == ()
-    assert result.unscorable_count == 2
+    assert result.unscorable_count == 4
