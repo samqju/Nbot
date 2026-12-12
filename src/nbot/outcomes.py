@@ -132,9 +132,8 @@ class OutcomeProjector:
             linked, link_reasons = self._linked_decision_sources(
                 opened, decisions, snapshots, contexts,
             )
-            needs_exit_quote = bool(terminals and terminals[0].record_type == "paper.trade.closed")
             quote_sources, quote_reasons = self._quote_source_records(
-                opened, records, include_exit=needs_exit_quote,
+                opened, records, include_exit=False,
             )
             source_records = list(events) + linked + quote_sources
             if link_reasons or quote_reasons:
@@ -163,6 +162,17 @@ class OutcomeProjector:
                     ("PAPER_LIFECYCLE_IDENTITY_MISMATCH",), terminal_record.payload,
                 ))
                 continue
+            if terminal.status.value == "CLOSED":
+                terminal_quote_sources, terminal_quote_reasons = self._quote_source_records(
+                    terminal, records, include_exit=True,
+                )
+                source_records.extend(terminal_quote_sources)
+                if terminal_quote_reasons:
+                    outcomes.append(self._excluded(
+                        trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                        tuple(sorted(set(terminal_quote_reasons))), terminal_record.payload,
+                    ))
+                    continue
             if terminal.status.value == "UNRESOLVED":
                 reason = terminal.unresolved_reason or "TRADE_UNRESOLVED"
                 outcomes.append(self._excluded(
