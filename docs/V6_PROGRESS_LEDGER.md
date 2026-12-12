@@ -2,15 +2,14 @@
 
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
-**Last verified implementation commit:** `6e0e38553ba0f91b88108fdcd875ea04e1b0b1ca`  
-**Latest design commit:** `9e4aee397a988b580f59b63235b235e02f475a1e`  
-**Latest verified CI:** workflow run #130; compile succeeded; **210 tests passed, 0 failed**.
+**Last verified implementation commit:** `96f074ec8936b6cc5242dee7436b560254e6f149`  
+**Latest verified CI:** workflow run #138; compile succeeded; **219 tests passed, 0 failed**.
 
 ## Current position
 
 - **M0 — PASS.**
 - **M1 — PASS at the contract and automated-test gate.**
-- **M2 — OUTCOME CONTRACTS AND PROJECTION IMPLEMENTED; DATASET BUILD NOT STARTED.**
+- **M2 — PASS for the initial decision-context dataset pipeline.**
 
 The governing V6 documents remain the scope authority. The current branch is a clean V6 application with only its own package, tests, workflow, and governing documents.
 
@@ -26,7 +25,7 @@ A comparative review examined representative patterns in market-data adapters, s
 |---|---|---|
 | M0 — Design and scope freeze | PASS | Architecture boundaries, canonical records, configuration, safety rules, source admission, change control, and acceptance plan are documented. |
 | M1 — Observation-to-paper | PASS | Full-universe REST coverage, market context, two-sided decisions, bounded shortlist, completed candles, public WebSocket feed and reconnect state, durable evidence, conservative paper lifecycle, funding, and restart replay are connected and tested. |
-| M2 — Evidence-to-dataset | OUTCOME PROJECTION PASS; dataset build pending | Typed `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts exist. `OutcomeProjector` classifies and persists IMMATURE/MATURE/EXCLUDED actual paper outcomes after verifying linked decision, snapshot, context, quote source, funding coverage, side-correct conservative fills, costs, and evidence integrity. Dataset row construction and manifest generation remain. |
+| M2 — Evidence-to-dataset | PASS | Typed outcome/row/manifest contracts, `OutcomeProjector`, and `DatasetBuilder` are implemented. Mature actual paper trades become point-in-time rows; rejected and unscorable decisions remain in population counts; exclusions have reason codes; rows and manifests are persisted idempotently with row/source digests. CI: 219 passed. |
 | M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress, and uncertainty. |
 | M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, and explicit review. |
 | M5 — Future authority design | DEFERRED | Separate future design only. No live-order capability in the research runtime. |
@@ -49,10 +48,11 @@ A comparative review examined representative patterns in market-data adapters, s
 ## M2 implementation notes
 
 - `V6_M2_OUTCOME_DATASET_CONTRACT.md` freezes the maturity, point-in-time, label, lineage, population, and deterministic-manifest rules.
-- `nbot.dataset` provides typed immutable `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts with decimal-safe canonical serialization, stable identities, leakage-key rejection, and manifest count reconciliation.
+- `nbot.dataset` provides typed immutable `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts with decimal-safe canonical serialization, stable identities, feature/label separation, row-content digests, and manifest count reconciliation.
 - `nbot.outcomes.OutcomeProjector` reads verified paper lifecycle evidence and persists stable, source-digest-bound outcome records. Open trades remain IMMATURE; unresolved, incomplete, conflicting, unlinked, or unaccounted trades are EXCLUDED. Rejected decisions do not become losses.
-- MATURE requires matching decision/snapshot/context, quote-source records received before fills, complete funding coverage, conservative side-correct fills, and exact after-cost accounting reconciliation.
-- Candle history is currently fetched after decisions. It is explicitly prohibited from the corresponding decision-time feature set. The initial dataset may use only decision-time snapshot/context evidence until capture order is corrected.
+- MATURE requires matching decision/snapshot/context, entry and exit quote-source records received before fills, complete funding coverage, conservative side-correct fills, and exact after-cost accounting reconciliation.
+- `nbot.dataset_builder.DatasetBuilder` creates point-in-time rows, counts the complete decision/trade populations, persists immutable `dataset.row` and `dataset.manifest` records, and reproduces the same dataset identity from the same inputs.
+- The initial `decision-context-v1` feature schema uses only decision-time snapshot/context data. Candle history is currently fetched after decisions and is prohibited from the corresponding feature set.
 
 ## Verification performed
 
@@ -65,11 +65,11 @@ A comparative review examined representative patterns in market-data adapters, s
 
 ## Non-negotiable next action
 
-**M2 next action:** implement the deterministic dataset builder that converts verified MATURE outcomes into point-in-time `DatasetRow` records and a `DatasetManifest`, with population counts for rejected/unscorable decisions and explicit exclusion reasons. Use only sources received by decision time; do not use the current post-decision candle snapshots. Add deterministic rebuild and leakage tests.
+**M2 is complete for the initial pipeline-validation feature schema.** The next task is to build the full-universe structural evidence scanner and move required candle/market-structure capture before each decision. It must evaluate structure, chart patterns, liquidity, volatility, BTC/broad regime, and LONG/SHORT independently; persist selected, rejected, and unscorable evidence; and keep the shortlist at no more than twenty unique symbols.
 
-**M3 remains blocked** until the market scanner evaluates structural/pattern, liquidity, volatility, and regime evidence across the eligible universe, with LONG and SHORT independently assessed and all model features captured before each decision. The 24-hour-change score is only a pipeline baseline.
+**M3 remains blocked** until this scanner and its point-in-time feature capture pass their own acceptance tests. The 24-hour-change score is only a pipeline baseline, not a model-training population.
 
-Do not train models or tune for returns before these gates pass.
+Do not train models or tune for returns before this gate passes.
 
 ## Session handoff
 

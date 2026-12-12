@@ -115,6 +115,8 @@ The row must not include any post-decision field inside its feature map. Labels 
 
 ## 7. Dataset manifest contract
 
+Every build persists each included row as an immutable `dataset.row` evidence record, then persists an immutable `dataset.manifest` record. Row record identity binds the sample ID and row lineage digest; the manifest pairs each included sample ID with its row digest. Rebuilding the same source population, cutoff, schema, and rules must be idempotent.
+
 Every build produces an immutable manifest containing:
 
 - dataset_id and manifest schema version.
@@ -159,6 +161,7 @@ M2 cannot pass until tests prove:
 10. Rebuilding from identical evidence and parameters produces identical rows, dataset_id, and digest.
 11. A changed feature schema, label rule, execution policy, source population, or cutoff produces a distinct dataset identity.
 12. Feature values and labels remain separate in the serialized dataset.
+13. Every included row and its manifest are persisted idempotently in the evidence store, and the manifest binds the exact row digests.
 
 ## 10. Explicit non-goals
 
@@ -170,4 +173,4 @@ M2 does not:
 - Split data for model evaluation; chronological purging and holdout design belong to M3.
 - Enable live trading or grant any authority.
 
-M2 ends when the evidence-to-dataset process is complete, reproducible, leakage-safe, and independently tested. Only then may M3 begin.
+M2 ends when the evidence-to-dataset process is complete, reproducible, leakage-safe, and independently tested. The initial `decision-context-v1` schema is a pipeline-validation dataset, not permission to train a candidate model. M3 remains blocked until the scanner also captures structural, chart-pattern, liquidity, volatility, and regime evidence before each decision across the eligible universe, with LONG and SHORT evaluated independently. Only then may M3 begin.
