@@ -16,6 +16,7 @@ class Decision:
     decision_id: str
     scan_id: str
     decision_time: datetime
+    exchange_time_ms: int | None
     symbol: str
     side: Side
     status: DecisionStatus
@@ -86,6 +87,7 @@ def _make_decision(
         decision_id=decision_id,
         scan_id=snapshot.snapshot_id,
         decision_time=snapshot.local_receive_time,
+        exchange_time_ms=snapshot.exchange_time_ms,
         symbol=symbol,
         side=side,
         status=status,
