@@ -51,6 +51,14 @@ All state transitions are atomic and replayable. Duplicate events are idempotent
 
 Unit and integration tests prove contracts, determinism, accounting, recovery, and authority boundaries. Historical backtests and paper runs provide empirical evidence, not guarantees. A passing CI workflow is not evidence of positive trading expectancy.
 
+## Frozen configuration and simulation policy
+
+The binding configuration groups, validation rules, units, and effective-configuration digest are specified in the build playbook. The M1 paper baseline is simulation-only: 10,000 USDT virtual equity, at most five concurrent positions, 0.25% initial-stop risk per position, 1.00% aggregate open initial-stop risk, and gross notional capped at 1.0× virtual equity. No averaging down or martingale sizing is permitted. Side-correct bid/ask execution, adverse slippage, fees, funding treatment, mandatory stops, and fail-closed handling are required. These values do not define or authorize live trading.
+
+## Package and verification contract
+
+The build playbook defines the sole internal owner for each package boundary and the milestone test matrix. M1 starts with only the domain/configuration foundation and contract tests; transport, storage, decision, paper, and later research packages are added in milestone order. No runtime implementation is part of M0. The test strategy proves contracts, determinism, accounting, recovery, and absence of order authority; it does not claim profitability.
+
 ## Initial implementation order
 
 1. Freeze configuration, typed records, ID/time conventions, and error/status vocabulary.
