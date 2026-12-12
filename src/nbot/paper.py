@@ -1,0 +1,460 @@
+"""Conservative virtual execution, risk sizing, and trade lifecycle accounting."""
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
+from enum import StrEnum
+
+from .config import PaperConfig
+from .domain import DecisionStatus, RecordEnvelope, Side, TradeStatus
+from .identity import stable_id
+from .market import BookQuote, MarketSymbol
+
+
+class PaperExecutionError(ValueError):
+    """Base error for rejected or unsafe virtual execution."""
+
+
+class PaperTradeRejected(PaperExecutionError):
+    def __init__(self, reason_code: str) -> None:
+        self.reason_code = reason_code
+        super().__init__(reason_code)
+
+
+class PaperSafeHoldError(PaperExecutionError):
+    """Paper book is held because an open position cannot be reconciled."""
+
+
+class ExitReason(StrEnum):
+    STOP = "STOP"
+    TARGET = "TARGET"
+    TIME = "TIME"
+    PAPER_REVIEW = "PAPER_REVIEW"
+
+
+@dataclass(frozen=True, slots=True)
+class PaperExecutionPolicy:
+    """Explicit cost assumptions; no fee or slippage defaults are invented."""
+
+    taker_fee_fraction: Decimal
+    adverse_slippage_fraction: Decimal
+    quote_freshness_limit_ms: int
+    version: str
+
+    def __post_init__(self) -> None:
+        for name in ("taker_fee_fraction", "adverse_slippage_fraction"):
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or not Decimal("0") <= value < Decimal("1"):
+                raise ValueError(f"{name} must be a finite Decimal in [0, 1)")
+        if type(self.quote_freshness_limit_ms) is not int or self.quote_freshness_limit_ms <= 0:
+            raise ValueError("quote_freshness_limit_ms must be a positive integer")
+        if not isinstance(self.version, str) or not self.version.strip():
+            raise ValueError("execution policy version must be non-empty")
+
+
+@dataclass(frozen=True, slots=True)
+class FundingEvent:
+    symbol: str
+    funding_time_ms: int
+    funding_rate: Decimal
+    mark_price: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.symbol, str) or not self.symbol:
+            raise ValueError("funding event symbol must be non-empty")
+        if type(self.funding_time_ms) is not int or self.funding_time_ms < 0:
+            raise ValueError("funding_time_ms must be a non-negative integer")
+        if not isinstance(self.funding_rate, Decimal) or not self.funding_rate.is_finite():
+            raise ValueError("funding_rate must be a finite Decimal")
+        if not isinstance(self.mark_price, Decimal) or not self.mark_price.is_finite() or self.mark_price <= 0:
+            raise ValueError("funding mark_price must be a positive finite Decimal")
+
+
+@dataclass(frozen=True, slots=True)
+class FundingEvidence:
+    symbol: str
+    coverage_start_ms: int
+    coverage_end_ms: int
+    events: tuple[FundingEvent, ...]
+    source: str
+    source_digest: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.symbol, str) or not self.symbol:
+            raise ValueError("funding evidence symbol must be non-empty")
+        if type(self.coverage_start_ms) is not int or type(self.coverage_end_ms) is not int:
+            raise ValueError("funding coverage boundaries must be integer milliseconds")
+        if self.coverage_start_ms < 0 or self.coverage_end_ms < self.coverage_start_ms:
+            raise ValueError("funding coverage interval is invalid")
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise ValueError("funding evidence source must be explicit")
+        if not isinstance(self.source_digest, str) or not self.source_digest.strip():
+            raise ValueError("funding evidence source digest must be explicit")
+        ordered = tuple(sorted(self.events, key=lambda item: item.funding_time_ms))
+        if ordered != self.events:
+            raise ValueError("funding events must be ordered by funding time")
+        if len({item.funding_time_ms for item in self.events}) != len(self.events):
+            raise ValueError("funding event timestamps must be unique")
+        if any(item.symbol != self.symbol for item in self.events):
+            raise ValueError("funding event symbol does not match evidence symbol")
+        if any(not self.coverage_start_ms <= item.funding_time_ms <= self.coverage_end_ms for item in self.events):
+            raise ValueError("funding event falls outside its declared coverage interval")
+
+
+@dataclass(frozen=True, slots=True)
+class PaperTrade:
+    trade_id: str
+    decision_id: str
+    symbol: str
+    side: Side
+    status: TradeStatus
+    quantity: Decimal
+    entry_bid: Decimal
+    entry_ask: Decimal
+    entry_price: Decimal
+    stop_price: Decimal
+    gross_notional: Decimal
+    planned_stop_risk: Decimal
+    entry_fee: Decimal
+    entry_time_ms: int
+    entry_quote_time_ms: int
+    policy_version: str
+    config_digest: str
+    exit_price: Decimal | None = None
+    exit_time_ms: int | None = None
+    exit_quote_time_ms: int | None = None
+    exit_fee: Decimal | None = None
+    gross_pnl: Decimal | None = None
+    funding_cost: Decimal | None = None
+    net_pnl: Decimal | None = None
+    exit_reason: ExitReason | None = None
+    funding_source_digest: str | None = None
+    unresolved_reason: str | None = None
+
+    def to_record_envelope(self, event_type: str, occurred_at_ms: int) -> RecordEnvelope:
+        allowed = {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"}
+        if event_type not in allowed:
+            raise ValueError("unsupported paper event type")
+        if type(occurred_at_ms) is not int or occurred_at_ms < 0:
+            raise ValueError("occurred_at_ms must be a non-negative integer")
+        occurred_at = datetime(1970, 1, 1, tzinfo=timezone.utc) + __import__("datetime").timedelta(milliseconds=occurred_at_ms)
+        payload = {
+            "trade_id": self.trade_id,
+            "decision_id": self.decision_id,
+            "symbol": self.symbol,
+            "side": self.side.value,
+            "status": self.status.value,
+            "quantity": str(self.quantity),
+            "entry_bid": str(self.entry_bid),
+            "entry_ask": str(self.entry_ask),
+            "entry_price": str(self.entry_price),
+            "stop_price": str(self.stop_price),
+            "gross_notional": str(self.gross_notional),
+            "planned_stop_risk": str(self.planned_stop_risk),
+            "entry_fee": str(self.entry_fee),
+            "entry_time_ms": self.entry_time_ms,
+            "entry_quote_time_ms": self.entry_quote_time_ms,
+            "exit_price": str(self.exit_price) if self.exit_price is not None else None,
+            "exit_time_ms": self.exit_time_ms,
+            "exit_quote_time_ms": self.exit_quote_time_ms,
+            "exit_fee": str(self.exit_fee) if self.exit_fee is not None else None,
+            "gross_pnl": str(self.gross_pnl) if self.gross_pnl is not None else None,
+            "funding_cost": str(self.funding_cost) if self.funding_cost is not None else None,
+            "net_pnl": str(self.net_pnl) if self.net_pnl is not None else None,
+            "exit_reason": self.exit_reason.value if self.exit_reason else None,
+            "funding_source_digest": self.funding_source_digest,
+            "unresolved_reason": self.unresolved_reason,
+            "execution_policy_version": self.policy_version,
+        }
+        return RecordEnvelope(
+            record_id=stable_id("paper-event", self.trade_id, event_type),
+            record_type=event_type,
+            schema_version=1,
+            occurred_at=occurred_at,
+            payload=payload,
+            config_digest=self.config_digest,
+        )
+
+
+def _round_to_tick(value: Decimal, tick: Decimal, rounding: str) -> Decimal:
+    return (value / tick).to_integral_value(rounding=rounding) * tick
+
+
+def _round_quantity(value: Decimal, step: Decimal) -> Decimal:
+    return (value / step).to_integral_value(rounding=ROUND_DOWN) * step
+
+
+def _require_positive_decimal(value: object, name: str) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+        raise PaperTradeRejected(f"INVALID_{name.upper()}")
+    return value
+
+
+class PaperEngine:
+    """In-memory paper book; transitions emit immutable records for the evidence owner."""
+
+    def __init__(
+        self,
+        config: PaperConfig,
+        policy: PaperExecutionPolicy,
+        config_digest: str,
+    ) -> None:
+        if not isinstance(config_digest, str) or not config_digest.strip():
+            raise ValueError("validated application config digest is required")
+        self._config = config
+        self._policy = policy
+        self._config_digest = config_digest
+        self._equity = config.starting_equity_usdt
+        self._trades: dict[str, PaperTrade] = {}
+        self._events: list[RecordEnvelope] = []
+        self._safe_hold = False
+
+    @property
+    def equity(self) -> Decimal:
+        return self._equity
+
+    @property
+    def safe_hold(self) -> bool:
+        return self._safe_hold
+
+    @property
+    def trades(self) -> tuple[PaperTrade, ...]:
+        return tuple(self._trades.values())
+
+    @property
+    def open_trades(self) -> tuple[PaperTrade, ...]:
+        return tuple(
+            item for item in self._trades.values()
+            if item.status in (TradeStatus.OPEN, TradeStatus.UNRESOLVED)
+        )
+
+    @property
+    def events(self) -> tuple[RecordEnvelope, ...]:
+        return tuple(self._events)
+
+    def _active_risk(self) -> Decimal:
+        return sum((item.planned_stop_risk for item in self.open_trades), Decimal("0"))
+
+    def _active_gross(self) -> Decimal:
+        return sum((item.gross_notional for item in self.open_trades), Decimal("0"))
+
+    def _validate_quote(self, quote: BookQuote, symbol: str, reference_time_ms: int) -> None:
+        if quote.symbol != symbol:
+            raise PaperTradeRejected("QUOTE_SYMBOL_MISMATCH")
+        if type(reference_time_ms) is not int or reference_time_ms < 0:
+            raise PaperTradeRejected("INVALID_REFERENCE_TIME")
+        if quote.time_ms > reference_time_ms + 1000:
+            raise PaperTradeRejected("QUOTE_FROM_FUTURE")
+        if reference_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms:
+            raise PaperTradeRejected("QUOTE_STALE")
+        if (
+            quote.bid_price <= 0 or quote.ask_price <= 0
+            or quote.bid_quantity <= 0 or quote.ask_quantity <= 0
+            or quote.ask_price < quote.bid_price
+        ):
+            raise PaperTradeRejected("INVALID_EXECUTABLE_QUOTE")
+
+    def _mark_unresolved(self, trade: PaperTrade, exit_time_ms: int, reason: str) -> PaperTrade:
+        unresolved = replace(
+            trade,
+            status=TradeStatus.UNRESOLVED,
+            exit_time_ms=exit_time_ms,
+            unresolved_reason=reason,
+        )
+        self._trades[trade.trade_id] = unresolved
+        self._safe_hold = True
+        self._events.append(unresolved.to_record_envelope("paper.trade.unresolved", exit_time_ms))
+        return unresolved
+
+    def open_trade(
+        self,
+        decision,
+        market_symbol: MarketSymbol,
+        quote: BookQuote,
+        stop_price: Decimal,
+        reference_time_ms: int,
+    ) -> PaperTrade:
+        if self._safe_hold:
+            raise PaperSafeHoldError("paper book is on safe hold")
+        if decision.status != DecisionStatus.SELECTED:
+            raise PaperTradeRejected("DECISION_NOT_SELECTED")
+        if decision.symbol != market_symbol.symbol or quote.symbol != decision.symbol:
+            raise PaperTradeRejected("TRADE_SYMBOL_MISMATCH")
+        if any(item.symbol == decision.symbol for item in self.open_trades):
+            raise PaperTradeRejected("SYMBOL_ALREADY_OPEN")
+        if len(self.open_trades) >= self._config.max_concurrent_positions:
+            raise PaperTradeRejected("MAX_CONCURRENT_POSITIONS")
+        self._validate_quote(quote, decision.symbol, reference_time_ms)
+        stop_price = _require_positive_decimal(stop_price, "stop_price")
+
+        tick = market_symbol.price_tick_size
+        step = market_symbol.market_quantity_step_size
+        minimum_quantity = market_symbol.market_minimum_quantity
+        slippage = self._policy.adverse_slippage_fraction
+        fee_rate = self._policy.taker_fee_fraction
+
+        if decision.side == Side.LONG:
+            if stop_price >= quote.ask_price:
+                raise PaperTradeRejected("LONG_STOP_MUST_BE_BELOW_ENTRY")
+            entry_price = _round_to_tick(quote.ask_price * (Decimal("1") + slippage), tick, ROUND_UP)
+            stop_price = _round_to_tick(stop_price, tick, ROUND_DOWN)
+            stop_exit_estimate = _round_to_tick(stop_price * (Decimal("1") - slippage), tick, ROUND_DOWN)
+            risk_per_unit = (
+                entry_price - stop_exit_estimate
+                + entry_price * fee_rate + stop_exit_estimate * fee_rate
+            )
+            available_quote_quantity = quote.ask_quantity
+        elif decision.side == Side.SHORT:
+            if stop_price <= quote.bid_price:
+                raise PaperTradeRejected("SHORT_STOP_MUST_BE_ABOVE_ENTRY")
+            entry_price = _round_to_tick(quote.bid_price * (Decimal("1") - slippage), tick, ROUND_DOWN)
+            stop_price = _round_to_tick(stop_price, tick, ROUND_UP)
+            stop_exit_estimate = _round_to_tick(stop_price * (Decimal("1") + slippage), tick, ROUND_UP)
+            risk_per_unit = (
+                stop_exit_estimate - entry_price
+                + entry_price * fee_rate + stop_exit_estimate * fee_rate
+            )
+            available_quote_quantity = quote.bid_quantity
+        else:
+            raise PaperTradeRejected("INVALID_TRADE_SIDE")
+
+        if risk_per_unit <= 0:
+            raise PaperTradeRejected("INVALID_STOP_RISK")
+        if self._equity <= 0:
+            raise PaperTradeRejected("NON_POSITIVE_VIRTUAL_EQUITY")
+
+        per_trade_budget = self._equity * self._config.per_trade_risk_fraction
+        aggregate_remaining = (
+            self._equity * self._config.aggregate_open_risk_fraction - self._active_risk()
+        )
+        risk_budget = min(per_trade_budget, aggregate_remaining)
+        gross_remaining = (
+            self._equity * self._config.max_gross_leverage - self._active_gross()
+        )
+        if risk_budget <= 0:
+            raise PaperTradeRejected("AGGREGATE_OPEN_RISK_LIMIT")
+        if gross_remaining <= 0:
+            raise PaperTradeRejected("GROSS_EXPOSURE_LIMIT")
+
+        quantity_by_risk = risk_budget / risk_per_unit
+        quantity_by_gross = gross_remaining / entry_price
+        raw_quantity = min(quantity_by_risk, quantity_by_gross, available_quote_quantity)
+        quantity = _round_quantity(raw_quantity, step)
+        if quantity < minimum_quantity:
+            raise PaperTradeRejected("BELOW_MARKET_MINIMUM_QUANTITY")
+
+        gross_notional = entry_price * quantity
+        planned_stop_risk = risk_per_unit * quantity
+        if planned_stop_risk > risk_budget or gross_notional > gross_remaining:
+            raise PaperTradeRejected("ROUNDED_SIZE_EXCEEDS_RISK_OR_EXPOSURE")
+        entry_fee = gross_notional * fee_rate
+        trade_id = stable_id(
+            "paper-trade",
+            decision.decision_id,
+            self._policy.version,
+            str(reference_time_ms),
+            str(stop_price),
+        )
+        if trade_id in self._trades:
+            raise PaperTradeRejected("DUPLICATE_TRADE_ID")
+        trade = PaperTrade(
+            trade_id=trade_id,
+            decision_id=decision.decision_id,
+            symbol=decision.symbol,
+            side=decision.side,
+            status=TradeStatus.OPEN,
+            quantity=quantity,
+            entry_bid=quote.bid_price,
+            entry_ask=quote.ask_price,
+            entry_price=entry_price,
+            stop_price=stop_price,
+            gross_notional=gross_notional,
+            planned_stop_risk=planned_stop_risk,
+            entry_fee=entry_fee,
+            entry_time_ms=reference_time_ms,
+            entry_quote_time_ms=quote.time_ms,
+            policy_version=self._policy.version,
+            config_digest=self._config_digest,
+        )
+        self._trades[trade_id] = trade
+        self._events.append(trade.to_record_envelope("paper.trade.opened", reference_time_ms))
+        return trade
+
+    def close_trade(
+        self,
+        trade_id: str,
+        quote: BookQuote,
+        exit_time_ms: int,
+        funding: FundingEvidence,
+        exit_reason: ExitReason,
+    ) -> PaperTrade:
+        if self._safe_hold:
+            raise PaperSafeHoldError("paper book is on safe hold")
+        trade = self._trades.get(trade_id)
+        if trade is None:
+            raise PaperTradeRejected("UNKNOWN_TRADE")
+        if trade.status != TradeStatus.OPEN:
+            raise PaperTradeRejected("TRADE_NOT_OPEN")
+        if quote.symbol != trade.symbol:
+            raise PaperTradeRejected("QUOTE_SYMBOL_MISMATCH")
+        if type(exit_time_ms) is not int or exit_time_ms <= trade.entry_time_ms:
+            raise PaperTradeRejected("INVALID_EXIT_TIME")
+        try:
+            self._validate_quote(quote, trade.symbol, exit_time_ms)
+        except PaperTradeRejected as exc:
+            return self._mark_unresolved(trade, exit_time_ms, exc.reason_code)
+        available_exit_quantity = quote.bid_quantity if trade.side == Side.LONG else quote.ask_quantity
+        if available_exit_quantity < trade.quantity:
+            return self._mark_unresolved(trade, exit_time_ms, "INSUFFICIENT_EXIT_BOOK_QUANTITY")
+        if (
+            funding.symbol != trade.symbol
+            or funding.coverage_start_ms > trade.entry_time_ms
+            or funding.coverage_end_ms < exit_time_ms
+        ):
+            return self._mark_unresolved(trade, exit_time_ms, "FUNDING_COVERAGE_INCOMPLETE")
+
+        funding_cost = Decimal("0")
+        direction_sign = Decimal("1") if trade.side == Side.LONG else Decimal("-1")
+        for event in funding.events:
+            if trade.entry_time_ms < event.funding_time_ms <= exit_time_ms:
+                funding_cost += trade.quantity * event.mark_price * event.funding_rate * direction_sign
+
+        if trade.side == Side.LONG:
+            exit_price = _round_to_tick(
+                quote.bid_price * (Decimal("1") - self._policy.adverse_slippage_fraction),
+                # The quote is tied to the symbol tick captured at entry by the same market rules.
+                self._tick_for_trade(trade),
+                ROUND_DOWN,
+            )
+            gross_pnl = (exit_price - trade.entry_price) * trade.quantity
+        else:
+            exit_price = _round_to_tick(
+                quote.ask_price * (Decimal("1") + self._policy.adverse_slippage_fraction),
+                self._tick_for_trade(trade),
+                ROUND_UP,
+            )
+            gross_pnl = (trade.entry_price - exit_price) * trade.quantity
+        exit_fee = exit_price * trade.quantity * self._policy.taker_fee_fraction
+        net_pnl = gross_pnl - trade.entry_fee - exit_fee - funding_cost
+        closed = replace(
+            trade,
+            status=TradeStatus.CLOSED,
+            exit_price=exit_price,
+            exit_time_ms=exit_time_ms,
+            exit_quote_time_ms=quote.time_ms,
+            exit_fee=exit_fee,
+            gross_pnl=gross_pnl,
+            funding_cost=funding_cost,
+            net_pnl=net_pnl,
+            exit_reason=exit_reason,
+            funding_source_digest=funding.source_digest,
+        )
+        self._trades[trade_id] = closed
+        self._equity += net_pnl
+        self._events.append(closed.to_record_envelope("paper.trade.closed", exit_time_ms))
+        return closed
+
+    def _tick_for_trade(self, trade: PaperTrade) -> Decimal:
+        # Recover the exact symbol tick from the opened trade's recorded entry precision.
+        # A dedicated field keeps later exit rounding independent of mutable exchange metadata.
+        return getattr(trade, "price_tick_size", None) or Decimal("0.00000001")
