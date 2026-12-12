@@ -251,3 +251,81 @@ Do not call a task complete because documentation was added, a module was create
 ---
 
 **Execution rule:** When uncertain, inspect and connect existing code before adding anything. The measure of progress is a verified end-to-end Nbot workflow, not the size of the codebase.
+
+
+## 9. Gate 0 — Runtime inventory findings (2026-12-12)
+
+**Inventory status:** Initial source-level trace completed for the checked-in service templates, installers, main Python entry points, observation configuration, and V4 runner scripts. This is a repository source audit, not a live VPS inspection. It does not prove which units are currently enabled on any deployed machine.
+
+### 9.1 Actual checked-in runtime entry points
+
+| Role / function | Service or trigger | Command | What it starts |
+|---|---|---|---|
+| Observation collector (base) | `nbot-observation-live.service` | `run_observation.py --profile live-paper` | V3 `ObservationWorker`, public Binance client, `EvidenceDatabase`, runtime lock, and (when enabled by `NBOT_TWO_TIER_RESEARCH`, default `1`) `LiveTwoTierResearchSupervisor`. |
+| V3 research epoch (base timer) | `nbot-research-epoch.timer` -> oneshot | `nbot_admin.py research-epoch-run --prune-raw` | Existing V3 epoch/research controller against the Observation database. |
+| Execution (separate VPS role) | `nbot-execution-live-paper.service` | `run_execution.py --profile live-paper` | Existing V3.8 LIVE_PAPER execution worker and its paper/execution lifecycle. This is a separate runtime from Observation. |
+| Observation control (optional) | testnet / live-paper / live-trade control services | `run_observation.py --control-api ...` or `run_observation_control.py ...` | Existing recommendation/control plane. The standalone control runner can select mechanical, learned or V4 recommendation sources; it does not start an ObservationWorker. |
+| Challenger transition recovery (optional) | `nbot-challenger-cycle.service` | `nbot_admin.py challenger-cycle` | Existing V3.9 challenger transition/recovery. |
+| V4 research (optional) | `nbot-v4-research.service` | `deploy/observation/run_v4_research.py` | `V4ResearchFactory` against the same profile-configured `EvidenceDatabase`. |
+| V4 training (optional) | `nbot-v4-training.timer` -> oneshot | `deploy/observation/run_v4_training.py` | `V4GenerationTrainer`. |
+| V4 paper contest (optional) | `nbot-v4-paper-contest.service` | `deploy/observation/run_v4_paper_contest.py` | `V4PaperContest` against the profile-configured `EvidenceDatabase`. |
+
+The Observation installer declares four base units: collector, research epoch service, research epoch timer, and observer target. It declares the control/challenger/V4 units as optional. The Execution installer separately renders the LIVE_PAPER Execution service. The checked-in README describes the two-VPS Observation/Execution arrangement.
+
+### 9.2 Existing storage and configuration
+
+- Observation profile configuration pins LIVE to `data/observation/live/observer.db` and TESTNET to `data/observation/testnet/observer.db`.
+- V3 collector, V3 research epoch and the inspected V4 research/paper runners construct the existing profile-configured `EvidenceDatabase`; V4 is therefore an extension over the existing Observation evidence database, not a separate V5 runtime.
+- V5 modules introduce their own purpose-specific SQLite ledgers/stores. They are not currently wired into the V3 `EvidenceDatabase` lifecycle by the inspected runtime entry points.
+- Do not point V5 stores at existing production paths, migrate data, or share a database file until transaction, locking, backup, retention and ownership contracts are explicitly reviewed.
+
+### 9.3 V5 connection status
+
+The branch tree contains 31 `nbot/observation/v5_*.py` modules and corresponding focused tests. The inspected operational entry points (`run_observation.py`, `run_execution.py`, `run_observation_control.py`, `nbot_admin.py`, the Observation installer and the V4 runner scripts) contain no V5 module imports or V5 lifecycle startup.
+
+The V5 feed, universe capture, scanner, experience capture, quality capture, shortlist refresh, virtual trade, shadow sample/replay, funding capture, evidence export, candidate factory and governance components therefore remain opt-in library code at this point. Their individual tests do not establish that any deployed or normal application command invokes them.
+
+**Important audit boundary:** This conclusion is proven for the inspected entry points and service templates. A complete repository-wide static/dynamic caller audit (including indirect imports, plugin/CLI dispatch, scripts and tests) remains to be completed before classifying individual V5 files as unused or safe to remove. No file is authorised for deletion by this preliminary inventory.
+
+### 9.4 Initial dependency map
+
+```text
+Observation systemd target
+  ├─ run_observation.py --profile live-paper
+  │    ├─ ObservationWorker
+  │    ├─ EvidenceDatabase (data/observation/live/observer.db)
+  │    └─ LiveTwoTierResearchSupervisor (default enabled by env)
+  ├─ nbot-research-epoch.timer
+  │    └─ nbot_admin.py research-epoch-run --prune-raw
+  │         └─ existing V3 research/epoch + EvidenceDatabase
+  ├─ optional V3 control / challenger services
+  └─ optional V4 services
+       ├─ V4ResearchFactory + EvidenceDatabase
+       ├─ V4GenerationTrainer
+       └─ V4PaperContest + EvidenceDatabase
+
+Execution systemd service (separate role)
+  └─ run_execution.py --profile live-paper
+       └─ existing V3.8 paper execution lifecycle
+
+V5 library + V5-specific stores + V5 tests
+  └─ no connection found in the inspected normal runtime entry points
+```
+
+### 9.5 Gate 0 answers and decisions
+
+1. **What starts Nbot?** The checked-in deployment architecture has separate Observation and Execution roles. Observation starts through `run_observation.py`; research is also triggered by the 15-minute `nbot_admin.py research-epoch-run` timer. LIVE_PAPER Execution starts through `run_execution.py`. The actual enabled units on a live VPS are not visible from repository access and have not been queried.
+2. **Which observation/scanner/feed/paper components run?** The inspected base collector runs V3 `ObservationWorker` and optionally V3 `LiveTwoTierResearchSupervisor`. The Execution service uses the existing V3.8 execution path. The V5 scanner, V5 WebSocket feed and V5 paper engines are not called by these entry points.
+3. **Which V5 modules are disconnected?** The inspected runtime entry points do not import V5 modules. Treat the entire V5 module set as disconnected from normal runtime until a repository-wide caller audit proves otherwise.
+4. **Which journal/store should be reused?** V5 currently has distinct replay, foundation, funding, shadow and governance stores. No safe single-store replacement decision can be made yet. First inspect the exact event schemas, transaction guarantees, recovery semantics and data ownership. In particular, do not assume the primary replay journal can safely represent shadow replay state without a schema/identity review.
+5. **Which V3/V4 files can be retired?** None identified as safe to delete in this pass. V3 base services are explicitly part of the checked-in installation; V4 is optional but has service templates, installers, and runner dependencies. Optional does not mean unused or safe to remove.
+6. **Smallest safe end-to-end cycle?** Build an isolated, synthetic, research-only vertical slice that invokes existing V5 pure planners and append-only stores explicitly in a test harness, using synthetic market snapshots/events and temporary test databases. It must not start systemd, touch production paths, read private credentials, or send orders. Before making that the production integration design, finish the caller/store audit and decide whether the existing V3 runtime is to be replaced, bridged, or left as a separate legacy service during the V5 transition.
+
+### 9.6 Next Gate 0 work (still required)
+
+- Complete a branch-wide import/caller audit for all `v5_*.py` files and all current service/CLI launchers. Separate real runtime callers from tests, docs and development scripts.
+- Inspect the V5 store/journal schemas side by side and document which records overlap, which are authoritative, and which can be retired only after migration.
+- Trace the exact V3-to-Execution communication/data contract before deciding whether V5 should replace Observation, coexist behind a controlled adapter, or remain a standalone research runner during transition.
+- Add the verified inventory and dependency map to this charter before Gate 0 is declared passed.
+
+**Gate 0 is not yet passed.** The runtime trace is a useful partial finding, but the full caller/store audit and transition decision remain outstanding. No implementation or deletion work should begin until those items are resolved.
