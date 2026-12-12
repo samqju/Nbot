@@ -7,6 +7,8 @@ from datetime import datetime
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
+from collections.abc import Mapping
 from typing import Iterator
 
 from .clock import as_utc
@@ -50,13 +52,21 @@ def _canonical_json(value: object) -> str:
         raise EvidenceError("evidence payload must contain only finite JSON-compatible values") from exc
 
 
+def _thaw(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {key: _thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [_thaw(item) for item in value]
+    return value
+
+
 def _record_fields(record: RecordEnvelope) -> dict[str, object]:
     return {
         "record_id": record.record_id,
         "record_type": record.record_type,
         "schema_version": record.schema_version,
         "occurred_at": as_utc(record.occurred_at).isoformat(timespec="microseconds"),
-        "payload_json": _canonical_json(dict(record.payload)),
+        "payload_json": _canonical_json(_thaw(record.payload)),
         "config_digest": record.config_digest,
     }
 
@@ -72,6 +82,8 @@ class EvidenceStore:
     def __init__(self, config: StorageConfig) -> None:
         self._config = config
         self._safe_hold = False
+        if config.sqlite_path != ":memory:":
+            Path(config.sqlite_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(
             config.sqlite_path,
             timeout=config.transaction_timeout_seconds,
