@@ -52,6 +52,7 @@ class MarketConfig:
     request_timeout_seconds: int = 10
     max_retries: int = 3
     candle_intervals: tuple[str, ...] = ("1m", "5m", "15m", "1h")
+    candle_history_limit: int = 100
     freshness_limit_seconds: int = 30
     max_active_stream_symbols: int = 20
 
@@ -61,6 +62,7 @@ class MarketConfig:
         _integer(self.request_timeout_seconds, "request_timeout_seconds", 1)
         _integer(self.freshness_limit_seconds, "freshness_limit_seconds", 1)
         _integer(self.max_retries, "max_retries", 0)
+        _integer(self.candle_history_limit, "candle_history_limit", 2, 1500)
         _integer(self.max_active_stream_symbols, "max_active_stream_symbols", 1, 20)
         if isinstance(self.candle_intervals, str) or not self.candle_intervals or any(not isinstance(x, str) or not x for x in self.candle_intervals):
             raise ConfigurationError("candle_intervals must contain non-empty interval strings")
