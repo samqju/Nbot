@@ -172,6 +172,9 @@ class _Path:
                 entry + TARGET_R * risk if self.decision.side == "LONG"
                 else entry - TARGET_R * risk
             )
+            if not _positive(self.target_price):
+                self.invalidate("TARGET_PRICE_INVALID")
+                return
             self.last_agg_id = tick.agg_id
             self.last_trade_time_ms = tick.trade_time_ms
             self.last_quote_update_id = tick.quote_update_id
@@ -304,26 +307,15 @@ class V5RejectedShadowReplay:
         expected = {row.decision_id: asdict(row) for row in manifest.rows}
         if {row["decision_id"]: row for row in persisted} != expected:
             raise ValueError("V5_SHADOW_REPLAY_SAMPLE_LEDGER_MISMATCH")
-        if manifest.digest != _digest({
-            "version": manifest.version, "policy_id": manifest.policy_id,
-            "cycle_id": manifest.cycle_id,
-            "decision_batch_digest": manifest.decision_batch_digest,
-            "capacity_symbols": manifest.capacity_symbols,
-            "already_tracked_symbols": manifest.already_tracked_symbols,
-            "selected_symbols": manifest.selected_symbols,
-            "rows": [asdict(row) for row in manifest.rows],
-            "stratum_counts": manifest.stratum_counts,
-            "order_authority": manifest.order_authority,
-        }):
-            # The planner owns its canonical digest construction; its equality
-            # is rechecked by the store on append. This guards accidental drift.
-            from .v5_shadow_sampling import build_rejected_shadow_sample
-            if build_rejected_shadow_sample(
-                decision_batch, cycle_id=manifest.cycle_id,
-                already_tracked_symbols=manifest.already_tracked_symbols,
-                capacity_symbols=manifest.capacity_symbols,
-            ) != manifest:
-                raise ValueError("V5_SHADOW_REPLAY_MANIFEST_INVALID")
+        from .v5_shadow_sampling import build_rejected_shadow_sample
+        if build_rejected_shadow_sample(
+            decision_batch, cycle_id=manifest.cycle_id,
+            already_tracked_symbols=manifest.already_tracked_symbols,
+            capacity_symbols=manifest.capacity_symbols,
+        ) != manifest:
+            raise ValueError("V5_SHADOW_REPLAY_MANIFEST_INVALID")
+        if len(set(manifest.selected_symbols) | set(manifest.already_tracked_symbols)) > manifest.capacity_symbols:
+            raise ValueError("V5_SHADOW_REPLAY_COMBINED_SYMBOL_CAPACITY_INVALID")
         decisions = {row.decision_id: row for row in decision_batch.records}
         self._paths: dict[str, _Path] = {}
         self._sample_rows: dict[str, ShadowSampleRow] = {}
