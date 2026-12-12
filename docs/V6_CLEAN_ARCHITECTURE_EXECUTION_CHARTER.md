@@ -111,6 +111,8 @@ Only after all research stages pass, design explicit human authorization, expiry
 - No model is accepted without independent unseen evaluation and forward paper probation.
 - No live order capability in research milestones.
 - Every change must map to a requirement, milestone, acceptance test, and owner.
+- Existing branches are reference material only. Reuse is forbidden until the exact source component passes the documented source-reuse admission review; unreviewed code and files are excluded by default.
+- No scope or architecture deviation is allowed without a written evidence-based change proposal and explicit user approval. The progress ledger controls the single next task.
 - Remove unused code only after dependency and runtime references are checked.
 - Never weaken tests to make a milestone appear complete.
 
