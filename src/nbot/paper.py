@@ -72,6 +72,7 @@ class FundingEvent:
     funding_time_ms: int
     funding_rate: Decimal
     mark_price: Decimal
+    rate_type: str = "Regular"
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not self.symbol:
@@ -82,6 +83,8 @@ class FundingEvent:
             raise ValueError("funding_rate must be a finite Decimal")
         if not isinstance(self.mark_price, Decimal) or not self.mark_price.is_finite() or self.mark_price <= 0:
             raise ValueError("funding mark_price must be a positive finite Decimal")
+        if self.rate_type not in {"Regular", "Special"}:
+            raise ValueError("funding rate_type must be Regular or Special")
 
 
 @dataclass(frozen=True, slots=True)
