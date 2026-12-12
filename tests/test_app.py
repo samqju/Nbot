@@ -7,7 +7,7 @@ from nbot.app import V6Application
 from nbot.config import AppConfig, StorageConfig
 from nbot.evidence import EvidenceStore
 from nbot.market import BinanceFundingAdapter, BinancePublicMarketAdapter
-from nbot.paper import ExitReason, FundingEvidence, PaperExecutionPolicy
+from nbot.paper import ExitReason, FundingEvidence, PaperExecutionPolicy, PaperTradeRejected
 
 
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
@@ -333,5 +333,39 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
         ))
         assert app.market_stream.ready
         assert len(app.market_stream.active_symbols) == len(cycle.decisions.shortlist)
+    finally:
+        store.close()
+
+
+
+def test_paper_entry_uses_live_stream_quote_when_available(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-entry.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        assert app.activate_stream_shortlist(cycle)
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        app.ingest_market_stream_event({
+            "e": "bookTicker", "u": 777, "E": NOW_MS, "T": NOW_MS,
+            "s": selected.symbol, "b": "100.40", "B": "20",
+            "a": "100.50", "A": "20",
+        }, NOW_MS)
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+        assert trade.entry_bid == Decimal("100.40")
+        assert trade.entry_ask == Decimal("100.50")
+        assert trade.entry_time_ms == NOW_MS
+    finally:
+        store.close()
+
+
+def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_time(tmp_path, monkeypatch):
+    app, store, _ = make_app(tmp_path / "stale-entry.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        monkeypatch.setattr(app.market_adapter, "current_time_ms", lambda: NOW_MS + 120000)
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
+            app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
     finally:
         store.close()

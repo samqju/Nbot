@@ -353,8 +353,11 @@ class V6Application:
             raise ValueError("selected decision has no complete exchange rules and executable quote")
         if cycle.snapshot.exchange_time_ms is None:
             raise ValueError("snapshot has no trustworthy exchange time")
+        reference_time_ms = self.market_adapter.current_time_ms()
+        stream_quote = self.market_stream.quote_for(decision.symbol, reference_time_ms)
+        executable_quote = stream_quote or observation.quote
         return self.paper_engine(policy).open_trade(
-            decision, market_symbol, observation.quote, stop_price, cycle.snapshot.exchange_time_ms
+            decision, market_symbol, executable_quote, stop_price, reference_time_ms
         )
 
     def fetch_funding_evidence(self, symbol: str, start_time_ms: int, end_time_ms: int) -> FundingEvidence:
