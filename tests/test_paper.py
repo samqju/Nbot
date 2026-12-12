@@ -4,14 +4,15 @@ from decimal import Decimal
 
 import pytest
 
-from nbot.config import PaperConfig
+from nbot.config import PaperConfig, StorageConfig
+from nbot.evidence import EvidenceStore
 from nbot.context import Regime
 from nbot.decision import Decision
 from nbot.domain import DecisionStatus, Side, TradeStatus
 from nbot.market import BookQuote, MarketSymbol
 from nbot.paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine,
-    PaperExecutionPolicy, PaperSafeHoldError, PaperTradeRejected,
+    PaperExecutionPolicy, PaperRecoveryError, PaperSafeHoldError, PaperTradeRejected,
 )
 
 
@@ -360,3 +361,97 @@ def test_untriggered_stop_leaves_position_open_without_emitting_close():
     )
     assert unchanged.status == TradeStatus.OPEN
     assert len(book.events) == 1
+
+
+def test_paper_events_persist_before_state_and_restore_open_position(tmp_path):
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "paper.sqlite3"
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        original = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
+        opened = original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        assert len(list(store.iter_records())) == 1
+        restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not restored.safe_hold
+        assert restored.open_trades[0].trade_id == opened.trade_id
+        assert restored.equity == Decimal("10000")
+        assert restored.open_trades[0].planned_stop_risk == opened.planned_stop_risk
+
+
+def test_closed_paper_trade_replay_restores_equity_and_history(tmp_path):
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "paper.sqlite3"
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        original = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
+        opened = original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        exit_time = NOW_MS + 60000
+        closed = original.close_trade(
+            opened.trade_id, quote(bid="102", ask="102.1", time_ms=exit_time - 1000),
+            exit_time, funding(end=exit_time), ExitReason.TIME,
+        )
+        restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not restored.safe_hold
+        assert restored.open_trades == ()
+        assert restored.trades[0].status == TradeStatus.CLOSED
+        assert restored.equity == Decimal("10000") + closed.net_pnl
+        assert len(restored.events) == 2
+
+
+def test_open_position_with_changed_execution_policy_restores_to_safe_hold(tmp_path):
+    config = PaperConfig()
+    original_policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "policy-v1"
+    )
+    changed_policy = PaperExecutionPolicy(
+        Decimal("0.0006"), Decimal("0.0002"), 30000, "policy-v1"
+    )
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "paper.sqlite3"))) as store:
+        original = PaperEngine(config, original_policy, CONFIG_DIGEST, event_sink=store.append)
+        original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        restored = PaperEngine.restore_from_store(config, changed_policy, CONFIG_DIGEST, store)
+        assert restored.safe_hold
+        with pytest.raises(PaperSafeHoldError):
+            restored.open_trade(
+                decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
+                Decimal("95"), NOW_MS,
+            )
+
+
+def test_failed_event_persistence_does_not_mutate_paper_book():
+    def fail(_record):
+        raise OSError("evidence database unavailable")
+
+    book = PaperEngine(
+        PaperConfig(),
+        PaperExecutionPolicy(Decimal("0.0005"), Decimal("0.0002"), 30000, "policy-v1"),
+        CONFIG_DIGEST,
+        event_sink=fail,
+    )
+    with pytest.raises(PaperSafeHoldError):
+        book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    assert book.trades == ()
+    assert book.safe_hold
+
+
+def test_paper_replay_rejects_close_event_without_open_event(tmp_path):
+    from nbot.domain import RecordEnvelope
+
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "paper.sqlite3"))) as store:
+        malformed = RecordEnvelope(
+            "orphan-close", "paper.trade.closed", 1,
+            datetime.fromtimestamp(NOW_MS / 1000, timezone.utc),
+            {"status": "CLOSED"},
+            CONFIG_DIGEST,
+        )
+        store.append(malformed)
+        with pytest.raises(PaperRecoveryError):
+            PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
