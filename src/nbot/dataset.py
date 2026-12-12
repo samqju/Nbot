@@ -179,12 +179,15 @@ class OutcomeRecord:
                 raise DatasetContractError("IMMATURE and EXCLUDED outcomes require reason codes")
 
     @classmethod
-    def identity(cls, trade_id: str, status: OutcomeStatus, label_rule_version: str) -> str:
+    def identity(
+        cls, trade_id: str, status: OutcomeStatus, label_rule_version: str, source_digest: str
+    ) -> str:
         _require_text(trade_id, "trade_id")
         _require_text(label_rule_version, "label_rule_version")
+        _require_digest(source_digest, "source_digest")
         if not isinstance(status, OutcomeStatus):
             raise DatasetContractError("status must be an OutcomeStatus")
-        return stable_id("v6-outcome", trade_id, status.value, label_rule_version)
+        return stable_id("v6-outcome", trade_id, status.value, label_rule_version, source_digest)
 
     def to_record_envelope(self) -> RecordEnvelope:
         record_type = {

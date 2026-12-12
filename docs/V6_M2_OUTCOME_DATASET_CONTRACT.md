@@ -31,6 +31,8 @@ Counterfactual analysis of rejected or non-entered opportunities is a separate f
 
 ## 3. Outcome maturity contract
 
+An outcome's observed_at_ms is the timestamp of the latest source event used to classify it, not the wall-clock time of a later dataset build. A MATURE outcome uses the verified exit time as both its maturity time and source-observed time. IMMATURE and EXCLUDED outcomes use the latest relevant lifecycle/source event time.
+
 An actual paper trade is MATURE only when every condition below is true:
 
 - A unique, valid `paper.trade.opened` event exists.

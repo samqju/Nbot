@@ -14,7 +14,7 @@ SOURCE_IDS = ("decision-1", "paper-close-1", "paper-open-1", "snapshot-1")
 
 def mature_outcome(**overrides):
     values = dict(
-        outcome_id=OutcomeRecord.identity("trade-1", OutcomeStatus.MATURE, "realized-after-cost-v1"),
+        outcome_id=OutcomeRecord.identity("trade-1", OutcomeStatus.MATURE, "realized-after-cost-v1", DIGEST),
         trade_id="trade-1",
         decision_id="decision-1",
         status=OutcomeStatus.MATURE,
@@ -50,7 +50,7 @@ def test_mature_outcome_requires_complete_after_cost_labels_and_lineage():
 ])
 def test_non_mature_outcomes_cannot_carry_training_labels(status, reason):
     outcome = OutcomeRecord(
-        outcome_id=OutcomeRecord.identity("trade-2", status, "realized-after-cost-v1"),
+        outcome_id=OutcomeRecord.identity("trade-2", status, "realized-after-cost-v1", DIGEST),
         trade_id="trade-2", decision_id="decision-2", status=status,
         observed_at_ms=2000, matured_at_ms=None,
         net_pnl_usdt=None, net_return_fraction=None, net_r_multiple=None,
@@ -76,7 +76,7 @@ def test_mature_outcome_rejects_maturity_after_build_cutoff():
 def test_non_mature_outcome_requires_reason_and_no_labels():
     with pytest.raises(DatasetContractError, match="require reason codes"):
         OutcomeRecord(
-            outcome_id=OutcomeRecord.identity("trade-3", OutcomeStatus.EXCLUDED, "v1"),
+            outcome_id=OutcomeRecord.identity("trade-3", OutcomeStatus.EXCLUDED, "v1", DIGEST),
             trade_id="trade-3", decision_id="decision-3", status=OutcomeStatus.EXCLUDED,
             observed_at_ms=2000, matured_at_ms=None, net_pnl_usdt=None,
             net_return_fraction=None, net_r_multiple=None, profitable_after_costs=None,
@@ -207,3 +207,10 @@ def test_dataset_manifest_requires_source_lineage_and_sorted_policy_digests():
         DatasetManifest.build(**manifest_values(source_record_ids=()))
     with pytest.raises(DatasetContractError, match="sorted and unique"):
         DatasetManifest.build(**manifest_values(execution_policy_digests=("b" * 64, DIGEST)))
+
+
+
+def test_outcome_identity_changes_when_source_evidence_changes():
+    first = OutcomeRecord.identity("trade-9", OutcomeStatus.MATURE, "label-v1", DIGEST)
+    second = OutcomeRecord.identity("trade-9", OutcomeStatus.MATURE, "label-v1", "b" * 64)
+    assert first != second
