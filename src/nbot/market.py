@@ -533,7 +533,7 @@ class BinanceFundingAdapter:
         records: dict[int, FundingRateRecord] = {}
         while cursor <= end_time_ms:
             query = urlencode({
-                "symbol": symbol, "startTime": cursor, "endTime": end_time_ms, "limit": 1000,
+                "symbol": symbol, "startTime": cursor, "endTime": end_time_ms, "limit": 200,
             })
             payload = self._get(f"/fapi/v1/fundingRate?{query}")
             pages.append(payload)
@@ -541,7 +541,7 @@ class BinanceFundingAdapter:
                 raise MarketDataError("funding history response is not an array")
             if not payload:
                 break
-            if len(payload) > 1000:
+            if len(payload) > 200:
                 raise MarketDataError("funding history page exceeds requested limit")
             page_records: list[FundingRateRecord] = []
             for row in payload:
@@ -564,7 +564,7 @@ class BinanceFundingAdapter:
                     raise MarketDataError("funding history contains a duplicate funding timestamp")
                 records[funding_time] = record
                 page_records.append(record)
-            if len(payload) < 1000:
+            if len(payload) < 200:
                 break
             last_time = page_records[-1].funding_time_ms
             if last_time >= end_time_ms:
