@@ -107,12 +107,16 @@ class StructureEvidence:
             raise StructureError("features must be a mapping")
         object.__setattr__(self, "features", MappingProxyType(dict(self.features)))
 
-    def to_record_envelope(self, config_digest: str) -> RecordEnvelope:
-        record_id = stable_id(
+    @property
+    def record_id(self) -> str:
+        return stable_id(
             "v6-structure-evidence", self.symbol, str(self.decision_time_ms),
             self.source_digest, self.policy_version,
         )
+
+    def to_record_envelope(self, config_digest: str) -> RecordEnvelope:
         return RecordEnvelope(
+            record_id=self.record_id,
             record_id=record_id,
             record_type="market.structure",
             schema_version=1,
