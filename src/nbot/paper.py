@@ -222,6 +222,74 @@ class PaperTrade:
         )
 
 
+    @classmethod
+    def from_record_envelope(cls, record: RecordEnvelope) -> "PaperTrade":
+        payload = record.payload
+        status = TradeStatus(payload["status"])
+        expected = {
+            "paper.trade.opened": TradeStatus.OPEN,
+            "paper.trade.closed": TradeStatus.CLOSED,
+            "paper.trade.unresolved": TradeStatus.UNRESOLVED,
+        }.get(record.record_type)
+        if expected is None or status != expected or record.config_digest is None:
+            raise PaperRecoveryError("paper event type, status, or config digest is invalid")
+
+        def dec(name: str, optional: bool = False):
+            value = payload.get(name)
+            if value is None and optional:
+                return None
+            try:
+                result = Decimal(value)
+            except Exception as exc:
+                raise PaperRecoveryError(f"invalid paper decimal field: {name}") from exc
+            if not result.is_finite():
+                raise PaperRecoveryError(f"non-finite paper decimal field: {name}")
+            return result
+
+        def integer(name: str, optional: bool = False):
+            value = payload.get(name)
+            if value is None and optional:
+                return None
+            if type(value) is not int or value < 0:
+                raise PaperRecoveryError(f"invalid paper integer field: {name}")
+            return value
+
+        try:
+            return cls(
+                trade_id=payload["trade_id"], decision_id=payload["decision_id"],
+                scan_id=payload["scan_id"], context_id=payload["context_id"],
+                decision_source_digest=payload["decision_source_digest"],
+                symbol=payload["symbol"], side=Side(payload["side"]), status=status,
+                quantity=dec("quantity"), entry_bid=dec("entry_bid"), entry_ask=dec("entry_ask"),
+                entry_bid_quantity=dec("entry_bid_quantity"), entry_ask_quantity=dec("entry_ask_quantity"),
+                entry_price=dec("entry_price"), stop_price=dec("stop_price"),
+                price_tick_size=dec("price_tick_size"),
+                market_quantity_step_size=dec("market_quantity_step_size"),
+                market_minimum_quantity=dec("market_minimum_quantity"),
+                taker_fee_fraction=dec("taker_fee_fraction"),
+                adverse_slippage_fraction=dec("adverse_slippage_fraction"),
+                execution_policy_digest=payload["execution_policy_digest"],
+                gross_notional=dec("gross_notional"), planned_stop_risk=dec("planned_stop_risk"),
+                entry_fee=dec("entry_fee"), entry_time_ms=integer("entry_time_ms"),
+                entry_quote_time_ms=integer("entry_quote_time_ms"),
+                policy_version=payload["execution_policy_version"], config_digest=record.config_digest,
+                exit_price=dec("exit_price", True), exit_time_ms=integer("exit_time_ms", True),
+                exit_quote_time_ms=integer("exit_quote_time_ms", True),
+                exit_bid=dec("exit_bid", True), exit_ask=dec("exit_ask", True),
+                exit_bid_quantity=dec("exit_bid_quantity", True),
+                exit_ask_quantity=dec("exit_ask_quantity", True),
+                exit_fee=dec("exit_fee", True), gross_pnl=dec("gross_pnl", True),
+                funding_cost=dec("funding_cost", True), net_pnl=dec("net_pnl", True),
+                exit_reason=ExitReason(payload["exit_reason"]) if payload.get("exit_reason") else None,
+                funding_source=payload.get("funding_source"),
+                funding_source_digest=payload.get("funding_source_digest"),
+                unresolved_reason=payload.get("unresolved_reason"),
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            if isinstance(exc, PaperRecoveryError):
+                raise
+            raise PaperRecoveryError("paper event has invalid or missing fields") from exc
+
 def _round_to_tick(value: Decimal, tick: Decimal, rounding: str) -> Decimal:
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
