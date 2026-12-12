@@ -31,7 +31,7 @@ def symbol(name):
 
 def ticker(name, change):
     return {
-        "symbol": name, "lastPrice": "100.25", "quoteVolume": "123456.78",
+        "symbol": name, "lastPrice": "100.25", "highPrice": "105.00", "lowPrice": "95.00", "quoteVolume": "123456.78",
         "priceChangePercent": change, "closeTime": NOW_MS - 1000,
     }
 

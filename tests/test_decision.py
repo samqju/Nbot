@@ -38,7 +38,7 @@ def book_ticker(name):
 
 def ticker(name, change, volume="100000"):
     return {
-        "symbol": name, "lastPrice": "100.25", "quoteVolume": volume,
+        "symbol": name, "lastPrice": "100.25", "highPrice": "105.00", "lowPrice": "95.00", "quoteVolume": volume,
         "priceChangePercent": change, "closeTime": NOW_MS - 1000,
     }
 

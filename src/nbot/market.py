@@ -64,6 +64,8 @@ class Ticker24h:
     quote_volume: Decimal
     price_change_percent: Decimal
     close_time_ms: int
+    high_price: Decimal | None = None
+    low_price: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -455,7 +457,23 @@ class BinancePublicMarketAdapter:
                         quote_volume=_as_decimal(row.get("quoteVolume"), f"{item.symbol}.quoteVolume"),
                         price_change_percent=_as_decimal(row.get("priceChangePercent"), f"{item.symbol}.priceChangePercent"),
                         close_time_ms=_as_int(row.get("closeTime"), f"{item.symbol}.closeTime"),
+                        high_price=(
+                            _as_decimal(row.get("highPrice"), f"{item.symbol}.highPrice", positive=True)
+                            if row.get("highPrice") is not None else None
+                        ),
+                        low_price=(
+                            _as_decimal(row.get("lowPrice"), f"{item.symbol}.lowPrice", positive=True)
+                            if row.get("lowPrice") is not None else None
+                        ),
                     )
+                    if (ticker.high_price is None) != (ticker.low_price is None):
+                        raise MarketDataError(f"{item.symbol}.24h high/low range is incomplete")
+                    if ticker.high_price is not None and (
+                        ticker.high_price < ticker.low_price
+                        or ticker.last_price < ticker.low_price
+                        or ticker.last_price > ticker.high_price
+                    ):
+                        raise MarketDataError(f"{item.symbol}.24h high/low range is inconsistent")
                     if ticker.quote_volume < 0:
                         raise MarketDataError(f"{item.symbol}.quoteVolume cannot be negative")
                     age_ms = exchange_time_ms - ticker.close_time_ms

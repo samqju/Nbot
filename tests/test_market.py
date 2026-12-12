@@ -39,7 +39,7 @@ def book_ticker(name, **overrides):
 
 def ticker(name, **overrides):
     row = {
-        "symbol": name, "lastPrice": "100.25", "quoteVolume": "123456.78",
+        "symbol": name, "lastPrice": "100.25", "highPrice": "105.00", "lowPrice": "95.00", "quoteVolume": "123456.78",
         "priceChangePercent": "1.25", "closeTime": NOW_MS - 1000,
     }
     row.update(overrides)
@@ -329,3 +329,20 @@ def test_public_transport_still_rejects_private_order_endpoints():
     transport = UrllibJsonTransport(7)
     with pytest.raises(MarketDataError, match="allowlist"):
         transport.get_json("/fapi/v1/order?symbol=BTCUSDT")
+
+
+def test_ticker_24h_range_is_parsed_and_validated():
+    market = adapter(FakeTransport(tickers=[ticker("BTCUSDT")]))
+    snapshot = market.fetch_market_snapshot()
+    observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
+    assert observation.ticker.high_price == Decimal("105.00")
+    assert observation.ticker.low_price == Decimal("95.00")
+
+
+def test_inconsistent_ticker_24h_range_is_invalid():
+    row = ticker("BTCUSDT", highPrice="99", lowPrice="101")
+    market = adapter(FakeTransport(tickers=[row]))
+    snapshot = market.fetch_market_snapshot()
+    observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
+    assert observation.status.value == "INVALID"
+    assert observation.reason_code == "TICKER_INVALID"
