@@ -5,6 +5,7 @@ from nbot.config import StorageConfig
 from nbot.dataset_builder import DatasetBuilder
 from nbot.domain import DecisionStatus
 from nbot.evidence import EvidenceStore
+from nbot.domain import RecordEnvelope
 
 from test_outcomes import NOW_MS, CONFIG_DIGEST, append_sources, decision, make_trade
 

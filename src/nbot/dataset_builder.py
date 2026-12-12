@@ -187,8 +187,6 @@ class DatasetBuilder:
             population_source_ids.update(outcome.source_record_ids)
             if outcome.status == OutcomeStatus.IMMATURE:
                 immature_ids.add(outcome.trade_id)
-                for reason in outcome.reason_codes:
-                    exclusion_reasons[reason] += 1
             elif outcome.status == OutcomeStatus.EXCLUDED:
                 excluded_ids.add(outcome.trade_id)
                 for reason in outcome.reason_codes:
