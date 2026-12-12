@@ -79,6 +79,7 @@ class DatasetBuilder:
     POPULATION_DEFINITION = "actual-paper-trades-only-v1"
     MATURITY_RULE_VERSION = "closed-funded-trade-v1"
     FEATURE_SCHEMA_ID = "decision-context-v1"
+    STRUCTURE_FEATURE_SCHEMA_ID = "decision-structure-v1"
 
     def __init__(
         self,
@@ -282,6 +283,9 @@ class DatasetBuilder:
              )),
             None,
         )
+        structure_record = next(
+            (item for item in linked if item.record_type == "market.structure"), None
+        )
         close_record = next(
             (item for item in linked if item.record_type == "paper.trade.closed"), None
         )
@@ -341,6 +345,52 @@ class DatasetBuilder:
             "decision_book_imbalance": imbalance,
             "decision_quote_age_ms": decision_time - quote_time_ms,
         }
+        structure_feature_time_ms = 0
+        if self._feature_schema_id == self.STRUCTURE_FEATURE_SCHEMA_ID:
+            if structure_record is None:
+                raise DatasetBuildError("DATASET_STRUCTURE_SOURCE_MISSING")
+            structure = structure_record.payload
+            structure_source_ids = structure.get("source_record_ids", [])
+            if (
+                structure.get("symbol") != trade.symbol
+                or structure.get("status") != "COMPLETE"
+                or structure.get("decision_time_ms") != decision_time
+                or structure.get("received_at_ms", decision_time + 1) > decision_time
+                or structure.get("as_of_ms", decision_time + 1) > decision_time
+                or not isinstance(structure_source_ids, list)
+                or structure_source_ids != sorted(set(structure_source_ids))
+                or not set(structure_source_ids).issubset(set(outcome.source_record_ids))
+            ):
+                raise DatasetBuildError("DATASET_STRUCTURE_SOURCE_INVALID")
+            structure_features = structure.get("features")
+            if not isinstance(structure_features, Mapping):
+                raise DatasetBuildError("DATASET_STRUCTURE_FEATURES_MISSING")
+            numeric_feature_names = {
+                "atr", "atr_pct", "last_swing_high", "last_swing_low",
+                "volume_ratio", "support_distance_atr", "resistance_distance_atr",
+            }
+            count_feature_names = {"swing_high_count", "swing_low_count"}
+            for key, value in structure_features.items():
+                base_name = key.rsplit("_", 1)[0] if "_" in key else key
+                if base_name in numeric_feature_names:
+                    features[key] = _decimal(value, key, optional=True)
+                elif base_name in count_feature_names:
+                    if value is not None and type(value) is not int:
+                        raise DatasetBuildError(f"DATASET_STRUCTURE_COUNT_INVALID_{key.upper()}")
+                    features[key] = value
+                else:
+                    if isinstance(value, float):
+                        raise DatasetBuildError(f"DATASET_STRUCTURE_FLOAT_INVALID_{key.upper()}")
+                    features[key] = value
+            features["structure_long_score"] = _decimal(structure.get("long_score"), "structure_long_score")
+            features["structure_short_score"] = _decimal(structure.get("short_score"), "structure_short_score")
+            features["structure_deep_confirmation_status"] = structure.get("deep_confirmation_status")
+            features["structure_policy_version"] = structure.get("policy_version")
+            features["structure_status"] = structure.get("status")
+            structure_feature_time_ms = max(
+                int(structure.get("as_of_ms", 0)),
+                int(structure.get("received_at_ms", 0)),
+            )
         try:
             btc_regime = Regime(context.get("btc_regime"))
             broad_regime = Regime(context.get("broad_market_regime"))
@@ -348,13 +398,12 @@ class DatasetBuilder:
         except ValueError as exc:
             raise DatasetBuildError("DATASET_REGIME_OR_SIDE_INVALID") from exc
         feature_as_of_ms = max(
-            decision_time,
-            _record_time_ms(decision_record),
             _record_time_ms(snapshot_record),
             _record_time_ms(context_record),
             int(snapshot.get("exchange_time_ms", 0)),
             quote_time_ms,
             int(ticker.get("close_time_ms", 0)),
+            structure_feature_time_ms,
         )
         if feature_as_of_ms > decision_time:
             raise DatasetBuildError("DATASET_FEATURE_AFTER_DECISION")
