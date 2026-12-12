@@ -342,7 +342,7 @@ def test_ticker_24h_range_is_parsed_and_validated():
 def test_inconsistent_ticker_24h_range_is_invalid():
     row = ticker("BTCUSDT", highPrice="99", lowPrice="101")
     market = adapter(FakeTransport(tickers=[row]))
-    snapshot = market.fetch_market_snapshot()
+    snapshot = market.capture_snapshot()
     observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
     assert observation.status.value == "INVALID"
     assert observation.reason_code == "TICKER_INVALID"
