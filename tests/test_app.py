@@ -55,6 +55,10 @@ class FakeTransport:
             {"symbol": "ETHUSDT", "fundingRate": "0.001", "fundingTime": NOW_MS + 30000,
              "markPrice": "100", "rateType": "Regular"},
         ]
+        self.aggregate_trade_rows = [
+            {"a": 100, "p": "100", "q": "0.5", "f": 1000, "l": 1000, "T": NOW_MS - 30000, "m": False},
+            {"a": 101, "p": "100.1", "q": "0.7", "f": 1001, "l": 1001, "T": NOW_MS - 20000, "m": True},
+        ]
 
     def get_json(self, path):
         self.calls.append(path)
@@ -67,6 +71,15 @@ class FakeTransport:
                 row for row in self.funding_rows
                 if row["symbol"] == symbol_name and start <= row["fundingTime"] <= end
             ]
+        if path.startswith("/fapi/v1/aggTrades?"):
+            query = parse_qs(urlparse(path).query)
+            rows = self.aggregate_trade_rows
+            if "fromId" in query:
+                start_id = int(query["fromId"][0])
+                return [row for row in rows if row["a"] >= start_id]
+            start = int(query["startTime"][0])
+            end = int(query["endTime"][0])
+            return [row for row in rows if start <= row["T"] <= end]
         if path.startswith("/fapi/v1/klines?"):
             query = parse_qs(urlparse(path).query)
             symbol_name = query["symbol"][0]
