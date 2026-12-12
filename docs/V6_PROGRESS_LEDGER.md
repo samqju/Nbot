@@ -2,11 +2,11 @@
 
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
-**Last verified plan commit:** `2f5190f33b0bc83fbc2ab20c24a223cccee82576`
+**Last verified commit:** `113462ad96dcca687b91b9e3a0297e140d93488d`
 
 ## Current position
 
-**M0 — PASS. Design and scope are frozen. Runtime implementation has not started.**
+**M0 — PASS. M1 — IN PROGRESS (foundation step 1).**
 
 The branch is intentionally a documentation-only clean foundation. Its current scope is the three governing documents:
 - `V6_CLEAN_ARCHITECTURE_EXECUTION_CHARTER.md`
@@ -35,7 +35,7 @@ This is an architectural decision, not a claim that every file in every branch h
 | Milestone | Status | Evidence / remaining work |
 |---|---|---|
 | M0 — Design and scope freeze | PASS | Governing documents agree on architecture, package ownership, canonical contracts, typed configuration, simulation-only risk/fill policy, public-data-only boundary, M1 test matrix, mandatory source-reuse admission review, and explicit approval for any scope/architecture change. Unreviewed source code is excluded by default. |
-| M1 — Observation-to-paper | NOT STARTED | Build the first complete public-data → coverage → two-sided decision → evidence → conservative paper path. |
+| M1 — Observation-to-paper | IN PROGRESS | Foundation step 1 has been added: minimal installable package, strict typed configuration, canonical status/record contracts, stable IDs, UTC helpers, and focused contract tests. The first public-data-to-paper vertical slice is not yet implemented. |
 | M2 — Evidence-to-dataset | NOT STARTED | Mature outcomes, point-in-time features, exclusions, immutable dataset manifests. |
 | M3 — Candidate generation/evaluation | NOT STARTED | Baseline, reproducible candidates, purged chronological evaluation. |
 | M4 — Forward paper probation | NOT STARTED | Prospective, separate paper books and explicit review. |
@@ -52,10 +52,14 @@ This is an architectural decision, not a claim that every file in every branch h
 - Checked the governing documents for prohibited historical labels and compatibility wording; no matches.
 - Confirmed the branch still contains only the four V6 governing documents; no historical runtime files or code were copied.
 - M0 is a design gate: no application code or runtime tests are claimed or required for its PASS.
+- M1 source audit: no code, feature, package, dependency, or architecture was copied from another branch. The foundation was authored from the frozen V6 contracts. The exact V6 source-reuse admission rule remains mandatory for any later candidate.
+- Added `pyproject.toml`, the `src/nbot` foundation modules (`config`, `domain`, `identity`, `clock`), and focused tests under `tests/`.
+- Inspected the resulting branch tree: only the planned package foundation and its tests were added; no scanner, strategy, model, dashboard, deployment service, exchange credential handling, or order client is present.
+- Tests are authored but have not yet been executed. No passing test count is claimed; this environment returned no GitHub Actions runs for the M1 commit.
 
 ## Non-negotiable next action
 
-**M1, step 1:** add only the minimal Python package foundation: typed configuration and validation, canonical record/status contracts, stable ID and UTC time helpers, and focused contract tests. Do not add a scanner, strategy, model, dashboard, deployment service, exchange credentials, or live-order client in this first change.
+**M1, step 1 continuation:** execute the focused contract suite (`python -m pip install -e '.[test]'` then `python -m pytest -q`), fix any failures, and record the exact results. Do not begin market transport, scanning, strategies, models, dashboards, deployment services, exchange credentials, or live-order code until this foundation is verified.
 
 ## Session handoff
 
