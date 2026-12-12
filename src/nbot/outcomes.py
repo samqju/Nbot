@@ -130,7 +130,7 @@ class OutcomeProjector:
                 continue
 
             linked, link_reasons = self._linked_decision_sources(
-                opened, decisions, snapshots, contexts,
+                opened, decisions, snapshots, contexts, by_id,
             )
             quote_sources, quote_reasons = self._quote_source_records(
                 opened, records, include_exit=False,
@@ -319,7 +319,7 @@ class OutcomeProjector:
             selected.append(matches[0][2])
         return selected, reasons
 
-    def _linked_decision_sources(self, trade, decisions, snapshots, contexts):
+    def _linked_decision_sources(self, trade, decisions, snapshots, contexts, by_id):
         linked = []
         reasons = []
         decision = decisions.get(trade.decision_id)
@@ -392,6 +392,107 @@ class OutcomeProjector:
             or observation["ticker"].get("close_time_ms", decision_time + 1) > decision_time
         ):
             reasons.append("DECISION_MARKET_OBSERVATION_INVALID")
+
+        structure_id = decision_payload.get("structure_evidence_id")
+        decision_source_ids = decision_payload.get("source_record_ids", [])
+        if structure_id is None:
+            if decision_source_ids:
+                reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
+        else:
+            if (
+                not isinstance(decision_source_ids, list)
+                or any(not isinstance(item, str) or not item for item in decision_source_ids)
+                or decision_source_ids != sorted(set(decision_source_ids))
+            ):
+                reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
+            else:
+                structure_record = by_id.get(structure_id)
+                snapshot_id = snapshot.record_id
+                context_id = context.record_id
+                if structure_record is None or structure_record.record_type != "market.structure":
+                    reasons.append("STRUCTURE_EVIDENCE_RECORD_MISSING")
+                else:
+                    structure_payload = structure_record.payload
+                    candle_ids = structure_payload.get("source_record_ids", [])
+                    if (
+                        not isinstance(candle_ids, list)
+                        or any(not isinstance(item, str) or not item for item in candle_ids)
+                        or candle_ids != sorted(set(candle_ids))
+                    ):
+                        reasons.append("STRUCTURE_CANDLE_LINEAGE_INVALID")
+                        candle_ids = []
+                    expected_ids = sorted({snapshot_id, context_id, structure_id, *candle_ids})
+                    if decision_source_ids != expected_ids:
+                        reasons.append("DECISION_SOURCE_LINEAGE_MISMATCH")
+                    candle_records = []
+                    interval_digests = {}
+                    for candle_id in candle_ids:
+                        candle_record = by_id.get(candle_id)
+                        if candle_record is None or candle_record.record_type != "market.candles":
+                            reasons.append("STRUCTURE_CANDLE_SOURCE_MISSING")
+                            continue
+                        candle_payload = candle_record.payload
+                        interval = candle_payload.get("interval")
+                        if (
+                            candle_payload.get("symbol") != trade.symbol
+                            or candle_payload.get("status") != "COMPLETE"
+                            or candle_payload.get("as_of_ms", decision_time + 1) > snapshot_payload.get("exchange_time_ms", -1)
+                            or _record_time_ms(candle_record) > decision_time
+                            or not isinstance(interval, str)
+                            or interval in interval_digests
+                            or not isinstance(candle_payload.get("source_digest"), str)
+                        ):
+                            reasons.append("STRUCTURE_CANDLE_NOT_POINT_IN_TIME_COMPLETE")
+                            continue
+                        candles = candle_payload.get("candles", [])
+                        if not isinstance(candles, list) or any(
+                            not isinstance(item, Mapping)
+                            or item.get("close_time_ms", decision_time + 1) >= candle_payload.get("as_of_ms", -1)
+                            or item.get("close_time_ms", decision_time + 1) >= decision_time
+                            for item in candles
+                        ):
+                            reasons.append("STRUCTURE_CANDLE_FINALITY_INVALID")
+                            continue
+                        interval_digests[interval] = candle_payload["source_digest"]
+                        candle_records.append(candle_record)
+                    if structure_record not in linked:
+                        linked.append(structure_record)
+                    linked.extend(item for item in candle_records if item not in linked)
+                    if (
+                        structure_payload.get("symbol") != trade.symbol
+                        or structure_payload.get("status") != "COMPLETE"
+                        or structure_payload.get("decision_time_ms") != decision_time
+                        or structure_payload.get("as_of_ms", decision_time + 1) > snapshot_payload.get("exchange_time_ms", -1)
+                        or structure_payload.get("received_at_ms", decision_time + 1) > decision_time
+                        or _record_time_ms(structure_record) > decision_time
+                    ):
+                        reasons.append("STRUCTURE_EVIDENCE_NOT_POINT_IN_TIME_COMPLETE")
+                    expected_structure_digest = _digest({
+                        "symbol": trade.symbol,
+                        "decision_time_ms": structure_payload.get("decision_time_ms"),
+                        "policy_version": structure_payload.get("policy_version"),
+                        "snapshot_digests": dict(sorted(interval_digests.items())),
+                        "source_record_ids": candle_ids,
+                        "features": structure_payload.get("features"),
+                        "long_score": structure_payload.get("long_score"),
+                        "short_score": structure_payload.get("short_score"),
+                    })
+                    if expected_structure_digest != structure_payload.get("source_digest"):
+                        reasons.append("STRUCTURE_EVIDENCE_DIGEST_MISMATCH")
+                    expected_decision_digest = _digest({
+                        "snapshot_source_digest": snapshot_payload.get("source_digest"),
+                        "context_source_digest": context_payload.get("source_digest"),
+                        "structure_source_digest": structure_payload.get("source_digest"),
+                        "source_record_ids": decision_source_ids,
+                        "decision_policy_version": decision_payload.get("policy_version"),
+                    })
+                    if expected_decision_digest != decision_payload.get("source_digest"):
+                        reasons.append("DECISION_SOURCE_DIGEST_MISMATCH")
+            if any(
+                source_id not in by_id or by_id[source_id].config_digest != trade.config_digest
+                for source_id in decision_source_ids if isinstance(source_id, str)
+            ):
+                reasons.append("SOURCE_CONFIG_DIGEST_MISMATCH")
         if trade.entry_time_ms < decision_time:
             reasons.append("PAPER_ENTRY_PRECEDES_DECISION")
         return linked, reasons
