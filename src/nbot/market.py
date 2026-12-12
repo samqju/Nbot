@@ -14,7 +14,7 @@ from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .clock import utc_now
+from .clock import as_utc, utc_now
 from .config import MarketConfig
 from .domain import DataStatus
 from .identity import stable_id
@@ -195,13 +195,16 @@ class BinancePublicMarketAdapter:
                 raise MarketDataError(f"exchange information contains duplicate symbol {symbol}")
             seen.add(symbol)
             reason = None
-            if row.get("contractType") != "PERPETUAL":
+            for required_field in ("contractType", "quoteAsset", "marginAsset", "status"):
+                if not isinstance(row.get(required_field), str) or not row[required_field]:
+                    raise MarketDataError(f"exchange metadata for {symbol} has invalid {required_field}")
+            if row["contractType"] != "PERPETUAL":
                 reason = "NOT_PERPETUAL"
-            elif row.get("quoteAsset") != self._config.quote_asset:
+            elif row["quoteAsset"] != self._config.quote_asset:
                 reason = "WRONG_QUOTE_ASSET"
-            elif row.get("marginAsset") != self._config.quote_asset:
+            elif row["marginAsset"] != self._config.quote_asset:
                 reason = "WRONG_MARGIN_ASSET"
-            elif row.get("status") != "TRADING":
+            elif row["status"] != "TRADING":
                 reason = "NOT_TRADING"
             if reason:
                 excluded.append(ExcludedSymbol(symbol, reason))
@@ -226,7 +229,7 @@ class BinancePublicMarketAdapter:
         excluded: tuple[ExcludedSymbol, ...] = (),
         source_payloads: tuple[object, ...] = (),
     ) -> MarketSnapshot:
-        received_at = self._now_fn()
+        received_at = as_utc(self._now_fn())
         source_digest = _digest(source_payloads)
         symbols = tuple(SymbolObservation(item.symbol, DataStatus.UNAVAILABLE, None, "SNAPSHOT_FAILED") for item in eligible)
         coverage = CoverageReport(
@@ -304,6 +307,8 @@ class BinancePublicMarketAdapter:
                     price_change_percent=_as_decimal(row.get("priceChangePercent"), f"{item.symbol}.priceChangePercent"),
                     close_time_ms=_as_int(row.get("closeTime"), f"{item.symbol}.closeTime"),
                 )
+                if ticker.quote_volume < 0:
+                    raise MarketDataError(f"{item.symbol}.quoteVolume cannot be negative")
                 age_ms = exchange_time_ms - ticker.close_time_ms
                 if age_ms < -1000:
                     raise MarketDataError(f"{item.symbol}.closeTime is ahead of exchange time")
