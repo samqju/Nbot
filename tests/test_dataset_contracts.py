@@ -188,4 +188,4 @@ def test_dataset_manifest_requires_source_lineage_and_sorted_policy_digests():
     with pytest.raises(DatasetContractError, match="source_record_ids cannot be empty"):
         DatasetManifest.build(**manifest_values(source_record_ids=()))
     with pytest.raises(DatasetContractError, match="sorted and unique"):
-        DatasetManifest.build(**manifest_values(execution_policy_digests=(DIGEST, "b" * 64)))
+        DatasetManifest.build(**manifest_values(execution_policy_digests=("b" * 64, DIGEST)))
