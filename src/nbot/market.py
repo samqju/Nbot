@@ -558,12 +558,14 @@ class BinanceFundingAdapter:
                     mark_price=_as_decimal(row.get("markPrice"), "markPrice", positive=True),
                     rate_type=rate_type,
                 )
-                if not start_time_ms <= funding_time <= end_time_ms:
-                    raise MarketDataError("funding history returned an event outside requested coverage")
+                if not cursor <= funding_time <= end_time_ms:
+                    raise MarketDataError("funding history returned an event outside the current page coverage")
                 if funding_time in records:
                     raise MarketDataError("funding history contains a duplicate funding timestamp")
                 records[funding_time] = record
                 page_records.append(record)
+            if page_records != sorted(page_records, key=lambda item: item.funding_time_ms):
+                raise MarketDataError("funding history page is not in ascending time order")
             if len(payload) < 200:
                 break
             last_time = page_records[-1].funding_time_ms
