@@ -69,11 +69,11 @@ Before any reuse, the proposing change must record all of the following in the V
 2. The exact source branch, path, and commit being considered.
 3. The behavior and ownership of the source component, including its tests, dependencies, runtime assumptions, data contracts, and known limitations.
 4. Why a smaller new implementation or an already accepted V6 component is not sufficient.
-5. The minimum behavior to retain and the legacy behavior/files/dependencies to exclude.
+5. The minimum behavior to retain and every non-required source behavior/file/dependency to exclude.
 6. The V6-native contract and focused tests that will prove the adapted implementation.
 7. A final decision: ADAPT, REIMPLEMENT, or REJECT, with a short reason.
 
-No source component is admitted until this review is complete. A reused algorithm must be separated from its legacy wiring and rewritten to the V6 contract. Do not preserve legacy names, interfaces, configuration, persistence schemas, dependency trees, or compatibility shims unless a specific V6 requirement independently justifies them and the decision is explicitly approved in the design record. No bulk directory copies or branch merges are permitted as a shortcut.
+No source component is admitted until this review is complete. A reused algorithm must be isolated from unrelated source assumptions and implemented against V6 contracts. Do not retain source-specific names, interfaces, configuration, persistence schemas, or dependencies unless a specific V6 requirement independently justifies them and the decision is explicitly approved in the design record. No bulk directory copies or branch merges are permitted as a shortcut.
 
 A review of representative patterns is not a claim that every file in every branch has been audited. Before a specific component is reused, its exact source must be reviewed. Unreviewed material remains excluded by default.
 
