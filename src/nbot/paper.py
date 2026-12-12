@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 import hashlib
+from typing import Callable
 from enum import StrEnum
 
 from .config import PaperConfig
@@ -24,6 +25,10 @@ class PaperTradeRejected(PaperExecutionError):
 
 class PaperSafeHoldError(PaperExecutionError):
     """Paper book is held because an open position cannot be reconciled."""
+
+
+class PaperRecoveryError(PaperExecutionError):
+    """Persisted paper events cannot be replayed into a trustworthy book."""
 
 
 class ExitReason(StrEnum):
@@ -239,12 +244,14 @@ class PaperEngine:
         config: PaperConfig,
         policy: PaperExecutionPolicy,
         config_digest: str,
+        event_sink: Callable[[RecordEnvelope], object] | None = None,
     ) -> None:
         if not isinstance(config_digest, str) or not config_digest.strip():
             raise ValueError("validated application config digest is required")
         self._config = config
         self._policy = policy
         self._config_digest = config_digest
+        self._event_sink = event_sink
         self._equity = config.starting_equity_usdt
         self._trades: dict[str, PaperTrade] = {}
         self._events: list[RecordEnvelope] = []
@@ -272,6 +279,16 @@ class PaperEngine:
     @property
     def events(self) -> tuple[RecordEnvelope, ...]:
         return tuple(self._events)
+
+    def _emit(self, trade: PaperTrade, event_type: str, occurred_at_ms: int) -> None:
+        record = trade.to_record_envelope(event_type, occurred_at_ms)
+        if self._event_sink is not None:
+            try:
+                self._event_sink(record)
+            except Exception as exc:
+                self._safe_hold = True
+                raise PaperSafeHoldError("paper transition was not durably recorded; book held") from exc
+        self._events.append(record)
 
     def _active_risk(self) -> Decimal:
         return sum((item.planned_stop_risk for item in self.open_trades), Decimal("0"))
@@ -308,9 +325,9 @@ class PaperEngine:
             exit_time_ms=exit_time_ms,
             unresolved_reason=reason,
         )
+        self._emit(unresolved, "paper.trade.unresolved", exit_time_ms)
         self._trades[trade.trade_id] = unresolved
         self._safe_hold = True
-        self._events.append(unresolved.to_record_envelope("paper.trade.unresolved", exit_time_ms))
         return unresolved
 
     def open_trade(
@@ -452,8 +469,8 @@ class PaperEngine:
             policy_version=self._policy.version,
             config_digest=self._config_digest,
         )
+        self._emit(trade, "paper.trade.opened", reference_time_ms)
         self._trades[trade_id] = trade
-        self._events.append(trade.to_record_envelope("paper.trade.opened", reference_time_ms))
         return trade
 
     def close_trade(
@@ -536,9 +553,9 @@ class PaperEngine:
             funding_source=funding.source,
             funding_source_digest=funding.source_digest,
         )
+        self._emit(closed, "paper.trade.closed", exit_time_ms)
         self._trades[trade_id] = closed
         self._equity += net_pnl
-        self._events.append(closed.to_record_envelope("paper.trade.closed", exit_time_ms))
         return closed
 
     def evaluate_stop(
