@@ -622,7 +622,7 @@ class BinancePublicMarketAdapter:
                     last_id = _as_int(row.get("l"), "aggTrade.lastId")
                     trade_time = _as_int(row.get("T"), "aggTrade.time")
                     if trade_time > as_of_ms:
-                        continue
+                        raise MarketDataError("AGG_TRADE_AFTER_AS_OF_CUTOFF")
                     if start_time_ms is not None and trade_time < start_time_ms:
                         raise MarketDataError("AGG_TRADE_OUTSIDE_REQUESTED_INTERVAL")
                     if row.get("m") not in (True, False):
