@@ -854,14 +854,12 @@ class BinanceBookTickerStreamClient:
         connector=None,
         initial_backoff_seconds: float = 1.0,
         maximum_backoff_seconds: float = 30.0,
-        sleep_fn=asyncio.sleep,
     ) -> None:
         if initial_backoff_seconds <= 0 or maximum_backoff_seconds < initial_backoff_seconds:
             raise ValueError("stream reconnect backoff settings are invalid")
         self._connector = connector or self._default_connector
         self._initial_backoff = initial_backoff_seconds
         self._maximum_backoff = maximum_backoff_seconds
-        self._sleep_fn = sleep_fn
 
     @staticmethod
     def _default_connector(url: str, **kwargs):
