@@ -51,7 +51,10 @@ class MarketConfig:
     quote_asset: str = "USDT"
     request_timeout_seconds: int = 10
     max_retries: int = 3
-    candle_intervals: tuple[str, ...] = ("1m", "5m", "15m", "1h")
+    candle_intervals: tuple[str, ...] = ("1m", "5m", "15m", "1h", "4h")
+    full_structure_intervals: tuple[str, ...] = ("1h", "4h")
+    deep_structure_intervals: tuple[str, ...] = ("5m", "15m")
+    deep_candidate_limit: int = 100
     candle_history_limit: int = 100
     freshness_limit_seconds: int = 30
     max_active_stream_symbols: int = 20
@@ -64,9 +67,19 @@ class MarketConfig:
         _integer(self.max_retries, "max_retries", 0)
         _integer(self.candle_history_limit, "candle_history_limit", 2, 1500)
         _integer(self.max_active_stream_symbols, "max_active_stream_symbols", 1, 20)
-        if isinstance(self.candle_intervals, str) or not self.candle_intervals or any(not isinstance(x, str) or not x for x in self.candle_intervals):
-            raise ConfigurationError("candle_intervals must contain non-empty interval strings")
-        object.__setattr__(self, "candle_intervals", tuple(self.candle_intervals))
+        for name in ("candle_intervals", "full_structure_intervals", "deep_structure_intervals"):
+            value = getattr(self, name)
+            if isinstance(value, str) or not isinstance(value, tuple) or not value or any(not isinstance(x, str) or not x for x in value):
+                raise ConfigurationError(f"{name} must be a non-empty tuple of interval strings")
+            if len(set(value)) != len(value):
+                raise ConfigurationError(f"{name} must not contain duplicate intervals")
+        if not set(self.full_structure_intervals).issubset(self.candle_intervals):
+            raise ConfigurationError("full_structure_intervals must be enabled in candle_intervals")
+        if not set(self.deep_structure_intervals).issubset(self.candle_intervals):
+            raise ConfigurationError("deep_structure_intervals must be enabled in candle_intervals")
+        if set(self.full_structure_intervals) & set(self.deep_structure_intervals):
+            raise ConfigurationError("full and deep structure intervals must not overlap")
+        _integer(self.deep_candidate_limit, "deep_candidate_limit", 0, 1000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,13 +99,19 @@ class DecisionConfig:
     max_shortlist_symbols: int = 20
     minimum_quote_volume_usdt: Decimal = Decimal("0")
     tie_break_policy: str = "symbol_ascending"
-    scoring_policy_version: str = "baseline-v1"
+    minimum_structure_score: Decimal = Decimal("2")
+    minimum_directional_margin: Decimal = Decimal("0.5")
+    scoring_policy_version: str = "structure-evidence-v1"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "minimum_quote_volume_usdt", _decimal(self.minimum_quote_volume_usdt, "minimum_quote_volume_usdt"))
+        object.__setattr__(self, "minimum_structure_score", _decimal(self.minimum_structure_score, "minimum_structure_score"))
+        object.__setattr__(self, "minimum_directional_margin", _decimal(self.minimum_directional_margin, "minimum_directional_margin"))
         _integer(self.max_shortlist_symbols, "max_shortlist_symbols", 0, 20)
         if self.minimum_quote_volume_usdt < 0:
             raise ConfigurationError("minimum_quote_volume_usdt cannot be negative")
+        if self.minimum_structure_score < 0 or self.minimum_directional_margin < 0:
+            raise ConfigurationError("structure score thresholds cannot be negative")
         if self.tie_break_policy != "symbol_ascending":
             raise ConfigurationError("unsupported tie_break_policy")
         if not isinstance(self.scoring_policy_version, str) or not self.scoring_policy_version.strip():
