@@ -128,8 +128,16 @@ class UrllibJsonTransport:
         self._timeout_seconds = timeout_seconds
 
     def get_json(self, path: str) -> object:
-        if not path.startswith("/fapi/v1/"):
-            raise MarketDataError("only public USD-M market-data endpoints are allowed")
+        endpoint = path.partition("?")[0]
+        allowed_endpoints = {
+            "/fapi/v1/exchangeInfo",
+            "/fapi/v1/ticker/24hr",
+            "/fapi/v1/ticker/bookTicker",
+            "/fapi/v1/time",
+            "/fapi/v1/fundingRate",
+        }
+        if endpoint not in allowed_endpoints:
+            raise MarketDataError("endpoint is not on the public market-data allowlist")
         request = Request(
             BASE_URL + path,
             headers={"Accept": "application/json", "User-Agent": "Nbot-V6/0.1"},

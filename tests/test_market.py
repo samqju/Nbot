@@ -277,3 +277,20 @@ def test_missing_exchange_precision_filters_fail_closed():
     snapshot = adapter(fake).capture_snapshot()
     assert snapshot.coverage.status == CoverageStatus.FAILED
     assert "precision filters" in snapshot.error
+
+
+
+def test_public_transport_rejects_account_and_order_endpoints_before_network_access():
+    from nbot.market import MarketDataError, UrllibJsonTransport
+
+    transport = UrllibJsonTransport(timeout_seconds=1)
+    for path in (
+        "/fapi/v1/order",
+        "/fapi/v1/openOrders",
+        "/fapi/v1/account",
+        "/fapi/v1/leverage",
+        "/fapi/v1/positionRisk",
+        "/fapi/v1/unknownPublicLookingEndpoint",
+    ):
+        with pytest.raises(MarketDataError, match="allowlist"):
+            transport.get_json(path)
