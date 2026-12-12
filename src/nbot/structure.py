@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from types import MappingProxyType
 
-from .dataset import _digest
+from .dataset import _digest, _jsonable
 from .domain import DataStatus, RecordEnvelope
 from .identity import stable_id
 from .market import CandleSnapshot, CompletedCandle
@@ -127,7 +127,7 @@ class StructureEvidence:
                 "received_at_ms": self.received_at_ms,
                 "status": self.status.value,
                 "deep_confirmation_status": self.deep_confirmation_status.value,
-                "features": dict(self.features),
+                "features": _jsonable(self.features),
                 "long_score": None if self.long_score is None else str(self.long_score),
                 "short_score": None if self.short_score is None else str(self.short_score),
                 "quality_reason_codes": list(self.quality_reason_codes),
