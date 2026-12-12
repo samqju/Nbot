@@ -165,12 +165,22 @@ def build_decision_cycle(
         if long_score > 0:
             candidates.append((item.symbol, Side.LONG, long_score, price_change, quote_volume))
             decisions.append(_make_decision(
+                snapshot, context, config, item.symbol, Side.LONG,
+                DecisionStatus.REJECTED, long_score, None, ("PENDING_SHORTLIST_RANKING",),
+                price_change, quote_volume,
+            ))
+            decisions.append(_make_decision(
                 snapshot, context, config, item.symbol, Side.SHORT,
                 DecisionStatus.REJECTED, short_score, None, ("NO_SHORT_DIRECTIONAL_MOMENTUM",),
                 price_change, quote_volume,
             ))
         elif short_score > 0:
             candidates.append((item.symbol, Side.SHORT, short_score, price_change, quote_volume))
+            decisions.append(_make_decision(
+                snapshot, context, config, item.symbol, Side.SHORT,
+                DecisionStatus.REJECTED, short_score, None, ("PENDING_SHORTLIST_RANKING",),
+                price_change, quote_volume,
+            ))
             decisions.append(_make_decision(
                 snapshot, context, config, item.symbol, Side.LONG,
                 DecisionStatus.REJECTED, long_score, None, ("NO_LONG_DIRECTIONAL_MOMENTUM",),
