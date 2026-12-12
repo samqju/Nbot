@@ -9,7 +9,7 @@ from .clock import as_utc
 from .config import AppConfig
 from .context import ContextPolicy, MarketContext, classify_market_context
 from .decision import Decision, DecisionCycleResult, build_decision_cycle
-from .domain import RecordEnvelope
+from .domain import DataStatus, RecordEnvelope
 from .evidence import EvidenceStore
 from .identity import stable_id
 from .market import (
@@ -18,6 +18,7 @@ from .market import (
     BookQuote, CandleSnapshot, MarketDataError, MarketSnapshot,
     MarketStreamBook, MarketStreamState, UrllibJsonTransport,
 )
+from .structure import StructureEvidence, StructurePolicy, StructureScanner
 from .paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
 )
@@ -29,6 +30,7 @@ class ObservationCycle:
     context: MarketContext
     decisions: DecisionCycleResult
     candle_snapshots: tuple[CandleSnapshot, ...]
+    structure_evidence: tuple[StructureEvidence, ...] = ()
 
 
 class V6Application:
@@ -51,6 +53,13 @@ class V6Application:
             max_retries=config.market.max_retries,
         )
         self.context_policy = context_policy
+        if not config.market.full_structure_intervals:
+            raise ValueError("the application requires full-universe structure intervals")
+        self.structure_scanner = StructureScanner(StructurePolicy(
+            required_intervals=config.market.full_structure_intervals,
+            deep_intervals=config.market.deep_structure_intervals,
+        ))
+        self._candle_cache: dict[tuple[str, str], tuple[CandleSnapshot, str]] = {}
         self.market_stream = MarketStreamBook(
             config.market.max_active_stream_symbols,
             config.market.freshness_limit_seconds * 1000,
@@ -220,6 +229,8 @@ class V6Application:
             "quote_volume_usdt": str(decision.quote_volume_usdt) if decision.quote_volume_usdt is not None else None,
             "source_digest": decision.source_digest,
             "policy_version": decision.policy_version,
+            "source_record_ids": list(decision.source_record_ids),
+            "structure_evidence_id": decision.structure_evidence_id,
         }
         return RecordEnvelope(
             record_id=decision.decision_id,
@@ -258,34 +269,137 @@ class V6Application:
             config_digest=self.config_digest,
         )
 
+    def _deep_candidate_symbols(self, snapshot: MarketSnapshot) -> tuple[str, ...]:
+        limit = self.config.market.deep_candidate_limit
+        if limit == 0:
+            return ()
+        observations = {item.symbol: item for item in snapshot.observations}
+        ranked = []
+        for eligible in snapshot.eligible_symbols:
+            observation = observations.get(eligible.symbol)
+            if (
+                observation is None or observation.status != DataStatus.COMPLETE
+                or observation.ticker is None or observation.quote is None
+            ):
+                continue
+            ticker, quote = observation.ticker, observation.quote
+            if ticker.quote_volume < self.config.decision.minimum_quote_volume_usdt:
+                continue
+            mid = (quote.bid_price + quote.ask_price) / Decimal("2")
+            if mid <= 0 or quote.ask_price <= quote.bid_price:
+                continue
+            spread_bps = (quote.ask_price - quote.bid_price) / mid * Decimal("10000")
+            depth_usdt = (
+                quote.bid_price * quote.bid_quantity
+                + quote.ask_price * quote.ask_quantity
+            )
+            # Non-directional capacity score: volume and depth, penalized by spread.
+            quality = (ticker.quote_volume + depth_usdt) / (Decimal("1") + spread_bps)
+            ranked.append((quality, depth_usdt, eligible.symbol))
+        ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        return tuple(item[2] for item in ranked[:limit])
+
+    @staticmethod
+    def _interval_ms(interval: str) -> int:
+        values = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000}
+        if interval not in values:
+            raise ValueError(f"unsupported candle interval: {interval}")
+        return values[interval]
+
+    def _fetch_or_reuse_candle(
+        self, symbol: str, interval: str, as_of_ms: int
+    ) -> tuple[CandleSnapshot, str]:
+        key = (symbol, interval)
+        interval_ms = self._interval_ms(interval)
+        expected_last_close = (as_of_ms // interval_ms) * interval_ms - 1
+        cached = self._candle_cache.get(key)
+        if cached is not None:
+            cached_snapshot, cached_record_id = cached
+            if (
+                cached_snapshot.status == DataStatus.COMPLETE
+                and cached_snapshot.as_of_ms <= as_of_ms
+                and cached_snapshot.candles
+                and cached_snapshot.candles[-1].close_time_ms == expected_last_close
+            ):
+                return cached_snapshot, cached_record_id
+        candle_snapshot = self.market_adapter.fetch_completed_klines(
+            symbol, interval, as_of_ms, self.config.market.candle_history_limit,
+        )
+        record = self._candle_record(candle_snapshot)
+        self.evidence_store.append(record)
+        if (
+            candle_snapshot.status == DataStatus.COMPLETE
+            and candle_snapshot.candles
+            and candle_snapshot.candles[-1].close_time_ms == expected_last_close
+        ):
+            self._candle_cache[key] = (candle_snapshot, record.record_id)
+        else:
+            self._candle_cache.pop(key, None)
+        return candle_snapshot, record.record_id
+
+    def _capture_predecision_evidence(
+        self, snapshot: MarketSnapshot
+    ) -> tuple[tuple[CandleSnapshot, ...], dict[str, StructureEvidence], datetime]:
+        decision_time = as_utc(snapshot.local_receive_time)
+        snapshots_by_symbol: dict[str, dict[str, CandleSnapshot]] = {}
+        record_ids_by_symbol: dict[str, dict[str, str]] = {}
+        captured: list[CandleSnapshot] = []
+        if snapshot.exchange_time_ms is not None:
+            deep_symbols = set(self._deep_candidate_symbols(snapshot))
+            for eligible in snapshot.eligible_symbols:
+                symbol = eligible.symbol
+                symbol_snapshots: dict[str, CandleSnapshot] = {}
+                symbol_record_ids: dict[str, str] = {}
+                intervals = list(self.config.market.full_structure_intervals)
+                if symbol in deep_symbols:
+                    intervals.extend(self.config.market.deep_structure_intervals)
+                for interval in intervals:
+                    candle_snapshot, record_id = self._fetch_or_reuse_candle(
+                        symbol, interval, snapshot.exchange_time_ms,
+                    )
+                    symbol_snapshots[interval] = candle_snapshot
+                    symbol_record_ids[interval] = record_id
+                    captured.append(candle_snapshot)
+                    if as_utc(candle_snapshot.received_at) > decision_time:
+                        decision_time = as_utc(candle_snapshot.received_at)
+                snapshots_by_symbol[symbol] = symbol_snapshots
+                record_ids_by_symbol[symbol] = symbol_record_ids
+
+        decision_time_ms = int(decision_time.timestamp() * 1000)
+        evidence_by_symbol: dict[str, StructureEvidence] = {}
+        for eligible in snapshot.eligible_symbols:
+            symbol = eligible.symbol
+            evidence = self.structure_scanner.analyze(
+                symbol,
+                snapshots_by_symbol.get(symbol, {}),
+                record_ids_by_symbol.get(symbol, {}),
+                decision_time_ms,
+            )
+            self.evidence_store.append(evidence.to_record_envelope(self.config_digest))
+            evidence_by_symbol[symbol] = evidence
+        return tuple(captured), evidence_by_symbol, decision_time
+
     def run_observation_cycle(self) -> ObservationCycle:
-        """Persist the snapshot, context, and every side decision before returning the shortlist."""
+        """Capture all required pre-decision evidence before persisting side decisions."""
         snapshot = self.market_adapter.capture_snapshot()
         self.evidence_store.append(self._snapshot_record(snapshot))
 
         context = classify_market_context(snapshot, self.context_policy)
         self.evidence_store.append(self._context_record(context))
 
-        decisions = build_decision_cycle(snapshot, context, self.config.decision)
+        candle_snapshots, structure_by_symbol, decision_time = self._capture_predecision_evidence(snapshot)
+        decisions = build_decision_cycle(
+            snapshot, context, self.config.decision, structure_by_symbol, decision_time,
+        )
         for decision in decisions.decisions:
             self.evidence_store.append(self._decision_record(decision))
 
-        # This record is deliberately after every side decision: a shortlist is not published early.
-        self.evidence_store.append(self._shortlist_record(decisions, snapshot.local_receive_time))
-
-        # Candles are collected only for shortlisted symbols; universe coverage remains full-universe REST.
-        candle_snapshots: list[CandleSnapshot] = []
-        if snapshot.exchange_time_ms is not None:
-            shortlisted_symbols = sorted({item.symbol for item in decisions.shortlist})
-            for symbol in shortlisted_symbols:
-                for interval in self.config.market.candle_intervals:
-                    candle_snapshot = self.market_adapter.fetch_completed_klines(
-                        symbol, interval, snapshot.exchange_time_ms,
-                        self.config.market.candle_history_limit,
-                    )
-                    self.evidence_store.append(self._candle_record(candle_snapshot))
-                    candle_snapshots.append(candle_snapshot)
-        return ObservationCycle(snapshot, context, decisions, tuple(candle_snapshots))
+        # Publish only after every LONG/SHORT decision and its evidence have been persisted.
+        self.evidence_store.append(self._shortlist_record(decisions, decision_time))
+        return ObservationCycle(
+            snapshot, context, decisions, candle_snapshots,
+            tuple(structure_by_symbol[key] for key in sorted(structure_by_symbol)),
+        )
 
     def activate_stream_shortlist(self, cycle: ObservationCycle) -> bool:
         """Restrict stream state to the persisted unique shortlist and reconcile via REST."""
