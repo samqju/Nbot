@@ -1,6 +1,7 @@
 """V6 application orchestration: capture, classify, decide, persist, then publish."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from .clock import as_utc
@@ -10,9 +11,12 @@ from .decision import Decision, DecisionCycleResult, build_decision_cycle
 from .domain import RecordEnvelope
 from .evidence import EvidenceStore
 from .identity import stable_id
-from .market import BinancePublicMarketAdapter, BookQuote, MarketSnapshot
+from .market import (
+    BinanceFundingAdapter, BinancePublicMarketAdapter, BookQuote, MarketDataError,
+    MarketSnapshot, UrllibJsonTransport,
+)
 from .paper import (
-    ExitReason, FundingEvidence, PaperEngine, PaperExecutionPolicy, PaperTrade,
+    ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
 )
 
 
@@ -32,10 +36,16 @@ class V6Application:
         evidence_store: EvidenceStore,
         market_adapter: BinancePublicMarketAdapter | None = None,
         context_policy: ContextPolicy = ContextPolicy(),
+        funding_adapter: BinanceFundingAdapter | None = None,
     ) -> None:
         self.config = config
         self.evidence_store = evidence_store
         self.market_adapter = market_adapter or BinancePublicMarketAdapter(config.market)
+        self.funding_adapter = funding_adapter or BinanceFundingAdapter(
+            transport=UrllibJsonTransport(config.market.request_timeout_seconds),
+            timeout_seconds=config.market.request_timeout_seconds,
+            max_retries=config.market.max_retries,
+        )
         self.context_policy = context_policy
         self.config_digest = config.digest()
         self._paper_engine: PaperEngine | None = None
@@ -255,18 +265,77 @@ class V6Application:
             decision, market_symbol, observation.quote, stop_price, cycle.snapshot.exchange_time_ms
         )
 
+    def fetch_funding_evidence(self, symbol: str, start_time_ms: int, end_time_ms: int) -> FundingEvidence:
+        """Fetch and durably record the complete public funding history for a trade interval."""
+        history = self.funding_adapter.fetch_history(symbol, start_time_ms, end_time_ms)
+        events = tuple(
+            FundingEvent(
+                symbol=item.symbol,
+                funding_time_ms=item.funding_time_ms,
+                funding_rate=item.funding_rate,
+                mark_price=item.mark_price,
+                rate_type=item.rate_type,
+            )
+            for item in history.events
+        )
+        evidence = FundingEvidence(
+            symbol=history.symbol,
+            coverage_start_ms=history.coverage_start_ms,
+            coverage_end_ms=history.coverage_end_ms,
+            events=events,
+            source=history.source,
+            source_digest=history.source_digest,
+        )
+        occurred_at = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=end_time_ms)
+        payload = {
+            "symbol": history.symbol,
+            "coverage_start_ms": history.coverage_start_ms,
+            "coverage_end_ms": history.coverage_end_ms,
+            "source": history.source,
+            "source_digest": history.source_digest,
+            "events": [
+                {
+                    "funding_time_ms": item.funding_time_ms,
+                    "funding_rate": str(item.funding_rate),
+                    "mark_price": str(item.mark_price),
+                    "rate_type": item.rate_type,
+                }
+                for item in history.events
+            ],
+        }
+        self.evidence_store.append(RecordEnvelope(
+            record_id=stable_id(
+                "v6-evidence", "market.funding_history", symbol,
+                str(start_time_ms), str(end_time_ms), history.source_digest,
+            ),
+            record_type="market.funding_history",
+            schema_version=1,
+            occurred_at=occurred_at,
+            payload=payload,
+            config_digest=self.config_digest,
+        ))
+        return evidence
+
     def close_paper_trade(
         self,
         trade_id: str,
         quote: BookQuote,
         exit_time_ms: int,
-        funding: FundingEvidence,
+        funding: FundingEvidence | None,
         exit_reason: ExitReason,
         policy: PaperExecutionPolicy,
     ) -> PaperTrade:
-        return self.paper_engine(policy).close_trade(
-            trade_id, quote, exit_time_ms, funding, exit_reason
-        )
+        engine = self.paper_engine(policy)
+        if funding is None:
+            trade = next((item for item in engine.trades if item.trade_id == trade_id), None)
+            if trade is not None and trade.status.value == "OPEN":
+                try:
+                    funding = self.fetch_funding_evidence(
+                        trade.symbol, trade.entry_time_ms, exit_time_ms
+                    )
+                except MarketDataError:
+                    funding = None
+        return engine.close_trade(trade_id, quote, exit_time_ms, funding, exit_reason)
 
     def evaluate_paper_stop(
         self,
