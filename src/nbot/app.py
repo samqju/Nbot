@@ -229,6 +229,23 @@ class V6Application:
         self.evidence_store.append(self._shortlist_record(decisions, snapshot.local_receive_time))
         return ObservationCycle(snapshot, context, decisions)
 
+    def activate_stream_shortlist(self, cycle: ObservationCycle) -> bool:
+        """Restrict stream state to the persisted unique shortlist and reconcile via REST."""
+        symbols = [item.symbol for item in cycle.decisions.shortlist]
+        self.market_stream.set_active_symbols(symbols)
+        if cycle.snapshot.exchange_time_ms is None:
+            return False
+        return self.market_stream.reconcile(cycle.snapshot, cycle.snapshot.exchange_time_ms)
+
+    def mark_market_stream_disconnected(self) -> None:
+        self.market_stream.mark_disconnected()
+
+    def ingest_market_stream_event(self, payload: object, now_ms: int) -> MarketStreamState:
+        return self.market_stream.ingest_payload(payload, now_ms)
+
+    def market_stream_quote(self, symbol: str, now_ms: int) -> BookQuote | None:
+        return self.market_stream.quote_for(symbol, now_ms)
+
     def paper_engine(self, policy: PaperExecutionPolicy) -> PaperEngine:
         """Return the app-owned paper book, restoring it from evidence on first use."""
         if self._paper_engine is None:
