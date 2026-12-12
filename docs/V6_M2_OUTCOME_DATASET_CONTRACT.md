@@ -81,6 +81,22 @@ Rules:
 - Record missingness and feature coverage explicitly. A row that cannot meet the frozen feature schema is excluded or marked unscorable; it is not silently coerced.
 - Preserve the original feature values and source digests used to create each row.
 
+## 5.1 Execution quote source lineage
+
+A paper fill is trainable only when its entry and exit quotes can be linked to persisted public market evidence:
+- Match the trade symbol, quote event time, bid/ask prices, and bid/ask quantities exactly.
+- The quote source must have been received no later than the corresponding fill time.
+- REST snapshot quote evidence uses the snapshot's receive timestamp; stream quote evidence preserves exchange event time and local receive time separately.
+- If a matching quote source is missing, received after the fill, or conflicts with the paper event, exclude the outcome. Do not rely only on a price copied into the paper-trade record.
+
+The quote source is execution lineage, not a model feature if it was received after the originating decision.
+
+## 5.2 Current candle-data limitation
+
+The current observation cycle fetches completed candle history after the decision and shortlist have been created. Those candle records are therefore not admissible as features for that same decision, even when the candle close time is earlier. M2 must exclude them from the feature map until candle data is captured and received before the decision timestamp. The initial dataset may use the decision-time snapshot and context fields only.
+
+The 24-hour-change decision score is a pipeline baseline, not the final market scanner. Candidate-model training in M3 is blocked until the opportunity process has point-in-time structure, pattern, liquidity, volatility, and regime evidence, evaluates LONG and SHORT independently across the eligible universe, and records those features before each decision.
+
 ## 6. Dataset row contract
 
 Each included row must carry:
