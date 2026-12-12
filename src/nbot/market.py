@@ -1136,6 +1136,214 @@ class MarketStreamBook:
 
 
 
+
+@dataclass(frozen=True, slots=True)
+class AggregateTradeState:
+    symbol: str
+    status: MarketStreamStatus
+    last_aggregate_trade_id: int | None
+    last_trade_time_ms: int | None
+    last_event: AggregateTradeEvent | None
+    duplicate_count: int
+    generation: int
+    source_digest: str | None
+    reason_code: str | None
+
+
+class AggregateTradeTracker:
+    """Tracks per-symbol aggregate-trade sequence and requires REST backfill after reconnect."""
+
+    def __init__(self, max_active_symbols: int = 20, freshness_limit_ms: int = 30000) -> None:
+        if type(max_active_symbols) is not int or not 1 <= max_active_symbols <= 20:
+            raise ValueError("max_active_symbols must be between 1 and 20")
+        if type(freshness_limit_ms) is not int or freshness_limit_ms <= 0:
+            raise ValueError("freshness_limit_ms must be positive")
+        self._max_active_symbols = max_active_symbols
+        self._freshness_limit_ms = freshness_limit_ms
+        self._active_symbols: tuple[str, ...] = ()
+        self._states: dict[str, AggregateTradeState] = {}
+        self._generation = 0
+
+    @property
+    def active_symbols(self) -> tuple[str, ...]:
+        return self._active_symbols
+
+    @property
+    def states(self) -> tuple[AggregateTradeState, ...]:
+        return tuple(self._states[name] for name in self._active_symbols)
+
+    @property
+    def ready(self) -> bool:
+        return bool(self._active_symbols) and all(
+            self._states[name].status in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}
+            for name in self._active_symbols
+        )
+
+    def set_active_symbols(self, symbols: list[str] | tuple[str, ...]) -> None:
+        if not isinstance(symbols, (list, tuple)) or any(
+            not isinstance(item, str) or not item.strip() for item in symbols
+        ):
+            raise MarketDataError("aggregate-trade shortlist is invalid")
+        if len(set(symbols)) != len(symbols) or len(symbols) > self._max_active_symbols:
+            raise MarketDataError("aggregate-trade shortlist must contain at most 20 unique symbols")
+        normalized = tuple(sorted(symbols))
+        if normalized == self._active_symbols:
+            return
+        self._generation += 1
+        self._active_symbols = normalized
+        self._states = {
+            symbol: AggregateTradeState(
+                symbol, MarketStreamStatus.SYNC_REQUIRED, None, None, None,
+                0, self._generation, None, "SHORTLIST_CHANGED",
+            )
+            for symbol in normalized
+        }
+
+    def mark_disconnected(self) -> None:
+        self._generation += 1
+        self._states = {
+            symbol: AggregateTradeState(
+                symbol, MarketStreamStatus.SYNC_REQUIRED,
+                state.last_aggregate_trade_id, state.last_trade_time_ms,
+                state.last_event, state.duplicate_count, self._generation,
+                state.source_digest, "CONNECTION_DISCONNECTED",
+            )
+            for symbol, state in self._states.items()
+        }
+
+    def recovery_from_id(self, symbol: str) -> int | None:
+        state = self._states.get(symbol)
+        if state is None:
+            raise MarketDataError("aggregate-trade symbol is not active")
+        return state.last_aggregate_trade_id + 1 if state.last_aggregate_trade_id is not None else None
+
+    def last_trade_time_ms(self, symbol: str) -> int | None:
+        state = self._states.get(symbol)
+        if state is None:
+            raise MarketDataError("aggregate-trade symbol is not active")
+        return state.last_trade_time_ms
+
+    @staticmethod
+    def parse_payload(payload: object, receive_time_ms: int) -> AggregateTradeEvent:
+        if not isinstance(payload, dict) or payload.get("e") != "aggTrade":
+            raise MarketDataError("invalid USD-M aggregate-trade stream payload")
+        symbol = payload.get("s")
+        if not isinstance(symbol, str) or not symbol:
+            raise MarketDataError("aggregate-trade event has no valid symbol")
+        maker = payload.get("m")
+        if type(maker) is not bool:
+            raise MarketDataError("aggregate-trade maker flag is invalid")
+        trade_time = _as_int(payload.get("T"), "aggTrade.tradeTime")
+        return AggregateTradeEvent(
+            symbol=symbol,
+            aggregate_trade_id=_as_int(payload.get("a"), "aggTrade.aggregateTradeId"),
+            first_trade_id=_as_int(payload.get("f"), "aggTrade.firstTradeId"),
+            last_trade_id=_as_int(payload.get("l"), "aggTrade.lastTradeId"),
+            price=_as_decimal(payload.get("p"), "aggTrade.price", positive=True),
+            quantity=_as_decimal(payload.get("q"), "aggTrade.quantity", positive=True),
+            trade_time_ms=trade_time,
+            event_time_ms=_as_int(payload.get("E", trade_time), "aggTrade.eventTime"),
+            receive_time_ms=receive_time_ms,
+            buyer_is_maker=maker,
+        )
+
+    def reconcile(self, history: AggregateTradeHistorySnapshot) -> bool:
+        state = self._states.get(history.symbol)
+        if state is None:
+            raise MarketDataError("aggregate-trade history symbol is not active")
+        if history.status != DataStatus.COMPLETE:
+            failed = MarketStreamStatus.GAP if history.status == DataStatus.GAP else MarketStreamStatus.INVALID
+            self._states[history.symbol] = AggregateTradeState(
+                history.symbol, failed, state.last_aggregate_trade_id,
+                state.last_trade_time_ms, state.last_event, state.duplicate_count,
+                self._generation, history.source_digest, history.error or "REST_BACKFILL_INCOMPLETE",
+            )
+            return False
+        events = history.events
+        if any(
+            right.aggregate_trade_id != left.aggregate_trade_id + 1
+            for left, right in zip(events, events[1:])
+        ):
+            self._states[history.symbol] = AggregateTradeState(
+                history.symbol, MarketStreamStatus.GAP, state.last_aggregate_trade_id,
+                state.last_trade_time_ms, state.last_event, state.duplicate_count,
+                self._generation, history.source_digest, "REST_BACKFILL_ID_GAP",
+            )
+            return False
+        if state.last_aggregate_trade_id is not None and events:
+            expected = state.last_aggregate_trade_id + 1
+            if events[0].aggregate_trade_id != expected:
+                self._states[history.symbol] = AggregateTradeState(
+                    history.symbol, MarketStreamStatus.GAP, state.last_aggregate_trade_id,
+                    state.last_trade_time_ms, state.last_event, state.duplicate_count,
+                    self._generation, history.source_digest, "REST_BACKFILL_DOES_NOT_CONTINUE_SEQUENCE",
+                )
+                return False
+        last_event = events[-1] if events else state.last_event
+        self._states[history.symbol] = AggregateTradeState(
+            history.symbol, MarketStreamStatus.RECONCILED,
+            last_event.aggregate_trade_id if last_event else state.last_aggregate_trade_id,
+            last_event.trade_time_ms if last_event else state.last_trade_time_ms,
+            last_event, state.duplicate_count, self._generation,
+            history.source_digest, None,
+        )
+        return True
+
+    def ingest(self, event: AggregateTradeEvent, now_ms: int) -> AggregateTradeState:
+        state = self._states.get(event.symbol)
+        if state is None:
+            raise MarketDataError("aggregate-trade event symbol is not active")
+        if state.status not in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}:
+            raise MarketDataError("aggregate-trade event rejected until REST backfill completes")
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("aggregate-trade receive time must be non-negative integer milliseconds")
+        status = MarketStreamStatus.LIVE
+        reason = None
+        if event.event_time_ms > now_ms + 1000 or now_ms - event.event_time_ms > self._freshness_limit_ms:
+            status, reason = MarketStreamStatus.STALE, "AGG_TRADE_EVENT_STALE_OR_FUTURE"
+        elif state.last_trade_time_ms is not None and event.trade_time_ms < state.last_trade_time_ms:
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "AGG_TRADE_TIME_REGRESSION"
+        elif state.last_aggregate_trade_id is not None and event.aggregate_trade_id < state.last_aggregate_trade_id:
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "AGG_TRADE_ID_REGRESSION"
+        elif state.last_aggregate_trade_id == event.aggregate_trade_id:
+            previous = state.last_event
+            same = previous is not None and (
+                previous.price == event.price and previous.quantity == event.quantity
+                and previous.first_trade_id == event.first_trade_id
+                and previous.last_trade_id == event.last_trade_id
+                and previous.buyer_is_maker == event.buyer_is_maker
+            )
+            if same:
+                duplicate = AggregateTradeState(
+                    event.symbol, MarketStreamStatus.LIVE, state.last_aggregate_trade_id,
+                    state.last_trade_time_ms, state.last_event, state.duplicate_count + 1,
+                    self._generation, state.source_digest, "DUPLICATE_AGG_TRADE",
+                )
+                self._states[event.symbol] = duplicate
+                return duplicate
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "AGG_TRADE_DUPLICATE_ID_CONFLICT"
+        elif (
+            state.last_aggregate_trade_id is not None
+            and event.aggregate_trade_id > state.last_aggregate_trade_id + 1
+        ):
+            status, reason = MarketStreamStatus.GAP, "AGG_TRADE_ID_GAP"
+        if status != MarketStreamStatus.LIVE:
+            failed = AggregateTradeState(
+                event.symbol, status, state.last_aggregate_trade_id, state.last_trade_time_ms,
+                state.last_event, state.duplicate_count, self._generation,
+                state.source_digest, reason,
+            )
+            self._states[event.symbol] = failed
+            return failed
+        live = AggregateTradeState(
+            event.symbol, MarketStreamStatus.LIVE, event.aggregate_trade_id,
+            event.trade_time_ms, event, state.duplicate_count, self._generation,
+            state.source_digest, None,
+        )
+        self._states[event.symbol] = live
+        return live
+
+
 class BinanceBookTickerStreamClient:
     """Reconnectable public USD-M combined bookTicker stream client."""
 
