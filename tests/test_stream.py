@@ -264,7 +264,7 @@ def test_websocket_client_consumes_combined_stream_and_stops_cleanly():
     assert len(received) == 1
     assert reconnected == [True]
     assert disconnected == [None]
-    assert connector.urls[0] == "wss://fstream.binance.com/public/stream?streams=btcusdt@bookTicker"
+    assert connector.urls[0] == "wss://fstream.binance.com/public/stream?streams=btcusdt@bookTicker/btcusdt@aggTrade"
     assert connector.kwargs[0]["ping_interval"] == 20
 
 
