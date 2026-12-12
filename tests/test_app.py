@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import asyncio
 from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
@@ -304,5 +305,33 @@ def test_application_rejects_stale_rest_snapshot_for_stream_reconciliation(tmp_p
         assert not app.activate_stream_shortlist(stale_cycle)
         assert not app.market_stream.ready
         assert all(state.quote is None for state in app.market_stream.states)
+    finally:
+        store.close()
+
+
+def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp_path):
+    app, store, _ = make_app(tmp_path / "app-stream-run.sqlite3")
+    class FakeStreamClient:
+        async def run(self, symbols, on_event, on_reconnect, on_disconnect, stop_event, max_reconnects=None):
+            assert await on_reconnect()
+            for index, name in enumerate(symbols):
+                state = on_event({
+                    "e": "bookTicker", "u": 300 + index,
+                    "E": NOW_MS + 1000, "T": NOW_MS + 1000,
+                    "s": name, "b": "100.20", "B": "10",
+                    "a": "100.30", "A": "10",
+                })
+                assert state.status.value == "LIVE"
+            stop_event.set()
+
+    try:
+        cycle = app.run_observation_cycle()
+        stop = asyncio.Event()
+        asyncio.run(app.run_market_stream(
+            cycle, stop, client=FakeStreamClient(),
+            now_ms_fn=lambda: NOW_MS + 1000,
+        ))
+        assert app.market_stream.ready
+        assert len(app.market_stream.active_symbols) == len(cycle.decisions.shortlist)
     finally:
         store.close()
