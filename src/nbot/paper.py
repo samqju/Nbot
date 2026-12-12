@@ -284,6 +284,12 @@ class PaperEngine:
             raise PaperTradeRejected("QUOTE_SYMBOL_MISMATCH")
         if type(reference_time_ms) is not int or reference_time_ms < 0:
             raise PaperTradeRejected("INVALID_REFERENCE_TIME")
+        for name in ("bid_price", "ask_price", "bid_quantity", "ask_quantity"):
+            value = getattr(quote, name)
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise PaperTradeRejected("INVALID_EXECUTABLE_QUOTE")
+        if type(quote.time_ms) is not int or quote.time_ms < 0:
+            raise PaperTradeRejected("INVALID_QUOTE_TIME")
         if quote.time_ms > reference_time_ms + 1000:
             raise PaperTradeRejected("QUOTE_FROM_FUTURE")
         if reference_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms:
@@ -317,6 +323,8 @@ class PaperEngine:
     ) -> PaperTrade:
         if self._safe_hold:
             raise PaperSafeHoldError("paper book is on safe hold")
+        if type(reference_time_ms) is not int or reference_time_ms < 0:
+            raise PaperTradeRejected("INVALID_REFERENCE_TIME")
         if decision.status != DecisionStatus.SELECTED:
             raise PaperTradeRejected("DECISION_NOT_SELECTED")
         if decision.symbol != market_symbol.symbol or quote.symbol != decision.symbol:
@@ -342,6 +350,11 @@ class PaperEngine:
         tick = market_symbol.price_tick_size
         step = market_symbol.market_quantity_step_size
         minimum_quantity = market_symbol.market_minimum_quantity
+        if any(
+            not isinstance(value, Decimal) or not value.is_finite() or value <= 0
+            for value in (tick, step, minimum_quantity)
+        ):
+            raise PaperTradeRejected("INVALID_EXCHANGE_PRECISION_METADATA")
         slippage = self._policy.adverse_slippage_fraction
         fee_rate = self._policy.taker_fee_fraction
 
