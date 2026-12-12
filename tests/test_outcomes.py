@@ -106,8 +106,10 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
     policy = PaperExecutionPolicy(
         Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1"
     )
-    engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=store.append)
+    emitted = []
+    engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=emitted.append)
     opened = engine.open_trade(item, symbol(), quote(), Decimal("95"), NOW_MS)
+    store.append(emitted.pop(0))
     if status == "open":
         return opened
     if status == "unresolved":
@@ -117,6 +119,7 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
             FundingEvidence("BTCUSDT", NOW_MS - 1000, NOW_MS + 60000, (), "public-funding-history", FUNDING_DIGEST),
             ExitReason.TIME,
         )
+        store.append(emitted.pop(0))
         return closed
     funding = FundingEvidence(
         "BTCUSDT", NOW_MS - 1000, NOW_MS + 60000, (),
@@ -126,15 +129,16 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
         opened.trade_id, quote(bid="101", ask="101.1", time_ms=NOW_MS + 59000),
         NOW_MS + 60000, funding, ExitReason.TIME,
     )
+    terminal_record = emitted.pop(0)
     if mutate_pnl:
-        payload = dict(engine.events[-1].payload)
+        payload = dict(terminal_record.payload)
         payload["net_pnl"] = "999999"
-        record = RecordEnvelope(
-            engine.events[-1].record_id, engine.events[-1].record_type,
-            engine.events[-1].schema_version, engine.events[-1].occurred_at,
-            payload, engine.events[-1].config_digest,
+        terminal_record = RecordEnvelope(
+            terminal_record.record_id, terminal_record.record_type,
+            terminal_record.schema_version, terminal_record.occurred_at,
+            payload, terminal_record.config_digest,
         )
-        store.append(record)
+    store.append(terminal_record)
     return closed
 
 
@@ -189,9 +193,10 @@ def test_rejected_decision_without_paper_entry_does_not_create_outcome(tmp_path)
 
 def test_accounting_mismatch_excludes_closed_trade(tmp_path):
     with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "accounting.sqlite3"))) as store:
-        make_trade(store)
-        # Conflicting terminal event is rejected by immutable record identity.
-        assert projector(store).project(NOW_MS + 60000)[0].status.value == "MATURE"
+        make_trade(store, mutate_pnl=True)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "PAPER_ACCOUNTING_RECONCILIATION_FAILED" in outcome.reason_codes
 
 
 def test_evidence_integrity_failure_blocks_outcome_projection(tmp_path):
