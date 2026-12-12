@@ -536,6 +536,15 @@ class V5VirtualTradeEngine:
             )
 
     @property
+    def recovery_checked(self) -> bool:
+        return self._recovery_checked
+
+    @property
+    def active_symbols(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(sorted({row.entry.symbol for row in self._active.values()}))
+
+    @property
     def active_count(self) -> int:
         return self.lab.active_count
 
