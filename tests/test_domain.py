@@ -41,3 +41,12 @@ def test_invalid_record_contracts_are_rejected(kwargs):
 def test_record_rejects_naive_timestamps():
     with pytest.raises(ValueError):
         RecordEnvelope("id", "event", 1, datetime(2026, 1, 1), {})
+
+
+def test_record_payload_is_deeply_immutable_and_detached_from_source():
+    source = {"nested": {"items": [1, 2]}}
+    record = RecordEnvelope("deep", "event", 1, datetime(2026, 1, 1, tzinfo=timezone.utc), source)
+    source["nested"]["items"][0] = 99
+    assert record.payload["nested"]["items"] == (1, 2)
+    with pytest.raises(TypeError):
+        record.payload["nested"]["new"] = "value"
