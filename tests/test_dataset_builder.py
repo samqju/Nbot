@@ -1,0 +1,76 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from nbot.config import StorageConfig
+from nbot.dataset_builder import DatasetBuilder
+from nbot.domain import DecisionStatus
+from nbot.evidence import EvidenceStore
+
+from test_outcomes import NOW_MS, CONFIG_DIGEST, append_sources, decision, make_trade
+
+
+def builder(store):
+    return DatasetBuilder(
+        store, code_revision="test-revision-1", config_digest=CONFIG_DIGEST,
+    )
+
+
+def test_dataset_builder_persists_rows_and_manifest_deterministically(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "dataset.sqlite3"))) as store:
+        make_trade(store)
+        first = builder(store).build(NOW_MS + 60000)
+        second = builder(store).build(NOW_MS + 60000)
+        assert len(first.rows) == 1
+        row = first.rows[0]
+        assert row.features["price_change_24h_pct"] == Decimal("1")
+        assert row.features["quote_volume_usdt"] == Decimal("100000")
+        assert "candle_1m_return" not in row.features
+        assert first.manifest.dataset_id == second.manifest.dataset_id
+        assert first.manifest.content_digest == second.manifest.content_digest
+        records = tuple(store.iter_records())
+        assert len([item for item in records if item.record_type == "dataset.row"]) == 1
+        assert len([item for item in records if item.record_type == "dataset.manifest"]) == 1
+
+
+def test_dataset_manifest_counts_rejected_decisions_without_labeling_them_losses(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "rejected-population.sqlite3"))) as store:
+        item = decision(DecisionStatus.REJECTED)
+        append_sources(store, item)
+        result = builder(store).build(NOW_MS + 60000)
+        assert result.manifest.decision_count == 1
+        assert result.manifest.rejected_decision_count == 1
+        assert result.manifest.mature_trade_count == 0
+        assert result.manifest.excluded_trade_count == 0
+        assert result.rows == ()
+
+
+def test_dataset_builder_excludes_trade_when_decision_snapshot_was_received_late(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "late-feature.sqlite3"))) as store:
+        item = decision()
+        append_sources(store, item, snapshot_received_at_ms=NOW_MS + 1)
+        result = builder(store).build(NOW_MS + 60000)
+        assert result.rows == ()
+        assert result.manifest.excluded_trade_count == 1
+        assert "MARKET_SNAPSHOT_NOT_POINT_IN_TIME_COMPLETE" in result.manifest.exclusion_reason_counts
+
+
+def test_dataset_builder_ignores_post_decision_candle_snapshots(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "post-decision-candles.sqlite3"))) as store:
+        make_trade(store)
+        store.append(RecordEnvelope(
+            "late-candles", "market.candles", 1,
+            datetime.fromtimestamp((NOW_MS + 5000) / 1000, timezone.utc),
+            {"symbol": "BTCUSDT", "as_of_ms": NOW_MS, "interval": "1m", "candles": []},
+            CONFIG_DIGEST,
+        ))
+        result = builder(store).build(NOW_MS + 60000)
+        assert len(result.rows) == 1
+        assert not any("candle" in key for key in result.rows[0].features)
+
+
+def test_dataset_builder_rebuild_at_new_cutoff_has_new_manifest_identity(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "cutoff.sqlite3"))) as store:
+        make_trade(store)
+        first = builder(store).build(NOW_MS + 60000)
+        later = builder(store).build(NOW_MS + 61000)
+        assert first.manifest.dataset_id != later.manifest.dataset_id

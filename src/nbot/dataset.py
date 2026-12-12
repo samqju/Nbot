@@ -382,6 +382,18 @@ class DatasetRow:
             "source_digest": self.source_digest,
         }
 
+    def to_record_envelope(self) -> RecordEnvelope:
+        return RecordEnvelope(
+            record_id=stable_id(
+                "v6-dataset-row-record", self.sample_id, self.row_lineage_digest
+            ),
+            record_type="dataset.row",
+            schema_version=self.schema_version,
+            occurred_at=_utc_from_ms(self.exit_time_ms),
+            payload=self.canonical_payload(),
+            config_digest=self.config_digest,
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetManifest:
