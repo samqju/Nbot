@@ -14,8 +14,8 @@ from .evidence import EvidenceStore
 from .identity import stable_id
 from .market import (
     BinanceBookTickerStreamClient, BinanceFundingAdapter, BinancePublicMarketAdapter,
-    BookQuote, MarketDataError, MarketSnapshot, MarketStreamBook,
-    MarketStreamState, UrllibJsonTransport,
+    BookQuote, CandleSnapshot, MarketDataError, MarketSnapshot,
+    MarketStreamBook, MarketStreamState, UrllibJsonTransport,
 )
 from .paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
@@ -27,6 +27,7 @@ class ObservationCycle:
     snapshot: MarketSnapshot
     context: MarketContext
     decisions: DecisionCycleResult
+    candle_snapshots: tuple[CandleSnapshot, ...]
 
 
 class V6Application:
@@ -133,6 +134,43 @@ class V6Application:
             config_digest=self.config_digest,
         )
 
+    def _candle_record(self, snapshot: CandleSnapshot) -> RecordEnvelope:
+        payload = {
+            "candle_snapshot_id": snapshot.snapshot_id,
+            "symbol": snapshot.symbol,
+            "interval": snapshot.interval,
+            "as_of_ms": snapshot.as_of_ms,
+            "received_at": as_utc(snapshot.received_at).isoformat(),
+            "status": snapshot.status.value,
+            "forming_candle_count": snapshot.forming_candle_count,
+            "source_digest": snapshot.source_digest,
+            "error": snapshot.error,
+            "candles": [
+                {
+                    "open_time_ms": item.open_time_ms,
+                    "close_time_ms": item.close_time_ms,
+                    "open": str(item.open_price),
+                    "high": str(item.high_price),
+                    "low": str(item.low_price),
+                    "close": str(item.close_price),
+                    "base_volume": str(item.base_volume),
+                    "quote_volume": str(item.quote_volume),
+                    "trade_count": item.trade_count,
+                    "taker_buy_base_volume": str(item.taker_buy_base_volume),
+                    "taker_buy_quote_volume": str(item.taker_buy_quote_volume),
+                }
+                for item in snapshot.candles
+            ],
+        }
+        return RecordEnvelope(
+            record_id=stable_id("v6-evidence", "market.candles", snapshot.snapshot_id),
+            record_type="market.candles",
+            schema_version=1,
+            occurred_at=snapshot.received_at,
+            payload=payload,
+            config_digest=self.config_digest,
+        )
+
     def _context_record(self, context: MarketContext) -> RecordEnvelope:
         payload = {
             "context_id": context.context_id,
@@ -227,9 +265,22 @@ class V6Application:
         for decision in decisions.decisions:
             self.evidence_store.append(self._decision_record(decision))
 
-        # This record is deliberately last: a shortlist is not published before all decisions are durable.
+        # This record is deliberately after every side decision: a shortlist is not published early.
         self.evidence_store.append(self._shortlist_record(decisions, snapshot.local_receive_time))
-        return ObservationCycle(snapshot, context, decisions)
+
+        # Candles are collected only for shortlisted symbols; universe coverage remains full-universe REST.
+        candle_snapshots: list[CandleSnapshot] = []
+        if snapshot.exchange_time_ms is not None:
+            shortlisted_symbols = sorted({item.symbol for item in decisions.shortlist})
+            for symbol in shortlisted_symbols:
+                for interval in self.config.market.candle_intervals:
+                    candle_snapshot = self.market_adapter.fetch_completed_klines(
+                        symbol, interval, snapshot.exchange_time_ms,
+                        self.config.market.candle_history_limit,
+                    )
+                    self.evidence_store.append(self._candle_record(candle_snapshot))
+                    candle_snapshots.append(candle_snapshot)
+        return ObservationCycle(snapshot, context, decisions, tuple(candle_snapshots))
 
     def activate_stream_shortlist(self, cycle: ObservationCycle) -> bool:
         """Restrict stream state to the persisted unique shortlist and reconcile via REST."""
