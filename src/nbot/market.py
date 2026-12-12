@@ -13,6 +13,7 @@ import time
 from typing import Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 
 from .clock import as_utc, utc_now
 from .config import MarketConfig
@@ -467,4 +468,118 @@ class BinancePublicMarketAdapter:
             excluded_symbols=excluded,
             observations=tuple(observations),
             coverage=coverage,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class FundingRateRecord:
+    symbol: str
+    funding_time_ms: int
+    funding_rate: Decimal
+    mark_price: Decimal
+    rate_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class FundingHistorySnapshot:
+    symbol: str
+    coverage_start_ms: int
+    coverage_end_ms: int
+    events: tuple[FundingRateRecord, ...]
+    source: str
+    source_digest: str
+
+
+class BinanceFundingAdapter:
+    """Reads public funding history with bounded pagination and no credentials."""
+
+    def __init__(
+        self,
+        transport: JsonTransport | None = None,
+        timeout_seconds: int = 10,
+        max_retries: int = 3,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if type(timeout_seconds) is not int or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        if type(max_retries) is not int or max_retries < 0:
+            raise ValueError("max_retries cannot be negative")
+        self._transport = transport or UrllibJsonTransport(timeout_seconds)
+        self._max_retries = max_retries
+        self._sleep_fn = sleep_fn
+
+    def _get(self, path: str) -> object:
+        for attempt in range(self._max_retries + 1):
+            try:
+                return self._transport.get_json(path)
+            except HTTPError as exc:
+                if exc.code in (418, 429) or exc.code < 500 or attempt >= self._max_retries:
+                    raise MarketDataError(f"funding endpoint failed with HTTP {exc.code}") from exc
+            except (URLError, TimeoutError, OSError) as exc:
+                if attempt >= self._max_retries:
+                    raise MarketDataError("funding endpoint is unavailable") from exc
+            self._sleep_fn(min(0.25 * (2 ** attempt), 2.0))
+        raise MarketDataError("funding endpoint exhausted retries")
+
+    def fetch_history(self, symbol: str, start_time_ms: int, end_time_ms: int) -> FundingHistorySnapshot:
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise MarketDataError("funding symbol must be non-empty")
+        if type(start_time_ms) is not int or type(end_time_ms) is not int:
+            raise MarketDataError("funding time boundaries must be integer milliseconds")
+        if start_time_ms < 0 or end_time_ms < start_time_ms:
+            raise MarketDataError("funding history interval is invalid")
+        cursor = start_time_ms
+        pages: list[object] = []
+        records: dict[int, FundingRateRecord] = {}
+        while cursor <= end_time_ms:
+            query = urlencode({
+                "symbol": symbol, "startTime": cursor, "endTime": end_time_ms, "limit": 1000,
+            })
+            payload = self._get(f"/fapi/v1/fundingRate?{query}")
+            pages.append(payload)
+            if not isinstance(payload, list):
+                raise MarketDataError("funding history response is not an array")
+            if not payload:
+                break
+            if len(payload) > 1000:
+                raise MarketDataError("funding history page exceeds requested limit")
+            page_records: list[FundingRateRecord] = []
+            for row in payload:
+                if not isinstance(row, dict) or row.get("symbol") != symbol:
+                    raise MarketDataError("funding history contains a malformed or mismatched row")
+                funding_time = _as_int(row.get("fundingTime"), "fundingTime")
+                rate_type = row.get("rateType")
+                if rate_type not in {"Regular", "Special"}:
+                    raise MarketDataError("funding history contains an unknown rateType")
+                record = FundingRateRecord(
+                    symbol=symbol,
+                    funding_time_ms=funding_time,
+                    funding_rate=_as_decimal(row.get("fundingRate"), "fundingRate"),
+                    mark_price=_as_decimal(row.get("markPrice"), "markPrice", positive=True),
+                    rate_type=rate_type,
+                )
+                if not start_time_ms <= funding_time <= end_time_ms:
+                    raise MarketDataError("funding history returned an event outside requested coverage")
+                if funding_time in records:
+                    raise MarketDataError("funding history contains a duplicate funding timestamp")
+                records[funding_time] = record
+                page_records.append(record)
+            if len(payload) < 1000:
+                break
+            last_time = page_records[-1].funding_time_ms
+            if last_time >= end_time_ms:
+                break
+            next_cursor = last_time + 1
+            if next_cursor <= cursor:
+                raise MarketDataError("funding history pagination made no progress")
+            cursor = next_cursor
+        ordered = tuple(records[key] for key in sorted(records))
+        source_digest = _digest(tuple(pages))
+        return FundingHistorySnapshot(
+            symbol=symbol,
+            coverage_start_ms=start_time_ms,
+            coverage_end_ms=end_time_ms,
+            events=ordered,
+            source="binance_usdm_funding_rate_history",
+            source_digest=source_digest,
         )
