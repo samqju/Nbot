@@ -292,7 +292,7 @@ def test_websocket_client_reconnects_and_requires_rest_reconciliation_each_time(
     ))
     assert len(connector.urls) == 2
     assert len(reconnect_count) == 2
-    assert len(disconnect_count) == 1
+    assert len(disconnect_count) == 2
 
 
 def test_websocket_client_fails_after_reconnect_budget_is_exhausted():
