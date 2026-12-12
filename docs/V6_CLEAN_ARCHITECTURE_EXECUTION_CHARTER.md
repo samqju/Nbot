@@ -70,9 +70,10 @@ A responsibility has one canonical owner. Avoid duplicate scanners, feeds, sched
 ### Milestone 0 — Freeze the design and scope
 
 **Work**
-- Define package boundaries, canonical record contracts, configuration, status vocabulary, ownership, and integration test plan.
-- Define public-data permissions and confirm no order authority exists in the research runtime.
-- Freeze the risk and paper-execution assumptions before collecting labels.
+- Define the single-app Python package boundaries and one owner per responsibility; define canonical record contracts, typed configuration groups, status vocabulary, stable IDs, UTC time, and error handling.
+- Define the public-data-only observation boundary and confirm the research runtime has no credentials, signed account endpoints, or order authority.
+- Freeze the simulation-only paper-risk baseline, side-correct fill assumptions, fees, slippage, funding treatment, and fail-closed rules before collecting labels.
+- Define contract, configuration, market, decision, evidence, paper, and end-to-end regression acceptance tests.
 - Establish the progress ledger and change-control process.
 
 **Exit gate**
