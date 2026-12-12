@@ -55,6 +55,7 @@ class PairedEntry:
     anchor_agg_id: int
     anchor_trade_time_ms: int
     horizon_ms: int = HORIZON_MS
+    anchor_quote_update_id: int = 0
 
     def __post_init__(self) -> None:
         if (not self.decision_id or not self.symbol
@@ -100,6 +101,7 @@ class PairedTick:
     quote_update_id: int
     bid: float
     ask: float
+    source_digest: str = ""
 
 
 @dataclass
@@ -170,6 +172,10 @@ class _Path:
     def __post_init__(self) -> None:
         self.last_agg_id = self.entry.anchor_agg_id
         self.last_trade_time_ms = self.entry.anchor_trade_time_ms
+        self.last_quote_update_id = (
+            self.entry.anchor_quote_update_id
+            if self.entry.anchor_quote_update_id > 0 else None
+        )
         self.digest.update(_encode({"v": VERSION, "entry": asdict(self.entry)}))
 
     @property
@@ -377,8 +383,8 @@ def persist_to_v5_ledger(store: object, results: tuple[ArmResult, ...]) -> None:
     """Idempotent append per policy, using V5's immutable ledger contract.
 
     Caller must initialize the ledger and first record the frozen decision.
-    A mid-write exception is retried using identical rows; this is NOT an
-    atomic cross-policy transaction, so never acknowledge before all succeed.
+    All three policy outcomes are committed in one SQLite transaction. The
+    caller acknowledges the in-memory completion only after that commit succeeds.
     """
     from .v5_foundation import V5EvidenceStore
     if (not isinstance(store, V5EvidenceStore) or len(results) != len(EXIT_POLICIES)
@@ -389,14 +395,7 @@ def persist_to_v5_ledger(store: object, results: tuple[ArmResult, ...]) -> None:
                    or (r.status == "SCORED") != (r.accounting is not None)
                    for r in results)):
         raise ValueError("V5_PAIRED_PERSISTENCE_CONTRACT_INVALID")
-    for result in results:
-        store.record_outcome(
-            decision_id=result.decision_id,
-            exit_policy_id=result.policy_id,
-            evidence_digest=result.evidence_digest,
-            result=result.accounting,
-            unscorable_reason=result.reason if result.status == "UNSCORABLE" else None,
-        )
+    store.record_outcomes_batch(results)
 
 
 def submit_order(*_args, **_kwargs):

@@ -7,7 +7,7 @@
 >
 > Repository: `samqju/Nbot`. Branch: `main`; new work goes through reviewed PRs.
 > First PR: [#30](https://github.com/samqju/Nbot/pull/30).
-> Last update: **2026-10-12**, paired-exit lab merged as PR #36; milestone progress recorded in PR #37.
+> Last update: **2026-12-09**, paired-exit lab merged as PR #36; milestone progress recorded in PR #37.
 >
 > **Safety invariant: Research / Paper only. No order authority.**
 > No change to Execution role, private Binance credentials or real-money order
@@ -34,7 +34,7 @@
 9. No environment may place an actual order without a separately approved
    execution design and explicit user authorization.
 
-## Current status — 2026-10-12
+## Current status — 2026-12-09
 
 | Item | Status | Evidence / outstanding action |
 |---|---|---|
@@ -81,11 +81,12 @@ observations, not future availability guarantees. Do not run another full
 
 ## Design principles and non-negotiable invariants
 
-1. **Entry quality before volume.** Maximum 100 concurrently active V5
-   hypothesis *entries*, but never a quota: zero good opportunities means
-   zero qualified entries. Do not fill vacancies with invented "model only"
-   trades. Separately marked, bounded exploratory samples may observe
-   rejected ideas to learn about false positives/negatives.
+1. **Entry quality before volume.** Each completed observation cycle scans the
+   entire eligible USDT perpetual universe and selects at most 20 unique new
+   symbol/side opportunities; 20 is a hard ceiling, never a quota. Open virtual
+   positions continue to be tracked independently until resolution. Do not fill
+   vacancies with invented "model only" trades. Separately marked, bounded
+   exploratory samples may observe rejected ideas to learn about false positives/negatives.
 2. **Causality.** Features computed using only market evidence captured at
    or before decision time, complete and provably point-in-time 5-minute
    events. Never train on future features, leaked labels or overlapping
@@ -128,6 +129,107 @@ observations, not future availability guarantees. Do not run another full
 14. **Reproducibility.** Every new policy version, trained artifact and
     decision carries stable IDs/digests; repeatable tests and independent
     audit queries, with full diagnostic errors and clean successful CI dots.
+
+## Current branch work — PR #51 (not merged or deployed)
+
+The isolated branch `work/v5-governance-lifecycle` adds an independent
+governance ledger and whole-universe scan planner. PR #51 is still a draft.
+The scanner planner is pure: it does not fetch exchange data or prove scan
+coverage. The following capture increment is also in that PR:
+
+- [x] Add a public, credential-free full exchange inventory capture using
+      Binance USD-M exchangeInfo, 24-hour ticker, book ticker and premium index.
+- [x] Retain every exchange contract row, including non-eligible contracts and
+      explicit exclusion reasons; do not apply the V3 top-N universe truncation.
+- [x] Keep eligible symbols with missing/invalid market context in the inventory
+      and mark them incomplete. A scan is not complete if any eligible symbol
+      lacks required snapshot context.
+- [x] Add a dedicated append-only V5 SQLite universe ledger with per-contract
+      records, source payload digests, idempotent exact retries and immutable
+      update/delete guards.
+- [x] Add fixture tests for completeness, exclusions, data gaps, duplicate
+      contracts, timestamp alignment, ledger immutability and no order authority.
+- [x] Add a bounded, shared-rate-limiter closed-candle acquisition adapter:
+      request the 49 completed 5-minute bars needed by the frozen V5 selector
+      for every eligible symbol; persist explicit per-symbol success/failure.
+- [x] Add an append-only V5 experience ledger for candle batches, per-symbol
+      coverage, individual candle rows and directional decisions.
+- [x] Generate one LONG and one SHORT decision record for every eligible
+      symbol. Incomplete candle histories are UNscorable; complete histories
+      are evaluated by the existing frozen selector. Missing instrument rules
+      and depth remain explicit rejection reasons, so no incomplete candidate
+      can qualify. The decision builder can accept verified per-symbol
+      instrument/depth evidence when a full-universe source is implemented.
+- [x] Add an explicit one-cycle orchestrator that persists the universe
+      snapshot, candle batch and decision batch in sequence. It is opt-in and
+      does not schedule itself or connect to the deployed collector.
+- [x] Bind decision IDs to the universe and candle evidence digests; exact
+      retries are idempotent and changed evidence creates a distinct batch.
+- [x] Capture instrument rules once for every eligible symbol from one
+      point-in-time exchangeInfo payload; retain per-symbol missing/invalid
+      rule reasons instead of silently dropping contracts.
+- [x] Add a bounded fresh-depth capture for a configurable shortlist (hard cap
+      20 per cycle), with explicit CAPTURED / FAILED / NOT_REQUESTED coverage.
+      This avoids exhausting the shared Binance request-weight budget and
+      prevents stale whole-market depth bursts from being treated as valid.
+      Depth remains a second-stage quality check, not a whole-market scan input.
+- [x] Persist quality batches and every symbol's rule/depth coverage in a
+      separate append-only V5 ledger with exact-retry idempotency and immutable
+      update/delete guards.
+- [x] Add a versioned deterministic preliminary screen over every eligible
+      symbol and both directions. It uses closed-candle BTC regime, the frozen
+      setup families, relative volume, spread, 24h liquidity and modeled costs.
+      It uses an explainable lexicographic priority tuple, not an uncalibrated
+      weighted score or profitability claim; no candidate is forced into slots.
+- [x] Record all considered, rejected and unscorable symbol/side rows plus the
+      maximum-20 unique-symbol shortlist in a separate append-only ledger.
+- [x] Add a fresh-depth follow-up that consumes the preliminary shortlist and
+      reuses the already captured instrument rules instead of refetching them.
+- [x] Refresh bid/ask, 24h quote volume and funding for each shortlisted
+      symbol after screening, then capture that symbol's depth immediately.
+      Each source has its own timestamp/digest; pre-screen or pre-context depth
+      is rejected and every requested symbol retains explicit success/failure.
+- [x] Connect the full opt-in sequence: universe -> candles -> full-universe
+      instrument rules -> preliminary screen -> per-symbol market refresh/depth
+      -> final LONG/SHORT decisions. Non-shortlisted and failed-refresh symbols
+      remain explicit rejected records; incomplete candles remain unscorable.
+      Only the direction that won the one-side-per-symbol shortlist can qualify.
+      Refreshed context/depth is persisted in append-only V5 ledgers.
+- [x] Add qualified-decision virtual-entry admission requiring a fresh
+      externally supplied quote/trade anchor, instrument rules, explicit
+      virtual risk budget, side-correct bid/ask and quantity-step sizing.
+- [x] Persist immutable virtual-entry evidence bound to the experience decision,
+      instrument rules, quote/trade anchor, market-refresh digest and admission
+      policy. A symbol cannot hold duplicate active virtual entries.
+- [x] Connect admitted entries to the existing three-policy paired exit lab;
+      ingest caller-supplied chronological quote/trade ticks and require a
+      typed funding-coverage proof before scoring. Missing coverage is
+      UNSCORABLE, never zero funding.
+- [x] Persist all three exit-policy outcomes atomically. On restart, any
+      uncheckpointed entry is marked UNSCORABLE rather than silently resumed
+      from incomplete in-memory state.
+- [ ] Integrate the actual joint WSS quote/aggTrade feed and durable replay
+      checkpoints so open virtual positions can continue safely across restarts.
+      The current bridge consumes externally supplied events and is not a feed.
+- [ ] Connect funding event/range records to a verified funding-coverage proof
+      source; current typed proof is a fail-closed contract, not a collector bridge.
+- [ ] Add scheduling, retry/recovery, operational health and measured Binance
+      request-weight tests before any unattended capture.
+- [x] Run the complete repository regression suite on earlier PR head: **1,470 tests passed** ([GitHub Actions run 48338638634](https://github.com/samqju/Nbot/actions/runs/48338638634)).
+- [x] Full repository regression including integrated shortlist refresh,
+      immediate depth capture, final decision linkage and append-only refresh
+      persistence: **1,498 tests passed** on PR head
+      `51c3739bf579f02bd0359ff4a4655b19f02d9e27`
+      ([GitHub Actions run 48350557838](https://github.com/samqju/Nbot/actions/runs/48350557838)).
+- [ ] Full regression including the new virtual-entry bridge, immutable entry
+      ledger, atomic paired outcomes and restart fail-closed tests is running
+      on the latest PR head; do not claim it passed until complete.
+
+This is an **opt-in research capture and virtual-replay prototype**, not yet
+an unattended experience-collection system. It consumes externally supplied
+quote/trade events and funding proofs; the real WSS adapter, durable replay
+checkpoints, verified funding bridge, scheduler and operational recovery remain
+outstanding. It does not change the deployed collector or any V3/V4 database.
 
 ## Milestone register — start to finish
 
@@ -460,3 +562,254 @@ diagnostics if tests fail. **No masking errors to achieve cosmetic silence.**
   installed, started and observed.
 - Treat both RESEARCH and PAPER as no-order-authority, even if a Champion exists.
 - If a PR changed a V5 contract, update this document **in the same PR**.
+
+
+## PR #51 addendum — 2026-12-10: durable replay and WSS adapter (not CI-verified)
+
+The draft branch now adds:
+- [x] Append-only, hash-chained per-decision replay journal for tick and feed-gap events, immutable rows, exact retry handling, source digests and contiguous aggregate-trade IDs.
+- [x] Bind first replay event to the entry's original aggregate-trade anchor; reject gaps, altered payloads, changed retries and post-gap ticks.
+- [x] Optional virtual-engine recovery: rebuild the paired three-exit state by replaying verified events. Without an explicitly supplied/initialized journal, preserve the existing fail-closed unscorable restart behaviour.
+- [x] Read-only Binance USD-M combined WSS adapter for bookTicker + aggTrade, limited to 20 symbols, fresh quote/trade pairing, SHA-256 source evidence, explicit stale/missing-quote and disconnect gaps, and bounded reconnect delay.
+- [x] Explicit async feed-to-engine bridge; it starts only when a caller invokes it. No scheduler, private API or order authority.
+- [ ] Latest-head full CI and independent code review. The prior 1,508-test run applies only to commit `58c4eddd5276891004e230e699e18cc0d080624f`; no status checks are currently reported for the newer replay/WSS commits.
+- [ ] Live exchange connection smoke test in a controlled read-only environment, reconnect/aggregate-ID continuity tests, resource tests and operational handover.
+- [ ] Funding settlement collector and coverage verification remain separate outstanding work.
+
+This addendum is not evidence of a running feed or deployed V5 service. The adapter and journal remain opt-in prototypes; no VPS or legacy V3/V4 component was changed.
+
+| Date | Decision | Why / implication |
+|---|---|---|
+| 2026-12-10 | Persist V5 virtual replay events before in-memory processing; recover only from a verified event chain | A restart can reconstruct the exact observed path without inventing missed events; sequence or feed gaps remain unscorable. |
+| 2026-12-10 | Use a read-only combined Binance USD-M bookTicker/aggTrade stream, bounded to the current shortlist cap | Pair actual trades with a fresh preceding quote; explicit disconnects and quote gaps invalidate affected paths. |
+
+
+## PR #51 addendum — funding capture integration
+
+- [x] Read-only capture through the existing credential-free Binance USD-M public funding-history client.
+- [x] Exact per-trade funding interval query with the public server clock checked before and after capture.
+- [x] Preserve all returned symbol-matching settlement records; reject missing mark prices, duplicate timestamps, invalid events, API errors, and windows that have not closed.
+- [x] Persist capture proof and settlement events in a separate append-only V5 SQLite ledger with digest-bound idempotency and immutable rows.
+- [x] Add an explicit virtual-trade operation that persists funding capture before finalizing the three exit-policy outcomes. Incomplete capture remains UNSCORABLE.
+- [ ] Latest-head full regression and code review; latest changes are not yet CI-verified.
+- [ ] Controlled read-only live endpoint smoke test, funding pagination test against realistic API responses, and operational scheduling/recovery.
+- [ ] Candidate generation/evaluation, forward paper probation, live approval/monitoring lifecycle remain outstanding.
+
+The public history endpoint is treated as a successful source response, not as a cryptographic attestation. A successful empty response is recorded as zero returned settlement events for that interval; no events are fabricated. No scheduler, deployment, private endpoint, or order authority is added.
+
+
+## PR #51 addendum — governance state-machine hardening
+
+- [x] Offline evaluation must bind to the registered candidate digest and a distinct unseen dataset digest.
+- [x] Paper probation requires the exact offline-pass event for that candidate.
+- [x] Paper results require the matching candidate digest and a valid period beginning after probation starts and ending before result recording.
+- [x] Live authorisation requires the exact paper-pass event, matching model digest, explicit confirmation, scope, risk-policy digest and expiry.
+- [x] Live health events require an active, unexpired authorisation for the same model digest; WARNING is visible, HEALTHY clears warning, SUSPENDED revokes authority.
+- [x] Governance event payload digests are verified on read; event timestamps must strictly increase; non-finite metrics are rejected.
+- [ ] Latest-head full regression and adversarial transition tests are pending.
+- [ ] Candidate generation/training, model artefact verification, leakage-safe dataset construction, forward paper execution, operational risk monitoring and live integration remain outstanding.
+
+This is governance-ledger hardening only. It does not train a model, approve live trading, or grant any order authority.
+
+
+Additional governance rule: once a candidate version is SUSPENDED, that same candidate ID cannot be reauthorised. A replacement or revised model must use a new candidate identity and repeat offline evaluation, forward paper probation and explicit approval.
+
+
+## V5 candidate factory progress — 2026-12-10
+
+- Added `nbot/observation/v5_candidate_factory.py`: frozen feature/label dataset contract, content-addressed datasets, deterministic LightGBM candidate training, exact model/training provenance, isolated immutable candidate registry, chronological unseen evaluation with a four-hour purge boundary, top-one-per-event candidate selection, and comparison against an explicitly supplied frozen baseline.
+- Added explicit governance bridge functions to register the exact candidate digest and record offline evaluation evidence. These calls do not start paper probation or grant live permission.
+- Added focused tests in `tests/test_v5_candidate_factory.py`.
+- This is the model factory core only. The evidence-to-feature exporter that reconstructs training rows from V5's persisted candles, decisions, virtual entries, replay journals and confirmed funding is still required before real V5 experience can train a model. Rejected/non-entered decisions must not be silently labelled as losses or dropped from coverage reporting.
+- Candidate training/evaluation has not yet passed full regression on this commit. No candidate has been generated from live collected V5 experience; no paper contest, scheduler, deployment or live trading is enabled.
+
+
+## PR #51 addendum — evidence export audit — 2026-12-10
+
+- [x] Add read-only decision-to-entry-to-outcome coverage audit with digest and cross-ledger lineage checks.
+- [x] Persist an append-only per-decision link to the exact shortlist-refresh record or original universe-snapshot record; qualified decisions require a refresh link.
+- [x] Preserve every experience decision in the manifest; rejected opportunities remain `COUNTERFACTUAL_PENDING`, and missing/invalid outcomes are never converted to losses.
+- [x] Add selected-exit-policy filtering; source ledgers remain untouched.
+- [ ] Add an explicit per-decision reference to the exact market-refresh context used for shortlisted decisions; candle rows already persist taker-buy volumes and scored accounting already contains exit timestamps.
+- [x] Persist an immutable per-decision funding-capture digest and proof link; exporter verifies the funding ledger capture payload, proof equality, shared outcome digest and coverage window.
+- [ ] Add counterfactual shadow replay for rejected/non-entered opportunities before claiming broad-universe unbiased training coverage.
+- [x] Add focused tests for evidence coverage, digest rejection and market-context linkage.
+- [x] Complete latest-head full regression and fix any failures (1,535 tests passed on commit `5e841d3`).
+- [x] Add focused tests for counterfactual future-candle coverage and append-only persistence.
+
+The audit deliberately emits zero training examples until all required features, outcome maturity and funding lineage can be verified. This is a fail-closed coverage milestone, not a completed production exporter or a model-training dataset.
+
+
+## Counterfactual replay — first milestone
+
+- [x] Add full-universe matured 4-hour future-candle capture, anchored strictly after an explicit common decision-time boundary.
+- [x] Preserve complete/incomplete coverage for every decision-batch symbol in a separate append-only ledger.
+- [x] Validate exact 48-bar horizon, candle identity/timestamps, clock agreement, and horizon maturity.
+- [x] Add first conservative gross-only shadow path simulator: first future candle open, fixed 2R target, explicit stop/target ambiguity, and full decision manifest. It emits no training examples and is not a fill/cost/funding simulator.
+- [ ] Bind shadow outcomes to the exact entry market context, selected exit policy, funding capture proof and maturity timestamp.
+- [ ] Integrate coverage manifest so rejected/non-entered opportunities are retained and only fully proven outcomes can reach candidate datasets.
+
+This first milestone captures future market evidence only. It is not a counterfactual outcome engine and creates no training labels.
+
+
+The first simulator is intentionally gross-only and remains blocked from training. Exact persisted decision-context binding, marketable bid/ask execution evidence, cost/funding proof, durable outcome ledger and exporter integration remain required before this milestone can be considered complete.
+
+
+## PR #51 addendum — durable counterfactual outcome lineage — 2026-12-10
+
+- [x] Add a separate append-only SQLite ledger for counterfactual simulation batches and one outcome row per decision.
+- [x] Require the exact decision batch and future-candle batch to exist in their source ledgers before outcome persistence.
+- [x] Verify persisted decision payload digests and require a valid immutable decision-to-context link for every decision.
+- [x] Verify exact shortlist-refresh source records and all persisted future-candle coverage/candle rows.
+- [x] Bind every outcome to its decision digest, context-link digest, decision-batch digest and future-candle-batch digest.
+- [x] Add immutable update/delete triggers, exact-retry idempotency, row/batch digest verification on reads, and focused tests.
+- [ ] Extend the exporter to read the new counterfactual manifest while preserving all decision statuses and never treating no-entry/rejected rows as losses.
+- [ ] Add independently verified marketable bid/ask execution costs, funding proof and outcome maturity before any net-R training label can be emitted.
+
+The new ledger stores the current simulator's gross-only reference-price results. It does not convert them into fills, after-cost outcomes or training labels. It remains research-only and has no order authority.
+
+
+## PR #51 addendum — counterfactual manifest integration — 2026-12-10
+
+- [x] Add optional read-only counterfactual outcome-ledger input to the evidence export audit.
+- [x] Verify outcome-batch digests, per-row digests, source decision-batch identity, decision digest and exact point-in-time context-link digest.
+- [x] Extend each export coverage row with counterfactual batch/candle/outcome digests, status and reason while preserving the actual virtual-trade evidence fields.
+- [x] Keep rejected `NOT_SELECTED_NO_ENTRY` records visible as `COUNTERFACTUAL_PENDING`, explicitly not losses.
+- [x] Block gross-only counterfactual paths from training pending verified costs, funding and maturity evidence; training examples remain empty.
+- [ ] Build a conservative, separately labelled counterfactual entry/exit policy for rejected and non-entered decisions; validate fill/cost/funding evidence and label maturity before any training export.
+
+This integration audits and exposes the counterfactual evidence population; it does not claim unbiased counterfactual labels or enable model training from these gross-only paths.
+
+
+## PR #51 addendum — uniform all-decision counterfactual plan builder — 2026-12-10
+
+- [x] Add a separate versioned policy that plans the same hypothetical first-future-open entry for qualified and rejected directional decisions.
+- [x] Derive a one-ATR stop from the last completed decision-time close using the selector's 14-period true-range calculation; set a fixed 2R target.
+- [x] Require verified decision-candle and future-candle batch lineage; emit one PLANNED/NO_PLAN row per decision.
+- [x] Fail closed on incomplete history, invalid ATR/prices, or a future open that has already gapped through the stop; never force an entry.
+- [x] Add focused tests proving rejected decisions can receive the same hypothetical plan without changing their original decision status.
+- [ ] Connect these plans to a separate all-decision gross-path simulator and durable outcome ledger without mixing them with actual virtual trades.
+- [ ] Add verified bid/ask fill costs, funding proof and label maturity before any counterfactual result can reach training.
+
+This is a plan-generation prototype, not a claim that rejected opportunities were actually tradable or profitable. No training examples or order authority are added.
+
+
+## 2026-12-10 — uniform all-decision counterfactual replay milestone
+
+- [x] Separate all-decision entry-plan policy: first future open, one ATR stop from the last completed decision candle close, fixed 2R target.
+- [x] Separate gross-only OHLC simulator that revalidates the plan batch and emits one explicit result per qualified, rejected or unscorable decision.
+- [x] Separate immutable outcome database with source-ledger and context-link lineage, digest verification, exact-retry idempotency and no order authority.
+- [ ] Latest-head full CI and independent review.
+- [ ] Bid/ask fill/cost reconstruction, verified funding, and outcome maturity are still absent. Gross-only results must not enter candidate training.
+
+
+## PR #51 addendum — all-decision counterfactual exporter integration — 2026-12-10
+
+- [x] Extend the read-only evidence exporter with a separate optional input for the uniform all-decision policy outcome ledger.
+- [x] Verify batch/row digests, decision and plan identity, original decision status and exact immutable context-link digest.
+- [x] Preserve qualified, rejected and unscorable statuses; gross-only rejected paths are no longer left as merely "pending" when a hypothetical path exists.
+- [x] Keep the all-decision policy ledger separate from actual virtual-trade and selector-based counterfactual evidence.
+- [x] Keep training examples empty until verified bid/ask costs, funding and label maturity are independently available.
+- [ ] Add executable, point-in-time cost evidence and maturity proof; do not infer historical bid/ask fills from OHLC candles.
+
+
+## PR #51 addendum — explicit label maturity proof — 2026-12-10
+
+- [x] Add a separate maturity-proof builder that verifies the exact persisted funding capture and its immutable event rows.
+- [x] Require gap-free funding proof covering the complete entry-to-exit interval for the same symbol.
+- [x] Apply a versioned 24-hour finality delay after the later of trade exit and funding-capture time.
+- [x] Persist proofs in a separate append-only V5 ledger with digest verification, exact retry and immutable update/delete guards.
+- [x] Add focused tests for valid maturity, early rejection, incomplete coverage, symbol mismatch, tampered proof digest and immutable storage.
+- [x] Integrate maturity proofs into the read-only evidence exporter and verify exact decision, symbol, entry/exit, accounting, funding capture/proof, and outcome-evidence linkage.
+- [ ] Add verified prospective quote-based cost evidence and link it to counterfactual outcome paths.
+- [ ] Build prospective quote-based cost evidence for counterfactual opportunities; historical OHLC paths without contemporaneous quotes remain ineligible for after-cost labels.
+
+The 24-hour delay is a conservative research policy, not an exchange finality guarantee. No training examples or order authority are added by this milestone.
+
+
+### Maturity proof exporter integration — 2026-12-10
+
+- [x] Maturity proof includes exact decision ID and persisted outcome evidence digest.
+- [x] Exporter validates proof digest, server-clock evidence, 24-hour delay, funding proof/capture, accounting digest, symbol, and trade window.
+- [x] Reject duplicate, orphan, or mismatched maturity proofs.
+- [x] Keep all rows blocked from training until point-in-time feature reconstruction and complete population coverage are implemented.
+
+
+## PR #51 addendum — prospective rejected-opportunity sampling plan — 2026-12-10
+
+- [x] Add a deterministic, versioned stratified sampling manifest for rejected symbol opportunities, capped at 20 unique symbols per cycle.
+- [x] Allocate the bounded sample proportionally across regime strata with deterministic Hamilton rounding and hash-based within-stratum selection.
+- [x] Record every decision row as SAMPLED, NOT_SAMPLED, or NOT_ELIGIBLE; record population, sample count and inclusion probability for each eligible stratum.
+- [x] Exclude symbols already tracked by primary virtual capture and subtract those symbols from the shared 20-symbol stream budget.
+- [x] Persist the manifest in an append-only ledger and bind it to the exact decision batch and context links before any capture begins.
+- [x] Build a separate quote-anchored replay engine that anchors entry to the first valid post-decision paired quote/trade event, uses LONG ask/SHORT bid entries and LONG bid/SHORT ask exits, and enforces aggTrade continuity, quote freshness, timestamp order and explicit feed-gap invalidation.
+- [x] Add an append-only shadow replay outcome ledger bound to the exact persisted sample batch, manifest and decision digests.
+- [x] Require an exact, complete funding capture over the observed entry-to-exit interval before recording a gross-only diagnostic outcome; missing or mismatched funding remains unscorable.
+- [x] Keep modeled costs, fee-adjusted R, maturity-qualified labels and training labels unset. The replay does not assert real fills or grant order authority.
+- [x] Add a supervised combined feed coordinator that routes one read-only stream to primary and shadow paths under one shared 20-symbol subscription cap; it fails closed if active symbols exceed the fixed subscription set.
+- [ ] Add durable shadow feed-event checkpoints and deterministic restart replay. Until then, a process restart must invalidate shadow paths rather than assume uninterrupted evidence.
+- [ ] Add statistically justified sample weighting, point-in-time feature reconstruction, complete population coverage and maturity before any shadow evidence can enter candidate training.
+
+The quote-shadow engine is an explicit caller-driven research component, not a running feed service. Its observed executable-side quote prices are diagnostic reference observations, not exchange fills. Inclusion probabilities do not establish that the sampled cohort represents the entire market without weighting and validation.
+
+
+## Architecture consolidation review — 2026-12-11
+
+The source review is recorded in [NBOT V5 Architecture Consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md). Key findings:
+
+- The application entry points remain the legacy V3 Observation runtime and V3.8 control plane; the latter still has an explicit V4 paper-selection path. The V5 modules are not imported by these entry points and are not deployed or scheduled.
+- The explicit `run_v5_experience_cycle` is the canonical one-cycle V5 capture path: full eligible universe -> 49 completed 5m candles -> full-universe instrument rules -> preliminary screen (max 20 unique symbols) -> fresh shortlist market/depth refresh -> persisted LONG/SHORT decisions.
+- The V5 scanner's 20-symbol limit is owned by `v5_preliminary_screen.py`; `v5_selection.py` provides setup evaluation, and `v5_universe_scan.py` is a separate pure planner not called by that orchestrator. Do not confuse its historical 100-capacity selector constant with the final 20-symbol shortlist.
+- Parallel counterfactual implementations are retained but assigned different roles: the earlier selector-oriented gross OHLC simulator is a historical comparator; the later uniform all-decision policy simulator is the canonical retrospective diagnostic. Neither proves fills or net labels.
+- No legacy file is deleted. V3/V4 runtime, stores and operator workflows remain protected until a separately approved, verified cutover. Current VPS process state has not been rechecked by this source-only review; older status rows below are historical last-reported state, not a current live check.
+
+**Consolidation status: architecture boundary documented; runtime consolidation not complete.** Next: complete the dependency/reference map, persist the rejected-sample manifest, build quote-anchored rejected shadow replay, then connect primary V5 feed/replay/funding before building the evidence-to-feature exporter. No scheduling or V5 runtime cutover until those gates pass.
+
+
+## Dependency-map audit — 2026-12-11
+
+- [x] Inspect the V5 experience, screening, market-quality, shortlist, selection, virtual-trade, feed, replay, funding, evidence, candidate and governance import paths.
+- [x] Confirm legacy `run_observation.py` and `run_observation_control.py` do not initialize the V5 experience or trading-research pipeline.
+- [x] Classify `v5_selection.py` as shared core; retain `v5_market_quality.py` because the persisted capture path imports its depth parser; classify `v5_universe_scan.py` as an optional pure planner not used by the canonical experience orchestrator.
+- [x] Record two delayed two-way dependency seams: experience/preliminary-screen contracts and virtual-trade/funding proof contracts. Extract shared contracts before runtime integration.
+- [ ] Add import-order tests and end-to-end tests for the complete experience cycle.
+- [ ] Persist the rejected-opportunity sample manifest and build isolated quote-anchored shadow replay.
+- [ ] Connect primary feed, replay recovery, funding and virtual-trade processing under one bounded stream manager.
+- [ ] Complete point-in-time feature reconstruction, verified after-cost labels, population coverage and justified sample weighting before candidate training.
+
+The source dependency map is documented in [NBOT V5 Architecture Consolidation](NBOT_V5_ARCHITECTURE_CONSOLIDATION.md). This audit made documentation changes only: no modules were deleted, no legacy runtime or data was changed, and no V5 service was activated.
+
+
+### Durable rejected-sample manifest milestone — 2026-12-11
+
+- [x] Bind the sample manifest digest to the exact primary-tracked symbol set used during sampling.
+- [x] Add a separate append-only SQLite ledger for manifests and every sampled/not-sampled/not-eligible decision row.
+- [x] Require the exact decision batch and persisted decision/context-link rows in the experience ledger before append.
+- [x] Recompute the deterministic manifest from the original batch and tracked-symbol set before persistence.
+- [x] Add immutable update/delete guards, idempotent exact retries, source digests and row-level integrity checks.
+- [x] Keep the ledger research-only with no feed, fills, training labels or order authority.
+- [ ] Build the separate quote-anchored shadow-entry/replay path using fresh side-correct bid/ask and continuous aggTrade evidence; WSS gaps and stale quotes remain unscorable.
+- [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
+
+The manifest can now be durably recorded against an already-persisted decision batch. This does not itself start capture or establish sample representativeness.
+
+
+## PR #51 addendum — quote-anchored rejected-opportunity shadow replay — 2026-12-12
+
+- [x] Add `v5_shadow_replay.py` as an isolated replay path over only persisted SAMPLED rejected decisions.
+- [x] Anchor each hypothetical entry to the first valid paired quote/trade event at or after decision time; use side-correct entry/exit quote sides and a frozen decision-time stop with a 2R diagnostic target.
+- [x] Require contiguous aggregate-trade IDs, monotonic event time, fresh quotes, valid source digests and explicit invalidation on disconnect/gap.
+- [x] Require a digest-verified, complete funding capture exactly covering the observed entry-to-exit interval before any gross-only diagnostic R is recorded.
+- [x] Persist outcomes in a separate append-only SQLite ledger; explicitly leave fee-adjusted R and training labels empty.
+- [x] Correct the sampler so primary-tracked symbols consume capacity in the same total 20-symbol budget; shadow symbols use only remaining slots.
+- [ ] Connect the primary and shadow engines to one supervised read-only feed manager, with durable replay/checkpoints and restart/resource tests.
+- [ ] Build verified quote-cost and maturity linkage, then point-in-time features, population coverage and justified sample weighting before training.
+
+This stage does not run the WebSocket feed, claim exchange fills, create after-cost labels, or change primary virtual trades. All replay inputs are explicit; missing evidence remains unscorable.
+
+
+## Shared supervised feed coordinator — 2026-12-12
+
+`v5_supervised_feed.py` adds one explicit coordinator around the existing read-only `v5_binance_wss.py` adapter. It verifies primary recovery has completed, verifies that the union of active primary and sampled-shadow symbols is covered by the one fixed subscription set, and routes each paired quote/trade event to both engines. Disconnect, quote-gap and feed-uncertain events are fanned out to both engines. A later active symbol not covered by the fixed subscription set invalidates affected paths and raises rather than silently opening another socket or exceeding 20 symbols.
+
+The coordinator is caller-started and does not schedule itself. It does not yet rotate subscriptions as the active set changes, and it does not durably checkpoint shadow replay state. The primary virtual-trade path retains its existing per-decision replay journal. Shadow replay must be explicitly invalidated on process restart until its own durable event journal/replay is implemented. No exchange orders or live trading authority are introduced.
