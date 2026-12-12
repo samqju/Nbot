@@ -68,7 +68,7 @@ def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS
 
 def reconciled_book(limit=30000):
     manager = MarketStreamBook(20, limit)
-    manager.set_active_symbols(["BTCUSDT", "ETHUSDT"])
+    manager.set_active_symbols(["BTCUSDT"])
     assert manager.reconcile(snapshot(), NOW_MS)
     return manager
 
