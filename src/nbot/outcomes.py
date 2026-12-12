@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Iterable
+from collections.abc import Mapping
 
 from .dataset import DatasetContractError, OutcomeRecord, _digest
 from .domain import OutcomeStatus
@@ -287,14 +287,14 @@ class OutcomeProjector:
         observation = next(
             (
                 item for item in snapshot_payload.get("observations", [])
-                if isinstance(item, dict) and item.get("symbol") == trade.symbol
+                if isinstance(item, Mapping) and item.get("symbol") == trade.symbol
             ),
             None,
         )
         if (
             observation is None or observation.get("status") != "COMPLETE"
-            or not isinstance(observation.get("ticker"), dict)
-            or not isinstance(observation.get("quote"), dict)
+            or not isinstance(observation.get("ticker"), Mapping)
+            or not isinstance(observation.get("quote"), Mapping)
             or observation["quote"].get("time_ms", decision_time + 1) > decision_time
             or observation["ticker"].get("close_time_ms", decision_time + 1) > decision_time
         ):
