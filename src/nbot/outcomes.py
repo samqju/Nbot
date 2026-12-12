@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from collections.abc import Mapping
 
 from .dataset import DatasetContractError, OutcomeRecord, _digest
@@ -394,7 +394,29 @@ class OutcomeProjector:
             )
         if not conservative_fills:
             return "PAPER_EXECUTION_FILL_NOT_CONSERVATIVE"
-        if trade.planned_stop_risk != abs(trade.entry_price - trade.stop_price) * trade.quantity:
+        if trade.side.value == "LONG":
+            stop_exit_estimate = (
+                (trade.stop_price * (Decimal("1") - trade.adverse_slippage_fraction)
+                 / trade.price_tick_size).to_integral_value(rounding=ROUND_DOWN)
+                * trade.price_tick_size
+            )
+            risk_per_unit = (
+                trade.entry_price - stop_exit_estimate
+                + trade.entry_price * trade.taker_fee_fraction
+                + stop_exit_estimate * trade.taker_fee_fraction
+            )
+        else:
+            stop_exit_estimate = (
+                (trade.stop_price * (Decimal("1") + trade.adverse_slippage_fraction)
+                 / trade.price_tick_size).to_integral_value(rounding=ROUND_UP)
+                * trade.price_tick_size
+            )
+            risk_per_unit = (
+                stop_exit_estimate - trade.entry_price
+                + trade.entry_price * trade.taker_fee_fraction
+                + stop_exit_estimate * trade.taker_fee_fraction
+            )
+        if trade.planned_stop_risk != risk_per_unit * trade.quantity:
             return "PAPER_PLANNED_RISK_RECONCILIATION_FAILED"
         funding_cost = Decimal("0")
         sign = Decimal("1") if trade.side.value == "LONG" else Decimal("-1")
