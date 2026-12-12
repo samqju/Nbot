@@ -59,6 +59,30 @@ The binding configuration groups, validation rules, units, and effective-configu
 
 The build playbook defines the sole internal owner for each package boundary and the milestone test matrix. M1 starts with only the domain/configuration foundation and contract tests; transport, storage, decision, paper, and later research packages are added in milestone order. No runtime implementation is part of M0. The test strategy proves contracts, determinism, accounting, recovery, and absence of order authority; it does not claim profitability.
 
+## Decision 13 — Controlled reuse from existing branches
+
+Existing branches are reference libraries only. No file, module, feature, strategy, dependency, configuration, workflow, or architecture is copied into V6 merely because it exists or previously worked.
+
+Before any reuse, the proposing change must record all of the following in the V6 progress ledger or a linked source-review note:
+
+1. The exact V6 requirement and milestone that need the capability.
+2. The exact source branch, path, and commit being considered.
+3. The behavior and ownership of the source component, including its tests, dependencies, runtime assumptions, data contracts, and known limitations.
+4. Why a smaller new implementation or an already accepted V6 component is not sufficient.
+5. The minimum behavior to retain and the legacy behavior/files/dependencies to exclude.
+6. The V6-native contract and focused tests that will prove the adapted implementation.
+7. A final decision: ADAPT, REIMPLEMENT, or REJECT, with a short reason.
+
+No source component is admitted until this review is complete. A reused algorithm must be separated from its legacy wiring and rewritten to the V6 contract. Do not preserve legacy names, interfaces, configuration, persistence schemas, dependency trees, or compatibility shims unless a specific V6 requirement independently justifies them and the decision is explicitly approved in the design record. No bulk directory copies or branch merges are permitted as a shortcut.
+
+A review of representative patterns is not a claim that every file in every branch has been audited. Before a specific component is reused, its exact source must be reviewed. Unreviewed material remains excluded by default.
+
+## Decision 14 — Change-control and no-deviation rule
+
+The charter, architecture decisions, build playbook, and progress ledger are the controlling plan. Every implementation task must map to one named requirement, one current milestone, one owning package, and one observable acceptance test. If any mapping is missing, defer the task.
+
+A scope or architecture change requires a written proposal stating the problem, evidence that the current design cannot satisfy the requirement, the smallest proposed change, affected contracts/tests, migration or rollback impact, and explicit user approval before implementation. Do not silently expand scope, skip milestone gates, reorder milestones, or add interesting but unneeded features. At each session start, verify the branch, commit, ledger, and one recorded next action; at session end, record actual changes, test evidence, blockers, and exactly one next action.
+
 ## Initial implementation order
 
 1. Freeze configuration, typed records, ID/time conventions, and error/status vocabulary.
