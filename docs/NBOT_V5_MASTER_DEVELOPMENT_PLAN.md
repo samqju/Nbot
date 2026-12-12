@@ -740,12 +740,16 @@ The 24-hour delay is a conservative research policy, not an exchange finality gu
 - [x] Add a deterministic, versioned stratified sampling manifest for rejected symbol opportunities, capped at 20 unique symbols per cycle.
 - [x] Allocate the bounded sample proportionally across regime strata with deterministic Hamilton rounding and hash-based within-stratum selection.
 - [x] Record every decision row as SAMPLED, NOT_SAMPLED, or NOT_ELIGIBLE; record population, sample count and inclusion probability for each eligible stratum.
-- [x] Exclude symbols already tracked by primary virtual capture so the same symbol does not consume duplicate WSS capacity.
+- [x] Exclude symbols already tracked by primary virtual capture and subtract those symbols from the shared 20-symbol stream budget.
 - [x] Persist the manifest in an append-only ledger and bind it to the exact decision batch and context links before any capture begins.
-- [ ] Build a separate quote-anchored shadow-entry/replay path using fresh side-correct bid/ask and continuous aggTrade evidence; WSS gaps and stale quotes remain unscorable.
-- [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
+- [x] Build a separate quote-anchored replay engine that anchors entry to the first valid post-decision paired quote/trade event, uses LONG ask/SHORT bid entries and LONG bid/SHORT ask exits, and enforces aggTrade continuity, quote freshness, timestamp order and explicit feed-gap invalidation.
+- [x] Add an append-only shadow replay outcome ledger bound to the exact persisted sample batch, manifest and decision digests.
+- [x] Require an exact, complete funding capture over the observed entry-to-exit interval before recording a gross-only diagnostic outcome; missing or mismatched funding remains unscorable.
+- [x] Keep modeled costs, fee-adjusted R, maturity-qualified labels and training labels unset. The replay does not assert real fills or grant order authority.
+- [ ] Add a supervised combined stream manager that schedules the primary and shadow paths together under one 20-symbol subscription cap and persists feed/replay checkpoints.
+- [ ] Add statistically justified sample weighting, point-in-time feature reconstruction, complete population coverage and maturity before any shadow evidence can enter candidate training.
 
-This is a sampling plan only. It does not open a feed, create fills, estimate historical quotes, persist a manifest, or emit training labels. Inclusion probabilities describe the deterministic stratified design under its hash-randomization assumption; they are not evidence that the sampled cohort represents the entire market without further weighting and validation.
+The quote-shadow engine is an explicit caller-driven research component, not a running feed service. Its observed executable-side quote prices are diagnostic reference observations, not exchange fills. Inclusion probabilities do not establish that the sampled cohort represents the entire market without weighting and validation.
 
 
 ## Architecture consolidation review — 2026-12-11
@@ -787,3 +791,17 @@ The source dependency map is documented in [NBOT V5 Architecture Consolidation](
 - [ ] Link shadow path entry/exit quotes, fees, funding, finality and maturity to the exact decision; sampled outcomes remain diagnostic until a statistically valid sample-weighted training policy is implemented.
 
 The manifest can now be durably recorded against an already-persisted decision batch. This does not itself start capture or establish sample representativeness.
+
+
+## PR #51 addendum — quote-anchored rejected-opportunity shadow replay — 2026-12-12
+
+- [x] Add `v5_shadow_replay.py` as an isolated replay path over only persisted SAMPLED rejected decisions.
+- [x] Anchor each hypothetical entry to the first valid paired quote/trade event at or after decision time; use side-correct entry/exit quote sides and a frozen decision-time stop with a 2R diagnostic target.
+- [x] Require contiguous aggregate-trade IDs, monotonic event time, fresh quotes, valid source digests and explicit invalidation on disconnect/gap.
+- [x] Require a digest-verified, complete funding capture exactly covering the observed entry-to-exit interval before any gross-only diagnostic R is recorded.
+- [x] Persist outcomes in a separate append-only SQLite ledger; explicitly leave fee-adjusted R and training labels empty.
+- [x] Correct the sampler so primary-tracked symbols consume capacity in the same total 20-symbol budget; shadow symbols use only remaining slots.
+- [ ] Connect the primary and shadow engines to one supervised read-only feed manager, with durable replay/checkpoints and restart/resource tests.
+- [ ] Build verified quote-cost and maturity linkage, then point-in-time features, population coverage and justified sample weighting before training.
+
+This stage does not run the WebSocket feed, claim exchange fills, create after-cost labels, or change primary virtual trades. All replay inputs are explicit; missing evidence remains unscorable.
