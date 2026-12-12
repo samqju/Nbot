@@ -593,3 +593,248 @@ class BinanceFundingAdapter:
             source="binance_usdm_funding_rate_history",
             source_digest=source_digest,
         )
+
+
+
+class MarketStreamStatus(StrEnum):
+    SYNC_REQUIRED = "SYNC_REQUIRED"
+    RECONCILED = "RECONCILED"
+    LIVE = "LIVE"
+    OUT_OF_ORDER = "OUT_OF_ORDER"
+    GAP = "GAP"
+    STALE = "STALE"
+    INVALID = "INVALID"
+
+
+@dataclass(frozen=True, slots=True)
+class MarketStreamEvent:
+    symbol: str
+    update_id: int
+    event_time_ms: int
+    transaction_time_ms: int
+    bid_price: Decimal
+    bid_quantity: Decimal
+    ask_price: Decimal
+    ask_quantity: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise MarketDataError("stream event symbol must be non-empty")
+        for name in ("update_id", "event_time_ms", "transaction_time_ms"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise MarketDataError(f"stream {name} must be a non-negative integer")
+        for name in ("bid_price", "bid_quantity", "ask_price", "ask_quantity"):
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+                raise MarketDataError(f"stream {name} must be a positive finite Decimal")
+        if self.ask_price < self.bid_price:
+            raise MarketDataError("stream ask price is below bid price")
+        if self.transaction_time_ms > self.event_time_ms + 1000:
+            raise MarketDataError("stream transaction time is ahead of event time")
+
+
+@dataclass(frozen=True, slots=True)
+class MarketStreamState:
+    symbol: str
+    status: MarketStreamStatus
+    quote: BookQuote | None
+    last_update_id: int | None
+    last_event_time_ms: int | None
+    duplicate_count: int
+    generation: int
+    snapshot_id: str | None
+    reason_code: str | None
+
+
+class MarketStreamBook:
+    """Shortlist stream state; REST reconciliation is mandatory after reconnect."""
+
+    def __init__(self, max_active_symbols: int = 20, freshness_limit_ms: int = 30000) -> None:
+        if type(max_active_symbols) is not int or not 1 <= max_active_symbols <= 20:
+            raise ValueError("max_active_symbols must be between 1 and 20")
+        if type(freshness_limit_ms) is not int or freshness_limit_ms <= 0:
+            raise ValueError("freshness_limit_ms must be positive")
+        self._max_active_symbols = max_active_symbols
+        self._freshness_limit_ms = freshness_limit_ms
+        self._active_symbols: tuple[str, ...] = ()
+        self._states: dict[str, MarketStreamState] = {}
+        self._generation = 0
+
+    @property
+    def active_symbols(self) -> tuple[str, ...]:
+        return self._active_symbols
+
+    @property
+    def states(self) -> tuple[MarketStreamState, ...]:
+        return tuple(self._states[name] for name in self._active_symbols)
+
+    @property
+    def ready(self) -> bool:
+        return bool(self._active_symbols) and all(
+            self._states[name].status == MarketStreamStatus.LIVE for name in self._active_symbols
+        )
+
+    def set_active_symbols(self, symbols: list[str] | tuple[str, ...]) -> None:
+        if not isinstance(symbols, (list, tuple)):
+            raise MarketDataError("stream shortlist must be a list or tuple")
+        if any(not isinstance(item, str) or not item.strip() for item in symbols):
+            raise MarketDataError("stream shortlist contains an invalid symbol")
+        if len(set(symbols)) != len(symbols):
+            raise MarketDataError("stream shortlist contains duplicate symbols")
+        if len(symbols) > self._max_active_symbols:
+            raise MarketDataError("stream shortlist exceeds active-symbol limit")
+        normalized = tuple(sorted(symbols))
+        if normalized == self._active_symbols:
+            return
+        self._generation += 1
+        self._active_symbols = normalized
+        self._states = {
+            symbol: MarketStreamState(
+                symbol, MarketStreamStatus.SYNC_REQUIRED, None, None, None, 0,
+                self._generation, None, "SHORTLIST_CHANGED",
+            )
+            for symbol in normalized
+        }
+
+    def mark_disconnected(self) -> None:
+        self._generation += 1
+        self._states = {
+            symbol: MarketStreamState(
+                symbol, MarketStreamStatus.SYNC_REQUIRED, None, None, None,
+                state.duplicate_count, self._generation, None, "CONNECTION_DISCONNECTED",
+            )
+            for symbol, state in self._states.items()
+        }
+
+    def reconcile(self, snapshot: MarketSnapshot, now_ms: int) -> bool:
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("reconciliation time must be non-negative integer milliseconds")
+        snapshot_fresh = (
+            snapshot.coverage.status == CoverageStatus.COMPLETE
+            and snapshot.exchange_time_ms is not None
+            and snapshot.exchange_time_ms <= now_ms + 1000
+            and now_ms - snapshot.exchange_time_ms <= self._freshness_limit_ms
+        )
+        observations = {item.symbol: item for item in snapshot.observations}
+        reconciled = True
+        for symbol in self._active_symbols:
+            observation = observations.get(symbol)
+            if (
+                not snapshot_fresh or observation is None
+                or observation.status != DataStatus.COMPLETE or observation.quote is None
+            ):
+                self._states[symbol] = MarketStreamState(
+                    symbol, MarketStreamStatus.SYNC_REQUIRED, None, None, None,
+                    self._states[symbol].duplicate_count, self._generation,
+                    snapshot.snapshot_id, "REST_RECONCILIATION_INCOMPLETE",
+                )
+                reconciled = False
+                continue
+            self._states[symbol] = MarketStreamState(
+                symbol, MarketStreamStatus.RECONCILED, observation.quote, None,
+                observation.quote.time_ms, self._states[symbol].duplicate_count,
+                self._generation, snapshot.snapshot_id, None,
+            )
+        return reconciled
+
+    def ingest_payload(self, payload: object, now_ms: int) -> MarketStreamState:
+        if not isinstance(payload, dict) or payload.get("e") != "bookTicker":
+            raise MarketDataError("invalid USD-M bookTicker stream payload")
+        symbol = payload.get("s")
+        if not isinstance(symbol, str) or not symbol:
+            raise MarketDataError("bookTicker event has no valid symbol")
+        try:
+            event = MarketStreamEvent(
+                symbol=symbol,
+                update_id=_as_int(payload.get("u"), "stream.updateId"),
+                event_time_ms=_as_int(payload.get("E"), "stream.eventTime"),
+                transaction_time_ms=_as_int(payload.get("T"), "stream.transactionTime"),
+                bid_price=_as_decimal(payload.get("b"), "stream.bidPrice", positive=True),
+                bid_quantity=_as_decimal(payload.get("B"), "stream.bidQty", positive=True),
+                ask_price=_as_decimal(payload.get("a"), "stream.askPrice", positive=True),
+                ask_quantity=_as_decimal(payload.get("A"), "stream.askQty", positive=True),
+            )
+        except MarketDataError:
+            if symbol in self._states:
+                state = self._states[symbol]
+                self._states[symbol] = MarketStreamState(
+                    symbol, MarketStreamStatus.INVALID, state.quote, state.last_update_id,
+                    state.last_event_time_ms, state.duplicate_count, self._generation,
+                    state.snapshot_id, "INVALID_STREAM_EVENT",
+                )
+            raise
+        return self.ingest(event, now_ms)
+
+    def ingest(self, event: MarketStreamEvent, now_ms: int) -> MarketStreamState:
+        if event.symbol not in self._states:
+            raise MarketDataError("stream event symbol is not in the active shortlist")
+        state = self._states[event.symbol]
+        if state.status not in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}:
+            raise MarketDataError("stream event rejected until REST reconciliation completes")
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("stream receive time must be non-negative integer milliseconds")
+        if event.event_time_ms > now_ms + 1000 or now_ms - event.event_time_ms > self._freshness_limit_ms:
+            status, reason = MarketStreamStatus.STALE, "STREAM_EVENT_STALE_OR_FUTURE"
+        elif state.last_event_time_ms is not None and event.event_time_ms < state.last_event_time_ms:
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_EVENT_TIME_REGRESSION"
+        elif state.last_update_id is not None and event.update_id < state.last_update_id:
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_UPDATE_ID_REGRESSION"
+        elif state.last_update_id == event.update_id:
+            existing = state.quote
+            same = existing is not None and (
+                existing.bid_price == event.bid_price and existing.bid_quantity == event.bid_quantity
+                and existing.ask_price == event.ask_price and existing.ask_quantity == event.ask_quantity
+            )
+            if same:
+                duplicate = MarketStreamState(
+                    event.symbol, MarketStreamStatus.LIVE, state.quote, state.last_update_id,
+                    state.last_event_time_ms, state.duplicate_count + 1, self._generation,
+                    state.snapshot_id, "DUPLICATE_STREAM_EVENT",
+                )
+                self._states[event.symbol] = duplicate
+                return duplicate
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "DUPLICATE_UPDATE_ID_WITH_DIFFERENT_QUOTE"
+        elif (
+            state.last_event_time_ms is not None
+            and event.event_time_ms - state.last_event_time_ms > self._freshness_limit_ms
+        ):
+            status, reason = MarketStreamStatus.GAP, "STREAM_EVENT_TIME_GAP"
+        elif (
+            state.status == MarketStreamStatus.RECONCILED and state.quote is not None
+            and event.transaction_time_ms < state.quote.time_ms
+        ):
+            status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_EVENT_PRECEDES_REST_SNAPSHOT"
+        else:
+            quote = BookQuote(
+                event.symbol, event.bid_price, event.bid_quantity,
+                event.ask_price, event.ask_quantity, event.transaction_time_ms,
+            )
+            live = MarketStreamState(
+                event.symbol, MarketStreamStatus.LIVE, quote, event.update_id,
+                event.event_time_ms, state.duplicate_count, self._generation,
+                state.snapshot_id, None,
+            )
+            self._states[event.symbol] = live
+            return live
+        failed = MarketStreamState(
+            event.symbol, status, state.quote, state.last_update_id,
+            state.last_event_time_ms, state.duplicate_count, self._generation,
+            state.snapshot_id, reason,
+        )
+        self._states[event.symbol] = failed
+        return failed
+
+    def quote_for(self, symbol: str, now_ms: int) -> BookQuote | None:
+        state = self._states.get(symbol)
+        if state is None or state.status != MarketStreamStatus.LIVE or state.quote is None:
+            return None
+        if type(now_ms) is not int or now_ms < 0 or now_ms - state.last_event_time_ms > self._freshness_limit_ms:
+            self._states[symbol] = MarketStreamState(
+                symbol, MarketStreamStatus.STALE, state.quote, state.last_update_id,
+                state.last_event_time_ms, state.duplicate_count, self._generation,
+                state.snapshot_id, "STREAM_STATE_STALE",
+            )
+            return None
+        return state.quote
+
