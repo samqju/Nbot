@@ -425,3 +425,25 @@ def test_app_persists_completed_candle_history_only_after_shortlist(tmp_path):
         assert all(item.config_digest == app.config_digest for item in candle_records)
     finally:
         store.close()
+
+
+
+def test_stream_quote_record_preserves_receive_time(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-receive-time.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        assert app.activate_stream_shortlist(cycle)
+        receive_time_ms = NOW_MS + 250
+        app.ingest_market_stream_event({
+            "e": "bookTicker", "u": 991, "E": NOW_MS, "T": NOW_MS,
+            "s": "BTCUSDT", "b": "100.00", "B": "10",
+            "a": "100.10", "A": "10",
+        }, receive_time_ms)
+        record = next(
+            item for item in reversed(tuple(store.iter_records()))
+            if item.record_type == "market.stream_quote" and item.payload.get("update_id") == 991
+        )
+        assert record.payload["receive_time_ms"] == receive_time_ms
+        assert int(record.occurred_at.timestamp() * 1000) == receive_time_ms
+    finally:
+        store.close()

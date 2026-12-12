@@ -100,7 +100,7 @@ def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NO
         ))
 
 
-def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False):
+def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False, stream_entry=False, stream_receive_delay_ms=100):
     item = decision(DecisionStatus.SELECTED if selected else DecisionStatus.REJECTED)
     append_sources(store, item, include_funding=include_funding)
     policy = PaperExecutionPolicy(
@@ -108,7 +108,24 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
     )
     emitted = []
     engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=emitted.append)
-    opened = engine.open_trade(item, symbol(), quote(), Decimal("95"), NOW_MS)
+    entry_quote = quote()
+    entry_time_ms = NOW_MS
+    if stream_entry:
+        entry_quote = quote(time_ms=NOW_MS + 500)
+        receive_time_ms = NOW_MS + stream_receive_delay_ms
+        store.append(RecordEnvelope(
+            "stream-entry-quote", "market.stream_quote", 1,
+            datetime.fromtimestamp(receive_time_ms / 1000, timezone.utc),
+            {
+                "symbol": "BTCUSDT", "update_id": 777,
+                "event_time_ms": NOW_MS + 500, "transaction_time_ms": NOW_MS + 500,
+                "receive_time_ms": receive_time_ms,
+                "bid_price": str(entry_quote.bid_price), "bid_quantity": str(entry_quote.bid_quantity),
+                "ask_price": str(entry_quote.ask_price), "ask_quantity": str(entry_quote.ask_quantity),
+            }, CONFIG_DIGEST,
+        ))
+        entry_time_ms = NOW_MS + 1000
+    opened = engine.open_trade(item, symbol(), entry_quote, Decimal("95"), entry_time_ms)
     store.append(emitted.pop(0))
     if status == "open":
         return opened
@@ -273,3 +290,20 @@ def test_favorable_exit_fill_is_excluded_even_when_trade_record_is_immutable(tmp
         outcome = projector(store).project(NOW_MS + 60000)[0]
         assert outcome.status.value == "EXCLUDED"
         assert "PAPER_EXECUTION_FILL_NOT_CONSERVATIVE" in outcome.reason_codes
+
+
+
+def test_stream_quote_source_is_linked_to_mature_paper_entry(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "stream-source.sqlite3"))) as store:
+        make_trade(store, stream_entry=True)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "MATURE"
+        assert "stream-entry-quote" in outcome.source_record_ids
+
+
+def test_stream_quote_received_after_fill_cannot_support_paper_outcome(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "late-stream-source.sqlite3"))) as store:
+        make_trade(store, stream_entry=True, stream_receive_delay_ms=1500)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "ENTRY_QUOTE_SOURCE_MISSING" in outcome.reason_codes
