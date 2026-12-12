@@ -83,7 +83,7 @@ class FundingEvent:
             raise ValueError("funding_rate must be a finite Decimal")
         if not isinstance(self.mark_price, Decimal) or not self.mark_price.is_finite() or self.mark_price <= 0:
             raise ValueError("funding mark_price must be a positive finite Decimal")
-        if self.rate_type not in {"Regular", "Special"}:
+        if not isinstance(self.rate_type, str) or self.rate_type not in {"Regular", "Special"}:
             raise ValueError("funding rate_type must be Regular or Special")
 
 
@@ -258,7 +258,7 @@ class PaperTrade:
             return value
 
         try:
-            return cls(
+            trade = cls(
                 trade_id=payload["trade_id"], decision_id=payload["decision_id"],
                 scan_id=payload["scan_id"], context_id=payload["context_id"],
                 decision_source_digest=payload["decision_source_digest"],
@@ -288,6 +288,30 @@ class PaperTrade:
                 funding_source_digest=payload.get("funding_source_digest"),
                 unresolved_reason=payload.get("unresolved_reason"),
             )
+            required_strings = (
+                trade.trade_id, trade.decision_id, trade.scan_id, trade.context_id,
+                trade.decision_source_digest, trade.symbol, trade.policy_version,
+                trade.execution_policy_digest, trade.config_digest,
+            )
+            if any(not isinstance(value, str) or not value.strip() for value in required_strings):
+                raise PaperRecoveryError("paper event contains an empty identity or policy field")
+            if trade.quantity <= 0 or trade.price_tick_size <= 0 or trade.market_quantity_step_size <= 0:
+                raise PaperRecoveryError("paper event contains invalid quantity or precision")
+            if status == TradeStatus.OPEN and any(value is not None for value in (
+                trade.exit_price, trade.exit_time_ms, trade.exit_fee, trade.net_pnl,
+            )):
+                raise PaperRecoveryError("open paper event contains exit accounting fields")
+            if status == TradeStatus.CLOSED and any(value is None for value in (
+                trade.exit_price, trade.exit_time_ms, trade.exit_quote_time_ms,
+                trade.exit_fee, trade.gross_pnl, trade.funding_cost, trade.net_pnl,
+                trade.exit_reason, trade.funding_source, trade.funding_source_digest,
+            )):
+                raise PaperRecoveryError("closed paper event is missing final accounting fields")
+            if status == TradeStatus.UNRESOLVED and (
+                trade.exit_time_ms is None or not trade.unresolved_reason
+            ):
+                raise PaperRecoveryError("unresolved paper event is missing its reason or time")
+            return trade
         except (KeyError, ValueError, TypeError) as exc:
             if isinstance(exc, PaperRecoveryError):
                 raise
