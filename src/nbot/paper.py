@@ -626,6 +626,55 @@ class PaperEngine:
         self._equity += net_pnl
         return closed
 
+    @classmethod
+    def restore_from_store(cls, config: PaperConfig, policy: PaperExecutionPolicy, config_digest: str, evidence_store) -> "PaperEngine":
+        """Rebuild the virtual book only from a verified append-only evidence history."""
+        engine = cls(config, policy, config_digest, event_sink=evidence_store.append)
+        report = evidence_store.verify_integrity()
+        if not report.ok or evidence_store.safe_hold:
+            engine._safe_hold = True
+            return engine
+        try:
+            for record in evidence_store.iter_records():
+                if record.record_type not in {
+                    "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
+                }:
+                    continue
+                trade = PaperTrade.from_record_envelope(record)
+                existing = engine._trades.get(trade.trade_id)
+                if record.record_type == "paper.trade.opened":
+                    if existing is not None or trade.status != TradeStatus.OPEN:
+                        raise PaperRecoveryError("duplicate or invalid paper open event")
+                    engine._trades[trade.trade_id] = trade
+                else:
+                    if existing is None or existing.status != TradeStatus.OPEN:
+                        raise PaperRecoveryError("paper close/unresolved event has no matching open event")
+                    if (
+                        existing.decision_id != trade.decision_id
+                        or existing.symbol != trade.symbol
+                        or existing.side != trade.side
+                        or existing.quantity != trade.quantity
+                    ):
+                        raise PaperRecoveryError("paper lifecycle event conflicts with its opening event")
+                    engine._trades[trade.trade_id] = trade
+                    if trade.status == TradeStatus.UNRESOLVED:
+                        engine._safe_hold = True
+                engine._events.append(record)
+        except Exception as exc:
+            engine._safe_hold = True
+            if isinstance(exc, PaperRecoveryError):
+                raise
+            raise PaperRecoveryError("paper evidence replay failed") from exc
+
+        engine._equity = config.starting_equity_usdt + sum(
+            (item.net_pnl or Decimal("0") for item in engine._trades.values() if item.status == TradeStatus.CLOSED),
+            Decimal("0"),
+        )
+        for trade in engine.open_trades:
+            if trade.config_digest != config_digest or trade.execution_policy_digest != policy.digest:
+                engine._safe_hold = True
+        return engine
+
     def evaluate_stop(
         self,
         trade_id: str,
