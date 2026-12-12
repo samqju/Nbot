@@ -13,7 +13,7 @@ from .evidence import EvidenceStore
 from .identity import stable_id
 from .market import (
     BinanceFundingAdapter, BinancePublicMarketAdapter, BookQuote, MarketDataError,
-    MarketSnapshot, UrllibJsonTransport,
+    MarketSnapshot, MarketStreamBook, MarketStreamState, UrllibJsonTransport,
 )
 from .paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
@@ -47,6 +47,10 @@ class V6Application:
             max_retries=config.market.max_retries,
         )
         self.context_policy = context_policy
+        self.market_stream = MarketStreamBook(
+            config.market.max_active_stream_symbols,
+            config.market.freshness_limit_seconds * 1000,
+        )
         self.config_digest = config.digest()
         self._paper_engine: PaperEngine | None = None
         self._paper_policy_digest: str | None = None
