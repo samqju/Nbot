@@ -2,64 +2,62 @@
 
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
-**Last verified commit:** `113462ad96dcca687b91b9e3a0297e140d93488d`
+**Last code/test verified commit:** `3c497bf7a77249d60d200cf7529dfa99d726dd21`  
+**Latest verified CI result:** 124 passed, 0 failed; package/test compilation succeeded.
 
 ## Current position
 
-**M0 — PASS. M1 — IN PROGRESS (foundation step 1).**
+**M0 — PASS. M1 — IN PROGRESS; final market-stream reliability and gate review remain.**
 
-The branch started as a documentation-only clean foundation. It now contains the governing V6 documents plus only the runtime packages and tests admitted by the current M1 sequence. The governing documents remain the sole scope authority:
-- `V6_CLEAN_ARCHITECTURE_EXECUTION_CHARTER.md`
-- `V6_BUILD_PLAYBOOK.md`
-- `V6_ARCHITECTURE_DECISIONS.md`
-
-These define the product mission, architecture boundaries, canonical record contracts, safety invariants, model-science rules, milestone gates, regression discipline, and session handoff rules.
+The branch began as a documentation-only clean foundation. It now contains the four governing V6 documents, the approved M1 runtime packages, focused tests, and the V6 contract-test workflow. The governing documents remain the sole scope authority.
 
 ## Source-review disposition
 
 A comparative review examined representative patterns in market-data adapters, stream reliability, decision/outcome ledgers, chronological replay, candidate generation, paper contests, execution safety/recovery, and model governance. This was a pattern-level review, not a complete file-by-file audit of every available branch.
 
-**Binding source-selection decision:** implement V6 from its own contracts. Existing branches are reference libraries only. No component, feature, strategy, dependency, configuration, workflow, file, or architecture may be copied merely because it exists or previously worked. The default for unreviewed material is DO NOT COPY. Before any specific reuse, record its exact branch/path/commit, requirement and milestone, reviewed behavior/tests/dependencies/limitations, reason reuse is preferable to a clean implementation, minimum behavior retained, legacy material excluded, V6-native contract/tests, and an ADAPT / REIMPLEMENT / REJECT decision. No bulk branch merges, directory copies, legacy compatibility layers, or old naming are allowed without a separately justified V6 requirement and explicit approval.
+**Binding source-selection decision:** implement V6 from its own contracts. Existing branches are reference libraries only. No component, feature, strategy, dependency, configuration, workflow, file, or architecture may be copied merely because it exists or previously worked. The default for unreviewed material is DO NOT COPY. Before any specific reuse, record its exact branch/path/commit, requirement and milestone, reviewed behavior/tests/dependencies/limitations, reason reuse is preferable to a clean implementation, minimum behavior retained, non-required source material excluded, V6-native contract/tests, and an ADAPT / REIMPLEMENT / REJECT decision. No bulk branch merges or directory copies are permitted.
 
-**Decision:** implement the V6 runtime from the documented contracts rather than copying a complete existing code tree or importing modules wholesale. The reviewed material contains useful patterns, but its coupling, naming, assumptions, and execution/data contracts are not a safe substitute for a clean integrated implementation. In particular:
-- Broad market coverage must be measured independently from the selected streaming shortlist.
-- Current exchange metadata is not proof of historical listing eligibility.
-- Mid-price paper fills are not acceptable as executable-side evidence.
-- Caller-supplied evaluation metrics are not sufficient authority for model promotion.
-- Passing unit tests or CI does not establish positive trading expectancy.
-
-This is an architectural decision, not a claim that every file in every branch has been fully audited or that any strategy is profitable.
+**Decision:** the current M1 implementation was authored from V6 contracts and official public API documentation. No code, package, dependency, feature, or architecture has been copied from another branch. This does not claim that every file in every available branch has been audited; any future reuse candidate must pass the individual admission review first.
 
 ## Milestone status
 
 | Milestone | Status | Evidence / remaining work |
 |---|---|---|
-| M0 — Design and scope freeze | PASS | Governing documents agree on architecture, package ownership, canonical contracts, typed configuration, simulation-only risk/fill policy, public-data-only boundary, M1 test matrix, mandatory source-reuse admission review, and explicit approval for any scope/architecture change. Unreviewed source code is excluded by default. |
-| M1 — Observation-to-paper | IN PROGRESS | Foundation step 1 has been added: minimal installable package, strict typed configuration, canonical status/record contracts, stable IDs, UTC helpers, and focused contract tests. The first public-data-to-paper vertical slice is not yet implemented. |
-| M2 — Evidence-to-dataset | NOT STARTED | Mature outcomes, point-in-time features, exclusions, immutable dataset manifests. |
-| M3 — Candidate generation/evaluation | NOT STARTED | Baseline, reproducible candidates, purged chronological evaluation. |
-| M4 — Forward paper probation | NOT STARTED | Prospective, separate paper books and explicit review. |
-| M5 — Future authority design | NOT STARTED / DEFERRED | Separate future design only; no live order capability in research milestones. |
+| M0 — Design and scope freeze | PASS | Architecture, package ownership, canonical contracts, typed configuration, simulation-only risk/fill rules, public-data-only boundary, test matrix, source admission, and change-control rules are documented and aligned. |
+| M1 — Observation-to-paper | IN PROGRESS | Implemented typed foundation, SQLite evidence store, full eligible-universe REST snapshot and coverage, best bid/ask plus exchange precision, BTC/broad context, two-sided decisions, unique shortlist, paper lifecycle, explicit costs, funding history, evidence orchestration, and restart replay. Remaining: stream-event duplicate/out-of-order/gap handling, reconnect reconciliation, and final M1 acceptance review. |
+| M2 — Evidence-to-dataset | NOT STARTED | Mature outcomes, point-in-time features, exclusions, immutable dataset manifests, deterministic rebuild. |
+| M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress and uncertainty reporting. |
+| M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, explicit review. |
+| M5 — Future authority design | NOT STARTED / DEFERRED | Separate future design only. No live order capability in research milestones. |
+
+## M1 implementation notes
+
+- `nbot.config`, `nbot.domain`, `nbot.identity`, and `nbot.clock` provide strict settings, canonical statuses/records, stable IDs, and UTC handling.
+- `nbot.evidence` provides append-only SQLite records, idempotent writes, integrity verification, replay, and safe hold.
+- `nbot.market` captures the full eligible USDT perpetual universe, 24-hour tickers, all-symbol best bid/ask quotes, exchange price/lot filters, and public funding history. Coverage distinguishes COMPLETE, PARTIAL, and FAILED.
+- `nbot.context` applies a versioned baseline: BTC directional threshold and broad-market breadth threshold. Insufficient coverage is UNSCORABLE, not neutral market evidence.
+- `nbot.decision` records LONG and SHORT independently and returns at most 20 unique symbols. The initial baseline uses the sign of 24-hour percentage change; it is a transparent smoke-test baseline, not a claim of a profitable strategy or a substitute for later market-structure research.
+- `nbot.app` persists the market snapshot, context, every side decision, and only then the shortlist.
+- `nbot.paper` requires an explicit fee/slippage policy, executable-side quotes, a supplied valid stop, exchange market-lot rounding, visible top-of-book quantity, frozen risk/exposure caps, and complete funding coverage. Missing evidence fails closed. Test cost values are fixtures only; no production fee/slippage defaults have been invented.
+- Paper events are persisted before in-memory state transitions and can be replayed after restart. No credentials, signed account endpoints, or live-order client are present.
+- The paper entry path currently requires a structural stop price to be supplied by its caller; V6 has not yet built a market-structure stop generator.
 
 ## Verification performed
 
-- Confirmed the branch head and inspected the complete branch tree.
-- Confirmed the initial M0 tree contained only the V6 governing documents; subsequent M1 additions are limited to the approved foundation, evidence, public market, context, decision, test, and CI files.
-- Re-fetched all three governing documents after the M0 changes and checked their alignment.
-- Confirmed package ownership, configuration, risk assumptions, record contracts, status vocabulary, and test strategy are explicit and consistent.
-- Added a mandatory source-reuse admission checklist and explicit change-control/user-approval rule across the governing plan, architecture decisions, and build playbook.
-- Confirmed the source review is representative rather than exhaustive; exact source components remain excluded until individually reviewed.
-- Checked the governing documents for prohibited historical labels and compatibility wording; no matches.
-- Confirmed the current M1 tree contains no historical runtime files, compatibility layers, credentials, or order-capable code.
-- M0 is a design gate: no application code or runtime tests are claimed or required for its PASS.
-- M1 source audit: no code, feature, package, dependency, or architecture was copied from another branch. The foundation was authored from the frozen V6 contracts. The exact V6 source-reuse admission rule remains mandatory for any later candidate.
-- Added `pyproject.toml`, the `src/nbot` foundation modules (`config`, `domain`, `identity`, `clock`), and focused tests under `tests/`.
-- Inspected the resulting branch tree: only planned M1 modules and their tests were added; no standalone scanner, strategy framework, model, dashboard, deployment service, exchange credential handling, or order client is present.
-- Tests are authored but have not yet been executed. No passing test count is claimed; this environment returned no GitHub Actions runs for the M1 commit.
+- Verified branch: `work/v6-clean-architecture`.
+- Verified latest code/test commit: `3c497bf7a77249d60d200cf7529dfa99d726dd21`.
+- GitHub Actions ran `python -m compileall -q src tests` successfully.
+- GitHub Actions ran `python -m pytest -q`: **124 passed, 0 failed**.
+- End-to-end tests cover snapshot → coverage → context → two-sided decisions → evidence → paper open/close → funding history → restart/replay.
+- Tests cover incomplete data, stale/invalid quotes, side-correct fills, fees/slippage, funding sign/timing, risk and exposure caps, protective stops, idempotent evidence, and safe hold.
+- The current test suite does not yet cover streaming duplicate/out-of-order/gap events or reconnect reconciliation; those remain an M1 requirement.
+- Confirmed the current source tree contains only the planned V6 package modules, tests, CI workflow, and governing documents.
+- Confirmed no source code was copied from another branch and no live-order or credential capability is present.
+- M0 is a design gate; its PASS does not claim runtime tests or trading profitability.
 
 ## Non-negotiable next action
 
-**M1, step 1 continuation:** execute the focused contract suite (`python -m pip install -e '.[test]'` then `python -m pytest -q`), fix any failures, and record the exact results. Do not begin market transport, scanning, strategies, models, dashboards, deployment services, exchange credentials, or live-order code until this foundation is verified.
+**M1 next action:** implement and test the market-stream reliability boundary for no more than the current 20-symbol shortlist: duplicate and out-of-order event handling, gap detection, stale-event rejection, reconnect safe hold, and REST-snapshot reconciliation before resuming. Keep the full-universe REST coverage independent from this shortlist stream. Do not add strategy frameworks, models, dashboards, deployment services, credentials, or live-order code in this step.
 
 ## Session handoff
 
