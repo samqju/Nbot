@@ -42,6 +42,7 @@ def decision(name="BTCUSDT", side=Side.LONG, status=DecisionStatus.SELECTED):
         decision_id=f"decision-{name}-{side.value}",
         scan_id="scan-1",
         decision_time=datetime.fromtimestamp(NOW_MS / 1000, timezone.utc),
+        exchange_time_ms=NOW_MS,
         symbol=name, side=side, status=status, score=Decimal("1"), rank=1,
         reason_codes=("BASELINE_DIRECTIONAL_MOMENTUM",),
         context_id="context-1", btc_regime=Regime.BULLISH,
