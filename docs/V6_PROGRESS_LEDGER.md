@@ -3,6 +3,7 @@
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
 **Last verified implementation commit:** `a07cc1a0498536c51a4c111a5ec44d1c3e912e5b`  
+**Latest design commit:** `2f7e5d190ecc21ea8b7dc60ad6a3a8b016e1edd0`  
 **Latest verified CI:** workflow run #99; compile succeeded; **158 tests passed, 0 failed**.
 
 ## Current position
@@ -25,7 +26,7 @@ A comparative review examined representative patterns in market-data adapters, s
 |---|---|---|
 | M0 — Design and scope freeze | PASS | Architecture boundaries, canonical records, configuration, safety rules, source admission, change control, and acceptance plan are documented. |
 | M1 — Observation-to-paper | PASS | Full-universe REST coverage, market context, two-sided decisions, bounded shortlist, completed candles, public WebSocket feed and reconnect state, durable evidence, conservative paper lifecycle, funding, and restart replay are connected and tested. |
-| M2 — Evidence-to-dataset | NOT STARTED | Define and implement mature after-cost outcomes, point-in-time feature reconstruction, population/exclusion accounting, immutable manifests, and deterministic dataset rebuilds. |
+| M2 — Evidence-to-dataset | CONTRACT DOCUMENTED; implementation not started | `V6_M2_OUTCOME_DATASET_CONTRACT.md` defines mature after-cost outcomes, point-in-time features, population/exclusion accounting, immutable manifests, and deterministic rebuild acceptance tests. |
 | M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress, and uncertainty. |
 | M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, and explicit review. |
 | M5 — Future authority design | DEFERRED | Separate future design only. No live-order capability in the research runtime. |
@@ -56,9 +57,9 @@ A comparative review examined representative patterns in market-data adapters, s
 
 ## Non-negotiable next action
 
-**Start M2, step 1:** audit the existing paper-trade lifecycle and durable evidence records, then define the canonical mature-outcome and dataset-manifest contracts. The contract must prove decision-time feature availability, outcome maturity, after-cost accounting, source lineage, deterministic identity, and separation of actual paper trades from rejected/non-entered opportunities. Add contract tests before building the dataset generator.
+**M2 next action:** implement the typed `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts from `V6_M2_OUTCOME_DATASET_CONTRACT.md`, with unit tests for valid and invalid maturity states, label separation, feature cutoff, lineage, and deterministic identity. Do not build the dataset generator or start model training until these contracts pass.
 
-Do not start model training, add strategy families, or tune for returns during this step.
+Do not add strategy families or tune for returns during this step.
 
 ## Session handoff
 
