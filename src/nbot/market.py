@@ -1369,7 +1369,11 @@ class BinanceBookTickerStreamClient:
 
     @staticmethod
     def _stream_url(symbols: tuple[str, ...]) -> str:
-        streams = "/".join(f"{symbol.lower()}@bookTicker" for symbol in symbols)
+        streams = "/".join(
+            stream
+            for symbol in symbols
+            for stream in (f"{symbol.lower()}@bookTicker", f"{symbol.lower()}@aggTrade")
+        )
         return f"wss://fstream.binance.com/public/stream?streams={streams}"
 
     async def _call(self, callback, *args):
@@ -1419,8 +1423,8 @@ class BinanceBookTickerStreamClient:
                         except (TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                             raise MarketDataError("stream delivered invalid JSON") from exc
                         payload = message.get("data") if isinstance(message, dict) and "data" in message else message
-                        if not isinstance(payload, dict) or payload.get("e") != "bookTicker":
-                            raise MarketDataError("stream delivered a non-bookTicker event")
+                        if not isinstance(payload, dict) or payload.get("e") not in {"bookTicker", "aggTrade"}:
+                            raise MarketDataError("stream delivered an unsupported market event")
                         if payload.get("s") not in normalized:
                             raise MarketDataError("stream delivered a symbol outside the active shortlist")
                         state = await self._call(on_event, payload)
