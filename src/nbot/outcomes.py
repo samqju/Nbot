@@ -273,8 +273,16 @@ class OutcomeProjector:
             or snapshot_payload.get("coverage", {}).get("status") != "COMPLETE"
             or snapshot_payload.get("exchange_time_ms") is None
             or snapshot_payload.get("exchange_time_ms") > decision_time
+            or _record_time_ms(snapshot) > decision_time
+            or decision_payload.get("exchange_time_ms") != snapshot_payload.get("exchange_time_ms")
+            or trade.symbol not in snapshot_payload.get("eligible_symbols", [])
         ):
             reasons.append("MARKET_SNAPSHOT_NOT_POINT_IN_TIME_COMPLETE")
+        if any(
+            source.config_digest != trade.config_digest
+            for source in (decision, snapshot, context)
+        ):
+            reasons.append("SOURCE_CONFIG_DIGEST_MISMATCH")
         if (
             context_payload.get("context_id") != trade.context_id
             or context_payload.get("source_snapshot_id") != trade.scan_id

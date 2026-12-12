@@ -51,7 +51,7 @@ def decision(status=DecisionStatus.SELECTED):
     )
 
 
-def append_sources(store, item, include_funding=True):
+def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NOW_MS, source_config_digest=CONFIG_DIGEST):
     decision_record = RecordEnvelope(
         "decision-1", "market.decision", 1, item.decision_time,
         {
@@ -64,7 +64,7 @@ def append_sources(store, item, include_funding=True):
         }, CONFIG_DIGEST,
     )
     snapshot_record = RecordEnvelope(
-        "snapshot-record", "market.snapshot", 1, item.decision_time,
+        "snapshot-record", "market.snapshot", 1, datetime.fromtimestamp(snapshot_received_at_ms / 1000, timezone.utc),
         {
             "snapshot_id": "scan-1", "source_digest": SOURCE_DIGEST,
             "exchange_time_ms": NOW_MS, "coverage": {"status": "COMPLETE"},
@@ -73,7 +73,7 @@ def append_sources(store, item, include_funding=True):
                 "ticker": {"close_time_ms": NOW_MS - 1, "last_price": "100", "quote_volume": "100000"},
                 "quote": {"bid_price": "100", "bid_quantity": "100", "ask_price": "100.1", "ask_quantity": "100", "time_ms": NOW_MS - 1000},
             }],
-        }, CONFIG_DIGEST,
+        }, source_config_digest,
     )
     context_record = RecordEnvelope(
         "context-record", "market.context", 1, item.decision_time,
@@ -83,7 +83,7 @@ def append_sources(store, item, include_funding=True):
             "broad_market_regime": "BULLISH", "btc_change_percent": "1",
             "breadth_fraction": "0.7", "positive_symbols": 7,
             "negative_symbols": 2, "flat_symbols": 1,
-        }, CONFIG_DIGEST,
+        }, source_config_digest,
     )
     store.append(snapshot_record)
     store.append(context_record)
@@ -212,3 +212,32 @@ def test_evidence_integrity_failure_blocks_outcome_projection(tmp_path):
     with EvidenceStore(StorageConfig(sqlite_path=str(path))) as corrupted:
         with pytest.raises(OutcomeProjectionError, match="integrity"):
             projector(corrupted).project(NOW_MS + 60000)
+
+
+
+def test_snapshot_received_after_decision_is_excluded_from_outcome(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "late-snapshot.sqlite3"))) as store:
+        item = decision()
+        append_sources(store, item, snapshot_received_at_ms=NOW_MS + 1)
+        policy = PaperExecutionPolicy(Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1")
+        emitted = []
+        engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=emitted.append)
+        engine.open_trade(item, symbol(), quote(), Decimal("95"), NOW_MS)
+        store.append(emitted.pop(0))
+        outcome = projector(store).project(NOW_MS + 1000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "MARKET_SNAPSHOT_NOT_POINT_IN_TIME_COMPLETE" in outcome.reason_codes
+
+
+def test_source_configuration_mismatch_excludes_outcome(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "config-mismatch.sqlite3"))) as store:
+        item = decision()
+        append_sources(store, item, source_config_digest="e" * 64)
+        policy = PaperExecutionPolicy(Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1")
+        emitted = []
+        engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=emitted.append)
+        engine.open_trade(item, symbol(), quote(), Decimal("95"), NOW_MS)
+        store.append(emitted.pop(0))
+        outcome = projector(store).project(NOW_MS + 1000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "SOURCE_CONFIG_DIGEST_MISMATCH" in outcome.reason_codes
