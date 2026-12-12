@@ -66,8 +66,9 @@ class StructureEvidence:
     status: DataStatus
     deep_confirmation_status: DataStatus
     features: Mapping[str, object]
-    long_score: Decimal
-    short_score: Decimal
+    long_score: Decimal | None
+    short_score: Decimal | None
+    quality_reason_codes: tuple[str, ...]
     long_reason_codes: tuple[str, ...]
     short_reason_codes: tuple[str, ...]
     source_record_ids: tuple[str, ...]
@@ -87,9 +88,12 @@ class StructureEvidence:
             raise StructureError("structure statuses must use DataStatus")
         for name in ("long_score", "short_score"):
             value = getattr(self, name)
-            if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
-                raise StructureError(f"{name} must be a non-negative finite Decimal")
-        for name in ("long_reason_codes", "short_reason_codes", "source_record_ids"):
+            if self.status == DataStatus.COMPLETE:
+                if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+                    raise StructureError(f"{name} must be a non-negative finite Decimal for complete evidence")
+            elif value is not None:
+                raise StructureError(f"{name} must be None when evidence is not complete")
+        for name in ("quality_reason_codes", "long_reason_codes", "short_reason_codes", "source_record_ids"):
             value = getattr(self, name)
             if not isinstance(value, tuple) or any(not isinstance(item, str) or not item for item in value):
                 raise StructureError(f"{name} must be a tuple of non-empty strings")
@@ -121,8 +125,9 @@ class StructureEvidence:
                 "status": self.status.value,
                 "deep_confirmation_status": self.deep_confirmation_status.value,
                 "features": dict(self.features),
-                "long_score": str(self.long_score),
-                "short_score": str(self.short_score),
+                "long_score": None if self.long_score is None else str(self.long_score),
+                "short_score": None if self.short_score is None else str(self.short_score),
+                "quality_reason_codes": list(self.quality_reason_codes),
                 "long_reason_codes": list(self.long_reason_codes),
                 "short_reason_codes": list(self.short_reason_codes),
                 "source_record_ids": list(self.source_record_ids),
@@ -184,7 +189,9 @@ class StructureScanner:
                 continue
             deep[interval] = snapshot
 
-        features: dict[str, object] = {}
+        features: dict[str, object] = {
+            "deep_confirmation_available": False,
+        }
         interval_results = {}
         for interval, snapshot in {**required, **deep}.items():
             result = self._analyze_interval(snapshot.candles)
@@ -273,6 +280,7 @@ class StructureScanner:
             else DataStatus.PARTIAL if deep or deep_reasons
             else DataStatus.UNAVAILABLE
         )
+        features["deep_confirmation_available"] = deep_status == DataStatus.COMPLETE
         digest = _digest({
             "symbol": symbol,
             "decision_time_ms": decision_time_ms,
@@ -293,6 +301,7 @@ class StructureScanner:
             features=features,
             long_score=long_score,
             short_score=short_score,
+            quality_reason_codes=(),
             long_reason_codes=tuple(sorted(set(long_reasons))),
             short_reason_codes=tuple(sorted(set(short_reasons))),
             source_record_ids=source_ids,
@@ -308,8 +317,8 @@ class StructureScanner:
             and value.as_of_ms <= decision_time_ms
         }
         source_ids = tuple(sorted({source_record_ids[key] for key in usable}))
-        as_of_ms = max((item.as_of_ms for item in usable.values()), default=decision_time_ms)
-        received_at_ms = max((self._datetime_ms(item.received_at) for item in usable.values()), default=decision_time_ms)
+        as_of_ms = max((item.as_of_ms for item in usable.values()), default=0)
+        received_at_ms = max((self._datetime_ms(item.received_at) for item in usable.values()), default=0)
         digest = _digest({
             "symbol": symbol, "decision_time_ms": decision_time_ms,
             "policy_version": self.policy.version,
@@ -318,10 +327,14 @@ class StructureScanner:
             "source_record_ids": list(source_ids),
         })
         return StructureEvidence(
-            symbol, decision_time_ms, as_of_ms, received_at_ms,
-            DataStatus.UNAVAILABLE, DataStatus.UNAVAILABLE, {},
-            Decimal("0"), Decimal("0"), (), tuple(sorted(set(reasons))),
-            source_ids, digest, self.policy.version,
+            symbol=symbol, decision_time_ms=decision_time_ms, as_of_ms=as_of_ms,
+            received_at_ms=received_at_ms, status=DataStatus.UNAVAILABLE,
+            deep_confirmation_status=DataStatus.UNAVAILABLE, features={},
+            long_score=None, short_score=None,
+            quality_reason_codes=tuple(sorted(set(reasons))),
+            long_reason_codes=(), short_reason_codes=(),
+            source_record_ids=source_ids, source_digest=digest,
+            policy_version=self.policy.version,
         )
 
     def _validate_snapshot(self, symbol, interval, snapshot, decision_time_ms):
@@ -338,8 +351,14 @@ class StructureScanner:
         if len(candles) < self.policy.minimum_candles:
             return f"CANDLE_HISTORY_TOO_SHORT_{interval.upper()}"
         previous_open = None
+        if snapshot.received_at.tzinfo is None:
+            return f"CANDLE_RECEIVE_TIME_INVALID_{interval.upper()}"
         for candle in candles:
-            if not self._valid_candle(candle):
+            if (
+                not self._valid_candle(candle)
+                or candle.open_time_ms % interval_ms != 0
+                or candle.close_time_ms - candle.open_time_ms != interval_ms - 1
+            ):
                 return f"CANDLE_ROW_INVALID_{interval.upper()}"
             if candle.close_time_ms >= snapshot.as_of_ms or candle.close_time_ms >= decision_time_ms:
                 return f"FORMING_OR_FUTURE_CANDLE_{interval.upper()}"
