@@ -53,7 +53,7 @@ A responsibility has one canonical owner. Avoid duplicate scanners, feeds, sched
 
 - Full-market coverage must be measured and reported. Partial data cannot be described as a complete scan.
 - Evaluate both directions independently and preserve the complete decision population.
-- The combined active market-data subscription is limited to 20 unique symbols.
+- Evaluate the full eligible universe using broad public market snapshots. The combined active WebSocket subscription is limited to the current shortlist of at most 20 unique symbols.
 - Decision-time features must not contain future information.
 - Simulated execution must use conservative, side-correct bid/ask assumptions and account for fees, slippage, and funding where evidence permits.
 - Missing or ambiguous evidence is unscorable, not a fabricated value or assumed fill.

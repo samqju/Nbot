@@ -91,6 +91,8 @@ Every persisted record has a schema version, stable identity, creation time, sou
 ## 5. Data and execution rules
 
 ### Market observation
+- Evaluate the full eligible universe using broad public REST snapshots; do not limit universe discovery to a watchlist.
+- After ranking, maintain a combined active WebSocket subscription for no more than the current shortlist of twenty unique symbols. Refresh that shortlist deterministically each scan cycle.
 - Use public endpoints only. No API keys or signed account endpoints in the observation package.
 - Build the eligible universe from exchange metadata and explicitly filter for active USDT-margined perpetual contracts.
 - Preserve the raw source snapshot or a content-addressed equivalent.
