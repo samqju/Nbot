@@ -1,6 +1,7 @@
 """Point-in-time BTC and broad-market regime classification."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 
@@ -48,7 +49,7 @@ class MarketContext:
     source_snapshot_id: str
     source_digest: str
     policy_version: str
-    as_of: object
+    as_of: datetime
     quality: ContextQuality
     btc_regime: Regime
     broad_market_regime: Regime
