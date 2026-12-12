@@ -36,7 +36,7 @@ These source findings do not establish which processes are running on either VPS
 | Primary virtual trade | `v5_virtual_trade.py` + `v5_paired_exits.py` | Separate from counterfactual rejected-opportunity research; externally supplied paired ticks only |
 | Market feed and replay | `v5_binance_wss.py` + `v5_replay_journal.py` | Read-only feed adapter and immutable event journal; not yet connected to a durable, scheduled primary trade runtime |
 | Funding and maturity | `v5_funding_capture.py` + `v5_label_maturity.py` | Exact capture/proof and maturity gates; never assume missing funding is zero |
-| Rejected-opportunity sample | `v5_shadow_sampling.py` | Diagnostic sampling plan only; durable manifest and quote-anchored shadow replay remain pending |
+| Rejected-opportunity sample and replay | `v5_shadow_sampling.py`, `v5_shadow_sample_store.py`, `v5_shadow_replay.py` | Persisted stratified sample plus isolated quote-anchored diagnostic replay; no fees-adjusted labels or order authority |
 | Retrospective counterfactuals | `v5_counterfactual_policy.py`, `v5_counterfactual_policy_simulator.py`, `v5_counterfactual_policy_outcomes.py` | Uniform all-decision gross OHLC diagnostics; not fills, net labels or actual trade outcomes |
 | Evidence export | `v5_evidence_export.py` | Read-only lineage audit; no training rows until point-in-time features, verified after-cost labels and population coverage exist |
 | Candidate build/evaluation | `v5_candidate_factory.py` | Offline candidate artifact and unseen-data evaluation; no live/paper authority |
@@ -68,8 +68,8 @@ No module is deleted by this review. A future retirement requires: (a) a reposit
 
 1. Finish the architecture dependency/reference map and classify unused V5 prototypes. Do not delete legacy files.
 2. [Completed in this branch] Persist the rejected-sample manifest in an append-only ledger, recomputed from and bound to the exact persisted decision batch and context links.
-3. Build the isolated quote-anchored rejected-opportunity replay. Keep its capture budget separate from primary open positions and enforce the 20-symbol combined stream capacity.
-4. Connect primary V5 quote/trade feed, replay checkpoints and funding proof to the primary virtual-trade path, with restart/gap tests.
+3. [Implemented as a caller-driven research engine] Replay sampled rejected opportunities using post-decision paired quotes/trades, exact funding proof and a separate immutable outcome ledger. The sampler now reserves capacity for primary-tracked symbols inside one shared 20-symbol maximum. The feed manager/checkpoint integration remains outstanding.
+4. Connect primary and shadow V5 paths to one supervised read-only quote/trade feed, replay checkpoints and funding proof, with restart/gap/resource tests.
 5. Build the point-in-time feature and after-cost label exporter, including population coverage and sampling rules.
 6. Only then consider unattended scheduling and a V5 runtime entry point. Before that, run controlled read-only REST/WebSocket smoke tests and resource tests.
 7. Before any cutover, inspect both VPSs, preserve databases and active positions, verify backups, review V6/V7 for safety interactions, and obtain separate approval. Do not merge or deploy as part of this work.
@@ -120,3 +120,12 @@ This section records direct source imports inspected on the PR branch. It is a s
 ### Next safe implementation
 
 Before any retirement, extract the shared data contracts that currently create delayed two-way imports (experience/preliminary-screen and virtual-trade/funding), then add import-order tests and end-to-end cycle tests. Do not remove a module based only on a lack of direct imports: tests, dynamic imports, CLI use, persisted database formats and operator workflows also count as dependencies. No runtime file, service, database or legacy component was changed by this audit.
+
+
+## Rejected-opportunity quote replay milestone — 2026-12-12
+
+The branch now contains an isolated `v5_shadow_replay.py` engine and a separate append-only outcome ledger. It accepts only sampled rejected decision rows from the durable sample ledger. The first valid paired event at or after decision time anchors a hypothetical entry; LONG enters at ask and exits at bid, while SHORT enters at bid and exits at ask. A frozen decision stop and 2R target are used for diagnostic exit classification. Aggregate-trade continuity, timestamp order, quote freshness and source digests are checked; disconnects and gaps invalidate the path.
+
+A gross-only R observation is emitted only when a digest-verified funding capture exactly covers the observed entry-to-exit interval. It is not a real exchange fill, does not include modeled fees/slippage, does not produce a training label, and does not qualify for model training. The sampler now treats primary-tracked symbols as already occupying slots in the combined 20-symbol stream budget.
+
+This is not yet connected to a supervised shared feed manager or restart checkpoint service. The engine is explicitly caller-driven and no live service, scheduler, exchange order or primary virtual-trade path is activated by this change.
