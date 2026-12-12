@@ -61,3 +61,20 @@ def test_configuration_digest_is_stable_and_sensitive_to_changes():
     assert first.digest() == second.digest()
     assert first.digest() != changed.digest()
     assert len(first.digest()) == 64
+
+@pytest.mark.parametrize("kwargs", [
+    {"max_concurrent_positions": 6},
+    {"max_concurrent_positions": True},
+])
+def test_paper_position_limit_and_integer_types_are_enforced(kwargs):
+    with pytest.raises(ConfigurationError):
+        PaperConfig(**kwargs)
+
+
+def test_market_interval_list_and_integer_types_are_strict():
+    from nbot.config import MarketConfig
+
+    with pytest.raises(ConfigurationError):
+        MarketConfig(candle_intervals="1m")
+    with pytest.raises(ConfigurationError):
+        MarketConfig(max_active_stream_symbols=True)
