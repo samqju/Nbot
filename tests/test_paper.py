@@ -133,7 +133,7 @@ def test_duplicate_symbol_position_is_rejected():
 
 
 def test_aggregate_open_risk_limit_blocks_additional_positions():
-    book = engine()
+    book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
     for index in range(4):
         name = f"ALT{index}USDT"
         book.open_trade(
