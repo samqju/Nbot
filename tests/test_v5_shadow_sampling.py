@@ -75,7 +75,8 @@ class V5RejectedShadowSampleTests(unittest.TestCase):
         self.assertEqual(len(rejected), 16)
         primary = [r for r in rejected if r.symbol == "COIN00USDT"]
         self.assertTrue(all(r.disposition == "NOT_SAMPLED" for r in primary))
-        self.assertEqual(len(result.selected_symbols), 4)
+        self.assertEqual(len(result.selected_symbols), 3)
+        self.assertEqual(len(set(result.selected_symbols) | {"COIN00USDT"}), 4)
         self.assertTrue(all(r.disposition in {"SAMPLED", "NOT_SAMPLED"} for r in rejected))
 
     def test_non_rejected_rows_are_never_sampled(self):
@@ -113,6 +114,11 @@ class V5RejectedShadowSampleTests(unittest.TestCase):
     def test_capacity_and_order_authority_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "CAPACITY_INVALID"):
             build_rejected_shadow_sample(batch(), cycle_id="x", capacity_symbols=21)
+        with self.assertRaisesRegex(ValueError, "COMBINED_CAPACITY"):
+            build_rejected_shadow_sample(
+                batch(8), cycle_id="cycle-2",
+                already_tracked_symbols=[f"COIN{i:02d}USDT" for i in range(21)],
+            )
         with self.assertRaisesRegex(RuntimeError, "NO_ORDER_AUTHORITY"):
             submit_order()
 
