@@ -84,7 +84,7 @@ class FakeTransport:
             query = parse_qs(urlparse(path).query)
             symbol_name = query["symbol"][0]
             interval = query["interval"][0]
-            duration = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000}[interval]
+            duration = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000}[interval]
             rows = []
             for offset in (3, 2, 1, 0):
                 open_time = NOW_MS - offset * duration

@@ -67,10 +67,15 @@ class MarketConfig:
         _integer(self.max_retries, "max_retries", 0)
         _integer(self.candle_history_limit, "candle_history_limit", 2, 1500)
         _integer(self.max_active_stream_symbols, "max_active_stream_symbols", 1, 20)
-        for name in ("candle_intervals", "full_structure_intervals", "deep_structure_intervals"):
+        value = self.candle_intervals
+        if isinstance(value, str) or not isinstance(value, tuple) or not value or any(not isinstance(x, str) or not x for x in value):
+            raise ConfigurationError("candle_intervals must be a non-empty tuple of interval strings")
+        if len(set(value)) != len(value):
+            raise ConfigurationError("candle_intervals must not contain duplicate intervals")
+        for name in ("full_structure_intervals", "deep_structure_intervals"):
             value = getattr(self, name)
-            if isinstance(value, str) or not isinstance(value, tuple) or not value or any(not isinstance(x, str) or not x for x in value):
-                raise ConfigurationError(f"{name} must be a non-empty tuple of interval strings")
+            if isinstance(value, str) or not isinstance(value, tuple) or any(not isinstance(x, str) or not x for x in value):
+                raise ConfigurationError(f"{name} must be a tuple of interval strings")
             if len(set(value)) != len(value):
                 raise ConfigurationError(f"{name} must not contain duplicate intervals")
         if not set(self.full_structure_intervals).issubset(self.candle_intervals):

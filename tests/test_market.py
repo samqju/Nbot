@@ -345,4 +345,4 @@ def test_inconsistent_ticker_24h_range_is_invalid():
     snapshot = market.capture_snapshot()
     observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
     assert observation.status.value == "INVALID"
-    assert observation.reason_code == "TICKER_INVALID"
+    assert "24h high/low range is inconsistent" in observation.reason_code

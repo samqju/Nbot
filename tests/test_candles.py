@@ -32,7 +32,7 @@ class KlineTransport:
 
 def adapter(response):
     transport = KlineTransport(response)
-    config = MarketConfig(candle_intervals=("1m",), candle_history_limit=10, max_retries=0)
+    config = MarketConfig(candle_intervals=("1m",), full_structure_intervals=(), deep_structure_intervals=(), candle_history_limit=10, max_retries=0)
     return BinancePublicMarketAdapter(
         config, transport=transport, now_fn=lambda: NOW, sleep_fn=lambda _: None,
     ), transport
