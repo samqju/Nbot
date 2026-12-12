@@ -3,7 +3,8 @@
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
 **Last verified implementation commit:** `96f074ec8936b6cc5242dee7436b560254e6f149`  
-**Latest verified CI:** workflow run #138; compile succeeded; **219 tests passed, 0 failed**.
+**Latest verified branch commit:** `a646e017c90463848fc5020626db911d297e28b3`  
+**Latest verified CI:** workflow run #140; compile succeeded; **219 tests passed, 0 failed**.
 
 ## Current position
 
@@ -38,7 +39,7 @@ A comparative review examined representative patterns in market-data adapters, s
 - Candle capture records source digests and point-in-time cutoffs; still-forming candles are excluded and continuity/invalidity are tested.
 - `nbot.context` provides a versioned BTC and broad-market baseline. Insufficient coverage is UNSCORABLE, not neutral evidence.
 - `nbot.decision` evaluates LONG and SHORT independently and selects at most 20 unique symbols.
-- The initial decision score uses 24-hour price change as a transparent pipeline baseline. It is **not** the final structure/pattern-based market scanner and is not a validated trading strategy.
+- The initial decision score uses 24-hour price change as a transparent pipeline baseline. It is **not** the final structure/pattern-based market scanner and is not a validated trading strategy. M3 cannot begin until pre-decision structural, pattern, liquidity, volatility, and regime evidence is captured across the eligible universe.
 - The public WebSocket client subscribes only to the bounded shortlist for book-ticker and aggregate-trade evidence. Duplicate, out-of-order, stale, gap, disconnect, and reconnect/reconciliation states are handled. Stream records preserve exchange event time separately from local receive time. Stream events are persisted before state mutation. Stopping the feed invalidates its quotes.
 - Paper entries use a fresh stream quote when available, otherwise the REST quote only if it remains aligned and fresh. LONG/SHORT fills use the correct executable side, visible top-of-book quantity, fees, slippage, funding, risk limits, and durable lifecycle events.
 - The paper entry path still requires a structural stop price from its caller. A market-structure stop generator has not yet been built.
@@ -57,10 +58,12 @@ A comparative review examined representative patterns in market-data adapters, s
 ## Verification performed
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified implementation commit: `a07cc1a0498536c51a4c111a5ec44d1c3e912e5b`.
-- GitHub Actions workflow run #99 ran `python -m compileall -q src tests` successfully.
-- GitHub Actions workflow run #99 ran `python -m pytest -q`: **158 passed, 0 failed**.
-- Tests cover full-universe coverage, partial/stale data, BTC/broad context, two-sided decisions, shortlist uniqueness, completed-candle finality and continuity, stream state and reconnect, evidence persistence, paper execution costs, funding, and restart/replay.
+- Verified latest branch commit: `a646e017c90463848fc5020626db911d297e28b3`.
+- GitHub Actions workflow run #140 ran `python -m compileall -q src tests` successfully.
+- GitHub Actions workflow run #140 ran `python -m pytest -q`: **219 passed, 0 failed**.
+- The current working tree contains 35 text/source/test/workflow files. A scan of all of them found no prohibited historical labels or references to prior architecture names.
+- `main` remains at `d497e961e2891c43669d64f2a16d210011d703a4`; it was not changed by this work. PR #52 remains closed and unmerged.
+- Tests cover full-universe coverage, partial/stale data, BTC/broad context, two-sided decisions, shortlist uniqueness, completed-candle finality and continuity, stream state/reconnect/receive time, evidence persistence, conservative paper execution, quote-source lineage, funding, after-cost accounting, outcomes, dataset row/manifest persistence, and deterministic rebuild.
 - This is an infrastructure and evidence-pipeline acceptance result. It is not evidence of a profitable strategy.
 
 ## Non-negotiable next action

@@ -83,6 +83,10 @@ The charter, architecture decisions, build playbook, and progress ledger are the
 
 A scope or architecture change requires a written proposal stating the problem, evidence that the current design cannot satisfy the requirement, the smallest proposed change, affected contracts/tests, migration or rollback impact, and explicit user approval before implementation. Do not silently expand scope, skip milestone gates, reorder milestones, or add interesting but unneeded features. At each session start, verify the branch, commit, ledger, and one recorded next action; at session end, record actual changes, test evidence, blockers, and exactly one next action.
 
+## Decision 13 — Structural evidence before model training
+
+The initial 24-hour-change score exists only to prove the observation-to-paper plumbing. It is not the final opportunity scanner and must not define the candidate-model training population. Before model training, capture the required candle and market-structure data before each decision, evaluate the full eligible universe for structure, chart patterns, liquidity, volatility, and BTC/broad regime, and score LONG and SHORT independently. The shortlist remains a maximum of twenty unique symbols, never a quota.
+
 ## Initial implementation order
 
 1. Freeze configuration, typed records, ID/time conventions, and error/status vocabulary.

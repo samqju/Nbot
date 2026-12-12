@@ -92,7 +92,7 @@ Build mature outcome verification, point-in-time features, exclusion audit, immu
 
 ### Milestone 3 — Candidate generation and evaluation
 
-Add a transparent baseline and reproducible candidate models. Evaluate chronologically on unseen data with purge gaps, cost stress, uncertainty, and clear PASS/FAIL/WAIT outcomes.
+Do not start candidate training until the full-universe structural scanner and pre-decision feature capture have passed acceptance: price/market structure, chart patterns, liquidity, volatility, BTC/broad regime, and independent LONG/SHORT evidence. The 24-hour-change score is only a pipeline baseline. Then add a transparent baseline and reproducible candidate models. Evaluate chronologically on unseen data with purge gaps, cost stress, uncertainty, and clear PASS/FAIL/WAIT outcomes.
 
 ### Milestone 4 — Forward paper probation
 
