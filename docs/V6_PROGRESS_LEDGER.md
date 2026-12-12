@@ -2,62 +2,63 @@
 
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
-**Last code/test verified commit:** `3c497bf7a77249d60d200cf7529dfa99d726dd21`  
-**Latest verified CI result:** 124 passed, 0 failed; package/test compilation succeeded.
+**Last verified implementation commit:** `a07cc1a0498536c51a4c111a5ec44d1c3e912e5b`  
+**Latest verified CI:** workflow run #99; compile succeeded; **158 tests passed, 0 failed**.
 
 ## Current position
 
-**M0 — PASS. M1 — IN PROGRESS; final market-stream reliability and gate review remain.**
+- **M0 — PASS.**
+- **M1 — PASS at the contract and automated-test gate.**
+- **M2 — NOT STARTED.**
 
-The branch began as a documentation-only clean foundation. It now contains the four governing V6 documents, the approved M1 runtime packages, focused tests, and the V6 contract-test workflow. The governing documents remain the sole scope authority.
+The governing V6 documents remain the scope authority. The current branch is a clean V6 application with only its own package, tests, workflow, and governing documents.
 
-## Source-review disposition
+## Source-selection rule
 
-A comparative review examined representative patterns in market-data adapters, stream reliability, decision/outcome ledgers, chronological replay, candidate generation, paper contests, execution safety/recovery, and model governance. This was a pattern-level review, not a complete file-by-file audit of every available branch.
+A comparative review examined representative patterns in market-data adapters, stream reliability, decision/outcome ledgers, chronological replay, candidate training, paper contests, execution safety/recovery, and model governance. This was a pattern-level review, not a complete file-by-file audit of every available branch.
 
-**Binding source-selection decision:** implement V6 from its own contracts. Existing branches are reference libraries only. No component, feature, strategy, dependency, configuration, workflow, file, or architecture may be copied merely because it exists or previously worked. The default for unreviewed material is DO NOT COPY. Before any specific reuse, record its exact branch/path/commit, requirement and milestone, reviewed behavior/tests/dependencies/limitations, reason reuse is preferable to a clean implementation, minimum behavior retained, non-required source material excluded, V6-native contract/tests, and an ADAPT / REIMPLEMENT / REJECT decision. No bulk branch merges or directory copies are permitted.
-
-**Decision:** the current M1 implementation was authored from V6 contracts and official public API documentation. No code, package, dependency, feature, or architecture has been copied from another branch. This does not claim that every file in every available branch has been audited; any future reuse candidate must pass the individual admission review first.
+**Binding decision:** build from V6 contracts. Existing repository material is reference-only. No code, package, dependency, feature, configuration, workflow, file, or architecture may be imported merely because it exists or previously worked. The default for unreviewed material is DO NOT COPY. Any future reuse requires a specific admission review of its exact source, behavior, tests, dependencies, limitations, and V6-native acceptance tests. No bulk merges or directory copies.
 
 ## Milestone status
 
 | Milestone | Status | Evidence / remaining work |
 |---|---|---|
-| M0 — Design and scope freeze | PASS | Architecture, package ownership, canonical contracts, typed configuration, simulation-only risk/fill rules, public-data-only boundary, test matrix, source admission, and change-control rules are documented and aligned. |
-| M1 — Observation-to-paper | IN PROGRESS | Implemented typed foundation, SQLite evidence store, full eligible-universe REST snapshot and coverage, best bid/ask plus exchange precision, BTC/broad context, two-sided decisions, unique shortlist, paper lifecycle, explicit costs, funding history, evidence orchestration, and restart replay. Remaining: stream-event duplicate/out-of-order/gap handling, reconnect reconciliation, and final M1 acceptance review. |
-| M2 — Evidence-to-dataset | NOT STARTED | Mature outcomes, point-in-time features, exclusions, immutable dataset manifests, deterministic rebuild. |
-| M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress and uncertainty reporting. |
-| M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, explicit review. |
-| M5 — Future authority design | NOT STARTED / DEFERRED | Separate future design only. No live order capability in research milestones. |
+| M0 — Design and scope freeze | PASS | Architecture boundaries, canonical records, configuration, safety rules, source admission, change control, and acceptance plan are documented. |
+| M1 — Observation-to-paper | PASS | Full-universe REST coverage, market context, two-sided decisions, bounded shortlist, completed candles, public WebSocket feed and reconnect state, durable evidence, conservative paper lifecycle, funding, and restart replay are connected and tested. |
+| M2 — Evidence-to-dataset | NOT STARTED | Define and implement mature after-cost outcomes, point-in-time feature reconstruction, population/exclusion accounting, immutable manifests, and deterministic dataset rebuilds. |
+| M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress, and uncertainty. |
+| M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, and explicit review. |
+| M5 — Future authority design | DEFERRED | Separate future design only. No live-order capability in the research runtime. |
 
 ## M1 implementation notes
 
 - `nbot.config`, `nbot.domain`, `nbot.identity`, and `nbot.clock` provide strict settings, canonical statuses/records, stable IDs, and UTC handling.
 - `nbot.evidence` provides append-only SQLite records, idempotent writes, integrity verification, replay, and safe hold.
-- `nbot.market` captures the full eligible USDT perpetual universe, 24-hour tickers, all-symbol best bid/ask quotes, exchange price/lot filters, and public funding history. Coverage distinguishes COMPLETE, PARTIAL, and FAILED.
-- `nbot.context` applies a versioned baseline: BTC directional threshold and broad-market breadth threshold. Insufficient coverage is UNSCORABLE, not neutral market evidence.
-- `nbot.decision` records LONG and SHORT independently and returns at most 20 unique symbols. The initial baseline uses the sign of 24-hour percentage change; it is a transparent smoke-test baseline, not a claim of a profitable strategy or a substitute for later market-structure research.
-- `nbot.app` persists the market snapshot, context, every side decision, and only then the shortlist.
-- `nbot.paper` requires an explicit fee/slippage policy, executable-side quotes, a supplied valid stop, exchange market-lot rounding, visible top-of-book quantity, frozen risk/exposure caps, and complete funding coverage. Missing evidence fails closed. Test cost values are fixtures only; no production fee/slippage defaults have been invented.
-- Paper events are persisted before in-memory state transitions and can be replayed after restart. No credentials, signed account endpoints, or live-order client are present.
-- The paper entry path currently requires a structural stop price to be supplied by its caller; V6 has not yet built a market-structure stop generator.
+- `nbot.market` captures the full eligible USDT perpetual universe, 24-hour tickers, best bid/ask quotes, exchange precision, funding history, and completed candles for the current shortlist.
+- Candle capture records source digests and point-in-time cutoffs; still-forming candles are excluded and continuity/invalidity are tested.
+- `nbot.context` provides a versioned BTC and broad-market baseline. Insufficient coverage is UNSCORABLE, not neutral evidence.
+- `nbot.decision` evaluates LONG and SHORT independently and selects at most 20 unique symbols.
+- The initial decision score uses 24-hour price change as a transparent pipeline baseline. It is **not** the final structure/pattern-based market scanner and is not a validated trading strategy.
+- The public WebSocket client subscribes only to the bounded shortlist. Duplicate, out-of-order, stale, gap, disconnect, and reconnect/reconciliation states are handled. Stream events are persisted before state mutation. Stopping the feed invalidates its quotes.
+- Paper entries use a fresh stream quote when available, otherwise the REST quote only if it remains aligned and fresh. LONG/SHORT fills use the correct executable side, visible top-of-book quantity, fees, slippage, funding, risk limits, and durable lifecycle events.
+- The paper entry path still requires a structural stop price from its caller. A market-structure stop generator has not yet been built.
+- No exchange credentials, signed account endpoints, or live-order client are present.
+- CI tests use a controlled fake WebSocket connector. A live exchange connection has **not** been smoke-tested in this work. Passing tests do not prove profitability.
 
 ## Verification performed
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified latest code/test commit: `3c497bf7a77249d60d200cf7529dfa99d726dd21`.
-- GitHub Actions ran `python -m compileall -q src tests` successfully.
-- GitHub Actions ran `python -m pytest -q`: **124 passed, 0 failed**.
-- End-to-end tests cover snapshot → coverage → context → two-sided decisions → evidence → paper open/close → funding history → restart/replay.
-- Tests cover incomplete data, stale/invalid quotes, side-correct fills, fees/slippage, funding sign/timing, risk and exposure caps, protective stops, idempotent evidence, and safe hold.
-- The current test suite does not yet cover streaming duplicate/out-of-order/gap events or reconnect reconciliation; those remain an M1 requirement.
-- Confirmed the current source tree contains only the planned V6 package modules, tests, CI workflow, and governing documents.
-- Confirmed no source code was copied from another branch and no live-order or credential capability is present.
-- M0 is a design gate; its PASS does not claim runtime tests or trading profitability.
+- Verified implementation commit: `a07cc1a0498536c51a4c111a5ec44d1c3e912e5b`.
+- GitHub Actions workflow run #99 ran `python -m compileall -q src tests` successfully.
+- GitHub Actions workflow run #99 ran `python -m pytest -q`: **158 passed, 0 failed**.
+- Tests cover full-universe coverage, partial/stale data, BTC/broad context, two-sided decisions, shortlist uniqueness, completed-candle finality and continuity, stream state and reconnect, evidence persistence, paper execution costs, funding, and restart/replay.
+- This is an infrastructure and evidence-pipeline acceptance result. It is not evidence of a profitable strategy.
 
 ## Non-negotiable next action
 
-**M1 next action:** implement and test the market-stream reliability boundary for no more than the current 20-symbol shortlist: duplicate and out-of-order event handling, gap detection, stale-event rejection, reconnect safe hold, and REST-snapshot reconciliation before resuming. Keep the full-universe REST coverage independent from this shortlist stream. Do not add strategy frameworks, models, dashboards, deployment services, credentials, or live-order code in this step.
+**Start M2, step 1:** audit the existing paper-trade lifecycle and durable evidence records, then define the canonical mature-outcome and dataset-manifest contracts. The contract must prove decision-time feature availability, outcome maturity, after-cost accounting, source lineage, deterministic identity, and separation of actual paper trades from rejected/non-entered opportunities. Add contract tests before building the dataset generator.
+
+Do not start model training, add strategy families, or tune for returns during this step.
 
 ## Session handoff
 
