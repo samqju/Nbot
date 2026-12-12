@@ -258,11 +258,11 @@ Before adapting any source component, record in the progress ledger or a linked 
 - Exact source branch, file path, and commit SHA.
 - Source behavior, owner, tests, dependencies, runtime assumptions, contracts, and limitations reviewed.
 - Why implementing the requirement cleanly inside V6 is not preferable.
-- Minimum useful behavior retained and legacy material explicitly excluded.
+- Minimum useful behavior retained and all non-required source material explicitly excluded.
 - New V6-native contract and focused regression tests.
 - Decision and rationale: ADAPT, REIMPLEMENT, or REJECT.
 
-Until that record exists, the default decision is REJECT/DO NOT COPY. Review only the exact component proposed for reuse; a general review of patterns does not count as an audit of every file in every branch. Reuse logic, not legacy scaffolding. No bulk branch merge, directory copy, compatibility layer, or old naming convention is allowed without a separately documented V6 requirement and explicit approval.
+Until that record exists, the default decision is REJECT/DO NOT COPY. Review only the exact component proposed for reuse; a general review of patterns does not count as an audit of every file in every branch. Reuse only the audited behavior. Do not import unrelated scaffolding, merge branches, copy directories, or adopt source-specific naming without a separately documented V6 requirement and explicit approval.
 
 ### Preventing plan deviation
 
