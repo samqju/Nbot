@@ -112,7 +112,7 @@ def test_incomplete_quote_coverage_persists_unscorable_decisions_and_empty_short
         records = list(store.iter_records())
         shortlist_record = records[-1]
         assert shortlist_record.record_type == "market.shortlist"
-        assert shortlist_record.payload["shortlist"] == []
+        assert shortlist_record.payload["shortlist"] == ()
     finally:
         store.close()
 
