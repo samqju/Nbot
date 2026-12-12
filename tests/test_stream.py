@@ -1,0 +1,203 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import pytest
+
+from nbot.config import AppConfig, MarketConfig
+from nbot.market import (
+    BinancePublicMarketAdapter, CoverageStatus, DataStatus, MarketDataError,
+    MarketStreamBook, MarketStreamStatus,
+)
+
+
+NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW_MS = int(NOW.timestamp() * 1000)
+
+
+def symbol(name):
+    return {
+        "symbol": name, "baseAsset": name.removesuffix("USDT"),
+        "quoteAsset": "USDT", "marginAsset": "USDT",
+        "contractType": "PERPETUAL", "status": "TRADING",
+        "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+        ],
+    }
+
+
+def ticker(name):
+    return {
+        "symbol": name, "lastPrice": "100", "quoteVolume": "100000",
+        "priceChangePercent": "1", "closeTime": NOW_MS - 1000,
+    }
+
+
+def book(name):
+    return {
+        "symbol": name, "bidPrice": "100", "bidQty": "10",
+        "askPrice": "100.1", "askQty": "10", "time": NOW_MS - 1000,
+    }
+
+
+class FakeTransport:
+    def get_json(self, path):
+        return {
+            "/fapi/v1/exchangeInfo": {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]},
+            "/fapi/v1/ticker/24hr": [ticker("BTCUSDT"), ticker("ETHUSDT")],
+            "/fapi/v1/ticker/bookTicker": [book("BTCUSDT"), book("ETHUSDT")],
+            "/fapi/v1/time": {"serverTime": NOW_MS},
+        }[path]
+
+
+def snapshot():
+    return BinancePublicMarketAdapter(
+        MarketConfig(), transport=FakeTransport(), now_fn=lambda: NOW,
+        sleep_fn=lambda _: None,
+    ).capture_snapshot()
+
+
+def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2"):
+    return {
+        "e": "bookTicker", "u": update, "E": event_time, "T": tx_time,
+        "s": name, "b": bid, "B": "10", "a": ask, "A": "10",
+    }
+
+
+def reconciled_book(limit=30000):
+    manager = MarketStreamBook(20, limit)
+    manager.set_active_symbols(["BTCUSDT", "ETHUSDT"])
+    assert manager.reconcile(snapshot(), NOW_MS)
+    return manager
+
+
+def test_shortlist_stream_is_limited_to_twenty_unique_symbols():
+    manager = MarketStreamBook(20, 30000)
+    manager.set_active_symbols([f"ALT{i}USDT" for i in range(20)])
+    assert len(manager.active_symbols) == 20
+    with pytest.raises(MarketDataError, match="duplicate"):
+        manager.set_active_symbols(["BTCUSDT", "BTCUSDT"])
+    with pytest.raises(MarketDataError, match="limit"):
+        manager.set_active_symbols([f"ALT{i}USDT" for i in range(21)])
+
+
+def test_stream_events_are_blocked_until_rest_snapshot_reconciliation():
+    manager = MarketStreamBook()
+    manager.set_active_symbols(["BTCUSDT"])
+    with pytest.raises(MarketDataError, match="reconciliation"):
+        manager.ingest_payload(payload(), NOW_MS + 1000)
+    assert manager.reconcile(snapshot(), NOW_MS)
+    state = manager.ingest_payload(payload(), NOW_MS + 1000)
+    assert state.status == MarketStreamStatus.LIVE
+    assert manager.ready
+
+
+def test_exact_duplicate_is_counted_without_breaking_live_state():
+    manager = reconciled_book()
+    first = payload()
+    manager.ingest_payload(first, NOW_MS + 1000)
+    duplicate = manager.ingest_payload(first, NOW_MS + 1000)
+    assert duplicate.status == MarketStreamStatus.LIVE
+    assert duplicate.duplicate_count == 1
+    assert manager.ready
+
+
+def test_same_update_id_with_different_quote_requires_reconciliation():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    state = manager.ingest_payload(payload(bid="100.15"), NOW_MS + 1000)
+    assert state.status == MarketStreamStatus.OUT_OF_ORDER
+    assert manager.market_stream_quote if False else manager.quote_for("BTCUSDT", NOW_MS + 1000) is None
+
+
+def test_out_of_order_update_id_requires_rest_reconciliation():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(update=105), NOW_MS + 1000)
+    state = manager.ingest_payload(payload(update=104, event_time=NOW_MS + 2000, tx_time=NOW_MS + 2000), NOW_MS + 2000)
+    assert state.status == MarketStreamStatus.OUT_OF_ORDER
+    with pytest.raises(MarketDataError):
+        manager.ingest_payload(payload(update=106, event_time=NOW_MS + 3000, tx_time=NOW_MS + 3000), NOW_MS + 3000)
+
+
+def test_update_id_jump_without_event_time_gap_is_not_misclassified_as_loss():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(update=105), NOW_MS + 1000)
+    state = manager.ingest_payload(
+        payload(update=112, event_time=NOW_MS + 2000, tx_time=NOW_MS + 2000),
+        NOW_MS + 2000,
+    )
+    assert state.status == MarketStreamStatus.LIVE
+    assert manager.ready
+
+
+def test_large_event_time_gap_requires_resynchronization():
+    manager = reconciled_book(limit=5000)
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    state = manager.ingest_payload(
+        payload(update=101, event_time=NOW_MS + 7000, tx_time=NOW_MS + 7000),
+        NOW_MS + 7000,
+    )
+    assert state.status == MarketStreamStatus.GAP
+    with pytest.raises(MarketDataError):
+        manager.ingest_payload(
+            payload(update=102, event_time=NOW_MS + 8000, tx_time=NOW_MS + 8000),
+            NOW_MS + 8000,
+        )
+
+
+def test_stale_stream_event_is_rejected():
+    manager = reconciled_book(limit=5000)
+    state = manager.ingest_payload(payload(), NOW_MS + 10000)
+    assert state.status == MarketStreamStatus.STALE
+    assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
+
+
+def test_disconnect_invalidates_quotes_until_fresh_rest_reconciliation():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    manager.mark_disconnected()
+    assert manager.states[0].status == MarketStreamStatus.SYNC_REQUIRED
+    assert manager.quote_for("BTCUSDT", NOW_MS + 1000) is None
+    with pytest.raises(MarketDataError):
+        manager.ingest_payload(payload(update=101, event_time=NOW_MS + 2000, tx_time=NOW_MS + 2000), NOW_MS + 2000)
+    assert manager.reconcile(snapshot(), NOW_MS)
+    state = manager.ingest_payload(
+        payload(update=120, event_time=NOW_MS + 2000, tx_time=NOW_MS + 2000),
+        NOW_MS + 2000,
+    )
+    assert state.status == MarketStreamStatus.LIVE
+    assert manager.ready
+
+
+def test_partial_rest_snapshot_cannot_reconcile_stream():
+    manager = reconciled_book()
+    partial = replace(
+        snapshot(),
+        coverage=replace(snapshot().coverage, status=CoverageStatus.PARTIAL),
+    )
+    assert not manager.reconcile(partial, NOW_MS)
+    assert all(item.status == MarketStreamStatus.SYNC_REQUIRED for item in manager.states)
+
+
+def test_invalid_stream_payload_marks_symbol_invalid():
+    manager = reconciled_book()
+    bad = payload(ask="99")
+    with pytest.raises(MarketDataError):
+        manager.ingest_payload(bad, NOW_MS + 1000)
+    assert manager.states[0].status == MarketStreamStatus.INVALID
+
+
+def test_unknown_symbol_stream_event_is_rejected():
+    manager = reconciled_book()
+    with pytest.raises(MarketDataError, match="active shortlist"):
+        manager.ingest_payload(payload(name="XRPUSDT"), NOW_MS + 1000)
+
+
+def test_quote_for_marks_live_stream_stale_when_not_refreshed():
+    manager = reconciled_book(limit=5000)
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    assert manager.quote_for("BTCUSDT", NOW_MS + 2000) is not None
+    assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
+    assert manager.states[0].status == MarketStreamStatus.STALE
