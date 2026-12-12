@@ -73,15 +73,17 @@ class RecordEnvelope:
     config_digest: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.record_id or not self.record_id.strip():
-            raise DomainError("record_id must be non-empty")
-        if not self.record_type or not self.record_type.strip():
-            raise DomainError("record_type must be non-empty")
-        if isinstance(self.schema_version, bool) or self.schema_version < 1:
+        if not isinstance(self.record_id, str) or not self.record_id.strip():
+            raise DomainError("record_id must be a non-empty string")
+        if not isinstance(self.record_type, str) or not self.record_type.strip():
+            raise DomainError("record_type must be a non-empty string")
+        if type(self.schema_version) is not int or self.schema_version < 1:
             raise DomainError("schema_version must be a positive integer")
         if not isinstance(self.payload, Mapping):
             raise DomainError("payload must be a mapping")
-        if self.config_digest is not None and not self.config_digest.strip():
-            raise DomainError("config_digest must be non-empty when supplied")
+        if self.config_digest is not None and (
+            not isinstance(self.config_digest, str) or not self.config_digest.strip()
+        ):
+            raise DomainError("config_digest must be a non-empty string when supplied")
         object.__setattr__(self, "occurred_at", as_utc(self.occurred_at))
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
