@@ -3,9 +3,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from nbot.config import AppConfig, MarketConfig
+from nbot.config import MarketConfig
 from nbot.market import (
-    BinancePublicMarketAdapter, CoverageStatus, DataStatus, MarketDataError,
+    BinancePublicMarketAdapter, CoverageStatus, MarketDataError,
     MarketStreamBook, MarketStreamStatus,
 )
 
@@ -109,7 +109,7 @@ def test_same_update_id_with_different_quote_requires_reconciliation():
     manager.ingest_payload(payload(), NOW_MS + 1000)
     state = manager.ingest_payload(payload(bid="100.15"), NOW_MS + 1000)
     assert state.status == MarketStreamStatus.OUT_OF_ORDER
-    assert manager.market_stream_quote if False else manager.quote_for("BTCUSDT", NOW_MS + 1000) is None
+    assert manager.quote_for("BTCUSDT", NOW_MS + 1000) is None
 
 
 def test_out_of_order_update_id_requires_rest_reconciliation():
