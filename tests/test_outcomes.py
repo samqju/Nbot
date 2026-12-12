@@ -100,7 +100,7 @@ def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NO
         ))
 
 
-def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False):
+def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False):
     item = decision(DecisionStatus.SELECTED if selected else DecisionStatus.REJECTED)
     append_sources(store, item, include_funding=include_funding)
     policy = PaperExecutionPolicy(
@@ -130,9 +130,12 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
         NOW_MS + 60000, funding, ExitReason.TIME,
     )
     terminal_record = emitted.pop(0)
-    if mutate_pnl:
+    if mutate_pnl or favorable_exit:
         payload = dict(terminal_record.payload)
-        payload["net_pnl"] = "999999"
+        if mutate_pnl:
+            payload["net_pnl"] = "999999"
+        if favorable_exit:
+            payload["exit_price"] = "102"
         terminal_record = RecordEnvelope(
             terminal_record.record_id, terminal_record.record_type,
             terminal_record.schema_version, terminal_record.occurred_at,
@@ -241,3 +244,12 @@ def test_source_configuration_mismatch_excludes_outcome(tmp_path):
         outcome = projector(store).project(NOW_MS + 1000)[0]
         assert outcome.status.value == "EXCLUDED"
         assert "SOURCE_CONFIG_DIGEST_MISMATCH" in outcome.reason_codes
+
+
+
+def test_favorable_exit_fill_is_excluded_even_when_trade_record_is_immutable(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "favorable-exit.sqlite3"))) as store:
+        make_trade(store, favorable_exit=True)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "PAPER_EXECUTION_FILL_NOT_CONSERVATIVE" in outcome.reason_codes

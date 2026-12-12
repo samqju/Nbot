@@ -321,7 +321,17 @@ class OutcomeProjector:
             opened.symbol == terminal.symbol,
             opened.side == terminal.side,
             opened.quantity == terminal.quantity,
+            opened.entry_bid == terminal.entry_bid,
+            opened.entry_ask == terminal.entry_ask,
+            opened.entry_bid_quantity == terminal.entry_bid_quantity,
+            opened.entry_ask_quantity == terminal.entry_ask_quantity,
+            opened.entry_price == terminal.entry_price,
+            opened.stop_price == terminal.stop_price,
+            opened.entry_fee == terminal.entry_fee,
+            opened.gross_notional == terminal.gross_notional,
+            opened.planned_stop_risk == terminal.planned_stop_risk,
             opened.entry_time_ms == terminal.entry_time_ms,
+            opened.entry_quote_time_ms == terminal.entry_quote_time_ms,
             opened.execution_policy_digest == terminal.execution_policy_digest,
             opened.config_digest == terminal.config_digest,
         ))
@@ -354,9 +364,40 @@ class OutcomeProjector:
             or payload.get("coverage_end_ms", -1) < trade.exit_time_ms
         ):
             return "FUNDING_COVERAGE_INCOMPLETE"
+        if (
+            trade.exit_time_ms <= trade.entry_time_ms
+            or trade.entry_quote_time_ms > trade.entry_time_ms
+            or trade.exit_quote_time_ms > trade.exit_time_ms
+            or trade.entry_bid <= 0 or trade.entry_ask <= trade.entry_bid
+            or trade.exit_bid <= 0 or trade.exit_ask <= trade.exit_bid
+            or trade.entry_bid_quantity < trade.quantity
+            or trade.entry_ask_quantity < trade.quantity
+            or trade.exit_bid_quantity < trade.quantity
+            or trade.exit_ask_quantity < trade.quantity
+        ):
+            return "PAPER_EXECUTION_QUOTE_INVALID"
+        if trade.side.value == "LONG":
+            conservative_fills = (
+                trade.entry_price >= trade.entry_ask
+                and trade.exit_price <= trade.exit_bid
+                and trade.stop_price < trade.entry_price
+            )
+        else:
+            conservative_fills = (
+                trade.entry_price <= trade.entry_bid
+                and trade.exit_price >= trade.exit_ask
+                and trade.stop_price > trade.entry_price
+            )
+        if not conservative_fills:
+            return "PAPER_EXECUTION_FILL_NOT_CONSERVATIVE"
+        if trade.planned_stop_risk != abs(trade.entry_price - trade.stop_price) * trade.quantity:
+            return "PAPER_PLANNED_RISK_RECONCILIATION_FAILED"
         funding_cost = Decimal("0")
         sign = Decimal("1") if trade.side.value == "LONG" else Decimal("-1")
         try:
+            funding_times = [int(item["funding_time_ms"]) for item in payload.get("events", [])]
+            if funding_times != sorted(set(funding_times)):
+                return "FUNDING_EVENTS_NOT_UNIQUE_AND_ORDERED"
             for item in payload.get("events", []):
                 funding_time = int(item["funding_time_ms"])
                 if trade.entry_time_ms < funding_time <= trade.exit_time_ms:
