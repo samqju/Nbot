@@ -129,3 +129,10 @@ The branch now contains an isolated `v5_shadow_replay.py` engine and a separate 
 A gross-only R observation is emitted only when a digest-verified funding capture exactly covers the observed entry-to-exit interval. It is not a real exchange fill, does not include modeled fees/slippage, does not produce a training label, and does not qualify for model training. The sampler now treats primary-tracked symbols as already occupying slots in the combined 20-symbol stream budget.
 
 This is not yet connected to a supervised shared feed manager or restart checkpoint service. The engine is explicitly caller-driven and no live service, scheduler, exchange order or primary virtual-trade path is activated by this change.
+
+
+## Shared feed coordination — 2026-12-12
+
+The new `v5_supervised_feed.py` coordinator uses the existing read-only `v5_binance_wss.py` adapter as the sole source for the combined primary/shadow active-symbol set. It fans each paired tick into both research engines and every gap/disconnect into both invalidation paths. It enforces coverage by a fixed subscription set and fails closed if active symbols change beyond that set. Primary recovery must be checked before coordinator construction.
+
+This is a first integration step, not a complete production feed service: the coordinator is explicit/caller-run, does not yet dynamically rotate subscriptions, and does not yet persist shadow replay checkpoints. On restart, shadow paths must be invalidated until durable shadow event journaling and deterministic recovery are implemented. No feed scheduler, exchange orders, or live authority is enabled.
