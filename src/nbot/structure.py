@@ -34,10 +34,10 @@ class StructurePolicy:
     def __post_init__(self) -> None:
         if not isinstance(self.version, str) or not self.version.strip():
             raise StructureError("structure policy version must be non-empty")
-        for name in ("required_intervals", "deep_intervals"):
-            value = getattr(self, name)
-            if not isinstance(value, tuple) or not value or len(set(value)) != len(value):
-                raise StructureError(f"{name} must be a non-empty unique tuple")
+        if not isinstance(self.required_intervals, tuple) or not self.required_intervals or len(set(self.required_intervals)) != len(self.required_intervals):
+            raise StructureError("required_intervals must be a non-empty unique tuple")
+        if not isinstance(self.deep_intervals, tuple) or len(set(self.deep_intervals)) != len(self.deep_intervals):
+            raise StructureError("deep_intervals must be a unique tuple")
         if set(self.required_intervals) & set(self.deep_intervals):
             raise StructureError("required and deep intervals must not overlap")
         for name in ("minimum_candles", "pivot_left", "pivot_right", "atr_period", "volume_lookback", "range_lookback"):
@@ -280,7 +280,7 @@ class StructureScanner:
         as_of_ms = max(item.as_of_ms for item in all_snapshots.values())
         received_at_ms = max(self._datetime_ms(item.received_at) for item in all_snapshots.values())
         deep_status = (
-            DataStatus.COMPLETE if len(deep) == len(self.policy.deep_intervals)
+            DataStatus.COMPLETE if self.policy.deep_intervals and len(deep) == len(self.policy.deep_intervals)
             else DataStatus.PARTIAL if deep or deep_reasons
             else DataStatus.UNAVAILABLE
         )
