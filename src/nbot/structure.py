@@ -448,7 +448,9 @@ class StructureScanner:
             item.high_price if high else item.low_price
             for item in candles[index + 1:index + right + 1]
         ]
-        return all(value > other for other in left_values) and all(value >= other for other in right_values)
+        if high:
+            return all(value > other for other in left_values) and all(value >= other for other in right_values)
+        return all(value < other for other in left_values) and all(value <= other for other in right_values)
 
     @staticmethod
     def _trend(highs: list[_Pivot], lows: list[_Pivot]) -> str:
