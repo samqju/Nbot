@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import parse_qs, urlparse
 
 from nbot.app import V6Application
 from nbot.config import AppConfig, StorageConfig
 from nbot.evidence import EvidenceStore
-from nbot.market import BinancePublicMarketAdapter
+from nbot.market import BinanceFundingAdapter, BinancePublicMarketAdapter
 from nbot.paper import ExitReason, FundingEvidence, PaperExecutionPolicy
 
 
@@ -45,8 +46,23 @@ class FakeTransport:
         self.exchange = {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
         self.tickers = [ticker("BTCUSDT", "2.0"), ticker("ETHUSDT", "-1.5")]
         self.books = [book("BTCUSDT")] if missing_quote else [book("BTCUSDT"), book("ETHUSDT")]
+        self.funding_rows = [
+            {"symbol": "BTCUSDT", "fundingRate": "0.001", "fundingTime": NOW_MS + 30000,
+             "markPrice": "100", "rateType": "Regular"},
+            {"symbol": "ETHUSDT", "fundingRate": "0.001", "fundingTime": NOW_MS + 30000,
+             "markPrice": "100", "rateType": "Regular"},
+        ]
 
     def get_json(self, path):
+        if path.startswith("/fapi/v1/fundingRate?"):
+            query = parse_qs(urlparse(path).query)
+            symbol_name = query["symbol"][0]
+            start = int(query["startTime"][0])
+            end = int(query["endTime"][0])
+            return [
+                row for row in self.funding_rows
+                if row["symbol"] == symbol_name and start <= row["fundingTime"] <= end
+            ]
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
@@ -58,11 +74,15 @@ class FakeTransport:
 def make_app(path, missing_quote=False):
     config = AppConfig()
     store = EvidenceStore(StorageConfig(sqlite_path=str(path)))
+    transport = FakeTransport(missing_quote)
     adapter = BinancePublicMarketAdapter(
-        config.market, transport=FakeTransport(missing_quote),
+        config.market, transport=transport,
         now_fn=lambda: NOW, sleep_fn=lambda _: None,
     )
-    return V6Application(config, store, adapter), store, config
+    funding_adapter = BinanceFundingAdapter(
+        transport=transport, timeout_seconds=10, max_retries=0, sleep_fn=lambda _: None,
+    )
+    return V6Application(config, store, adapter, funding_adapter=funding_adapter), store, config
 
 
 def policy():
@@ -166,5 +186,29 @@ def test_paper_close_is_durable_and_replay_restores_realized_equity(tmp_path):
         assert restored.trades[0].status.value == "CLOSED"
         assert restored.equity == Decimal("10000") + closed.net_pnl
         assert restored.open_trades == ()
+    finally:
+        store.close()
+
+
+def test_app_fetches_and_persists_funding_history_before_paper_close(tmp_path):
+    app, store, _ = make_app(tmp_path / "app.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, Decimal("95"), policy())
+        exit_time = NOW_MS + 60000
+        quote_type = type(cycle.snapshot.observations[0].quote)
+        exit_quote = quote_type(
+            symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
+            ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
+        )
+        closed = app.close_paper_trade(
+            trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
+        )
+        assert closed.status.value == "CLOSED"
+        assert closed.funding_cost > 0
+        assert closed.funding_source == "binance_usdm_funding_rate_history"
+        record_types = [item.record_type for item in store.iter_records()]
+        assert record_types[-2:] == ["market.funding_history", "paper.trade.closed"]
     finally:
         store.close()
