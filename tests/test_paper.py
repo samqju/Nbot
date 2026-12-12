@@ -83,7 +83,7 @@ def test_long_entry_uses_ask_adverse_slippage_and_market_lot_rounding():
     assert trade.status == TradeStatus.OPEN
     assert len(book.events) == 1
     assert book.events[0].record_type == "paper.trade.opened"
-    assert book.events[0].payload["config_digest"] if "config_digest" in book.events[0].payload else True
+    assert book.events[0].config_digest == CONFIG_DIGEST
 
 
 def test_short_entry_uses_bid_adverse_slippage_and_stop_above_entry():
