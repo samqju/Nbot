@@ -8,7 +8,7 @@
 
 **M0 — PASS. M1 — IN PROGRESS (foundation step 1).**
 
-The branch is intentionally a documentation-only clean foundation. Its current scope is the three governing documents:
+The branch started as a documentation-only clean foundation. It now contains the governing V6 documents plus only the runtime packages and tests admitted by the current M1 sequence. The governing documents remain the sole scope authority:
 - `V6_CLEAN_ARCHITECTURE_EXECUTION_CHARTER.md`
 - `V6_BUILD_PLAYBOOK.md`
 - `V6_ARCHITECTURE_DECISIONS.md`
@@ -44,17 +44,17 @@ This is an architectural decision, not a claim that every file in every branch h
 ## Verification performed
 
 - Confirmed the branch head and inspected the complete branch tree.
-- Confirmed the tree contains only the V6 governing documents.
+- Confirmed the initial M0 tree contained only the V6 governing documents; subsequent M1 additions are limited to the approved foundation, evidence, public market, context, decision, test, and CI files.
 - Re-fetched all three governing documents after the M0 changes and checked their alignment.
 - Confirmed package ownership, configuration, risk assumptions, record contracts, status vocabulary, and test strategy are explicit and consistent.
 - Added a mandatory source-reuse admission checklist and explicit change-control/user-approval rule across the governing plan, architecture decisions, and build playbook.
 - Confirmed the source review is representative rather than exhaustive; exact source components remain excluded until individually reviewed.
 - Checked the governing documents for prohibited historical labels and compatibility wording; no matches.
-- Confirmed the branch still contains only the four V6 governing documents; no historical runtime files or code were copied.
+- Confirmed the current M1 tree contains no historical runtime files, compatibility layers, credentials, or order-capable code.
 - M0 is a design gate: no application code or runtime tests are claimed or required for its PASS.
 - M1 source audit: no code, feature, package, dependency, or architecture was copied from another branch. The foundation was authored from the frozen V6 contracts. The exact V6 source-reuse admission rule remains mandatory for any later candidate.
 - Added `pyproject.toml`, the `src/nbot` foundation modules (`config`, `domain`, `identity`, `clock`), and focused tests under `tests/`.
-- Inspected the resulting branch tree: only the planned package foundation and its tests were added; no scanner, strategy, model, dashboard, deployment service, exchange credential handling, or order client is present.
+- Inspected the resulting branch tree: only planned M1 modules and their tests were added; no standalone scanner, strategy framework, model, dashboard, deployment service, exchange credential handling, or order client is present.
 - Tests are authored but have not yet been executed. No passing test count is claimed; this environment returned no GitHub Actions runs for the M1 commit.
 
 ## Non-negotiable next action
