@@ -457,7 +457,7 @@ class BinancePublicMarketAdapter:
         )
         received_at = as_utc(self._now_fn())
         source_digest = _digest(tuple(payloads))
-        snapshot_id = stable_id("market-snapshot", str(exchange_time_ms), source_digest)
+        snapshot_id = stable_id("market-snapshot", str(exchange_time_ms), source_digest, received_at.isoformat())
         return MarketSnapshot(
             snapshot_id=snapshot_id,
             source_digest=source_digest,
