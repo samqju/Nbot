@@ -246,7 +246,31 @@ For every change:
 
 A failed test must be fixed or explicitly block the milestone. Do not weaken, delete, skip, or rewrite a test merely to obtain a green result. Never report a test as run when it was only inspected.
 
-## 10. Scope and focus control
+## 11. Source reuse admission and deviation control
+
+### Reuse from existing branches
+
+Existing branches are reference material only; they are not implementation templates. No code, feature, strategy, dependency, configuration, workflow, file, or architecture is copied into V6 simply because it exists elsewhere.
+
+Before adapting any source component, record in the progress ledger or a linked source-review note:
+
+- Exact V6 requirement and current milestone served.
+- Exact source branch, file path, and commit SHA.
+- Source behavior, owner, tests, dependencies, runtime assumptions, contracts, and limitations reviewed.
+- Why implementing the requirement cleanly inside V6 is not preferable.
+- Minimum useful behavior retained and legacy material explicitly excluded.
+- New V6-native contract and focused regression tests.
+- Decision and rationale: ADAPT, REIMPLEMENT, or REJECT.
+
+Until that record exists, the default decision is REJECT/DO NOT COPY. Review only the exact component proposed for reuse; a general review of patterns does not count as an audit of every file in every branch. Reuse logic, not legacy scaffolding. No bulk branch merge, directory copy, compatibility layer, or old naming convention is allowed without a separately documented V6 requirement and explicit approval.
+
+### Preventing plan deviation
+
+The charter, architecture decisions, playbook, and progress ledger are the controlling plan. Each task must identify one V6 requirement, one current milestone, one owning package, and one acceptance test. Otherwise defer it.
+
+A proposed scope or architecture change must document the problem, supporting evidence, smallest viable change, affected contracts/tests, and rollback/migration impact. Obtain explicit user approval before implementing it. Do not silently add features, skip gates, reorder milestones, or work on future-milestone items early. Each session begins by verifying the actual branch/commit and reading the ledger; each session ends by recording exact work, tests, blockers, and one next action.
+
+## 12. Scope and focus control
 
 Every proposed task must answer all four questions:
 - Which stated requirement does it implement?
@@ -267,6 +291,6 @@ At the end of each work session, update the progress ledger with:
 
 The next session starts by reading this playbook and the progress ledger, then checking the actual branch state. Never restart from memory or invent a new roadmap.
 
-## 11. Definition of done
+## 12. Definition of done
 
 V6 is not done when it compiles, starts, scans, or produces a model. It is done only when M1–M4 are independently accepted, the complete lifecycle is reproducible and recoverable, all safety invariants hold, and the system can honestly abstain when evidence is insufficient. Future live authority remains a separate explicit decision.
