@@ -1,12 +1,14 @@
 from dataclasses import replace
+import asyncio
+import json
 from datetime import datetime, timezone
 
 import pytest
 
 from nbot.config import MarketConfig
 from nbot.market import (
-    BinancePublicMarketAdapter, CoverageStatus, MarketDataError,
-    MarketStreamBook, MarketStreamStatus,
+    BinanceBookTickerStreamClient, BinancePublicMarketAdapter, CoverageStatus,
+    MarketDataError, MarketStreamBook, MarketStreamStatus,
 )
 
 
@@ -201,3 +203,119 @@ def test_quote_for_marks_live_stream_stale_when_not_refreshed():
     assert manager.quote_for("BTCUSDT", NOW_MS + 2000) is not None
     assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
     assert manager.states[0].status == MarketStreamStatus.STALE
+
+
+class FakeSocket:
+    def __init__(self, messages=(), error=None):
+        self.messages = list(messages)
+        self.error = error
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.messages:
+            return json.dumps(self.messages.pop(0))
+        if self.error is not None:
+            error, self.error = self.error, None
+            raise error
+        raise StopAsyncIteration
+
+
+class FakeConnector:
+    def __init__(self, sockets):
+        self.sockets = list(sockets)
+        self.urls = []
+        self.kwargs = []
+
+    def __call__(self, url, **kwargs):
+        self.urls.append(url)
+        self.kwargs.append(kwargs)
+        return self.sockets.pop(0)
+
+
+def test_websocket_client_consumes_combined_stream_and_stops_cleanly():
+    stop = asyncio.Event()
+    connector = FakeConnector([FakeSocket([{"stream": "btcusdt@bookTicker", "data": payload()}])])
+    received = []
+    reconnected = []
+    disconnected = []
+
+    def on_event(item):
+        received.append(item)
+        stop.set()
+        return type("State", (), {"status": MarketStreamStatus.LIVE})()
+
+    asyncio.run(BinanceBookTickerStreamClient(
+        connector=connector, initial_backoff_seconds=0.001,
+        maximum_backoff_seconds=0.001,
+    ).run(
+        ["BTCUSDT"], on_event,
+        lambda: reconnected.append(True) or True,
+        lambda error: disconnected.append(error),
+        stop, max_reconnects=0,
+    ))
+    assert len(received) == 1
+    assert reconnected == [True]
+    assert disconnected == []
+    assert connector.urls[0] == "wss://fstream.binance.com/stream?streams=btcusdt@bookTicker"
+    assert connector.kwargs[0]["ping_interval"] == 20
+
+
+def test_websocket_client_reconnects_and_requires_rest_reconciliation_each_time():
+    stop = asyncio.Event()
+    connector = FakeConnector([
+        FakeSocket(error=ConnectionError("socket lost")),
+        FakeSocket([{"stream": "btcusdt@bookTicker", "data": payload()}]),
+    ])
+    reconnect_count = []
+    disconnect_count = []
+
+    def on_event(_item):
+        stop.set()
+        return type("State", (), {"status": MarketStreamStatus.LIVE})()
+
+    asyncio.run(BinanceBookTickerStreamClient(
+        connector=connector, initial_backoff_seconds=0.001,
+        maximum_backoff_seconds=0.001,
+    ).run(
+        ["BTCUSDT"], on_event,
+        lambda: reconnect_count.append(True) or True,
+        lambda error: disconnect_count.append(error),
+        stop, max_reconnects=1,
+    ))
+    assert len(connector.urls) == 2
+    assert len(reconnect_count) == 2
+    assert len(disconnect_count) == 1
+
+
+def test_websocket_client_fails_after_reconnect_budget_is_exhausted():
+    connector = FakeConnector([FakeSocket(error=ConnectionError("offline"))])
+    disconnected = []
+    with pytest.raises(MarketDataError, match="exhausted"):
+        asyncio.run(BinanceBookTickerStreamClient(
+            connector=connector, initial_backoff_seconds=0.001,
+            maximum_backoff_seconds=0.001,
+        ).run(
+            ["BTCUSDT"], lambda _item: None, lambda: True,
+            lambda error: disconnected.append(error),
+            asyncio.Event(), max_reconnects=0,
+        ))
+    assert len(disconnected) == 1
+
+
+@pytest.mark.parametrize("symbols", [
+    ["BTCUSDT", "BTCUSDT"],
+    [f"ALT{i}USDT" for i in range(21)],
+])
+def test_websocket_client_rejects_duplicate_or_oversized_shortlists(symbols):
+    with pytest.raises(MarketDataError):
+        asyncio.run(BinanceBookTickerStreamClient(
+            connector=FakeConnector([]),
+        ).run(symbols, lambda _item: None, lambda: True, lambda _error: None, asyncio.Event()))
