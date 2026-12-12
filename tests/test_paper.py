@@ -111,7 +111,7 @@ def test_wrong_side_stop_is_rejected(side, stop):
 
 
 def test_stale_quote_is_rejected():
-    with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
+    with pytest.raises(PaperTradeRejected, match="QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT"):
         engine().open_trade(
             decision(), rules(), quote(time_ms=NOW_MS - 60000), Decimal("95"), NOW_MS
         )
@@ -284,3 +284,33 @@ def test_paper_events_include_application_config_digest():
     record = trade.to_record_envelope("paper.trade.opened", NOW_MS)
     assert record.config_digest == CONFIG_DIGEST
     assert record.record_type == "paper.trade.opened"
+
+
+def test_missing_funding_evidence_marks_position_unresolved():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    unresolved = book.close_trade(
+        trade.trade_id, quote(time_ms=exit_time - 1000), exit_time,
+        None, ExitReason.TIME,
+    )
+    assert unresolved.status == TradeStatus.UNRESOLVED
+    assert unresolved.unresolved_reason == "FUNDING_EVIDENCE_UNAVAILABLE"
+    assert book.safe_hold
+
+
+def test_execution_policy_digest_changes_with_cost_assumptions():
+    first = PaperExecutionPolicy(Decimal("0.0005"), Decimal("0.0002"), 30000, "v1")
+    changed = PaperExecutionPolicy(Decimal("0.0006"), Decimal("0.0002"), 30000, "v1")
+    assert first.digest != changed.digest
+
+
+def test_trade_record_contains_cost_and_precision_lineage():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    record = trade.to_record_envelope("paper.trade.opened", NOW_MS)
+    assert record.payload["taker_fee_fraction"] == "0.0005"
+    assert record.payload["adverse_slippage_fraction"] == "0.0002"
+    assert record.payload["price_tick_size"] == "0.01"
+    assert record.payload["market_quantity_step_size"] == "0.001"
+    assert record.payload["execution_policy_digest"] == book.events[0].payload["execution_policy_digest"]
