@@ -366,7 +366,7 @@ def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_ti
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
         monkeypatch.setattr(app.market_adapter, "current_time_ms", lambda: NOW_MS + 120000)
         stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
-        with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
+        with pytest.raises(PaperTradeRejected, match="QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT"):
             app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
     finally:
         store.close()
