@@ -234,6 +234,8 @@ class V6Application:
             self._paper_policy_digest = policy.digest
         elif self._paper_policy_digest != policy.digest:
             raise ValueError("execution policy changed while a paper book is active; restart and review required")
+        if self.evidence_store.safe_hold:
+            self._paper_engine.enter_safe_hold()
         return self._paper_engine
 
     def open_selected_paper_trade(
@@ -335,6 +337,9 @@ class V6Application:
                     )
                 except MarketDataError:
                     funding = None
+                except Exception:
+                    engine.enter_safe_hold()
+                    raise
         return engine.close_trade(trade_id, quote, exit_time_ms, funding, exit_reason)
 
     def evaluate_paper_stop(
