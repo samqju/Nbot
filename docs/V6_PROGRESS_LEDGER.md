@@ -2,15 +2,15 @@
 
 **Last updated:** 2026-12-12  
 **Working branch:** `work/v6-clean-architecture`  
-**Last verified implementation commit:** `a07cc1a0498536c51a4c111a5ec44d1c3e912e5b`  
-**Latest design commit:** `2f7e5d190ecc21ea8b7dc60ad6a3a8b016e1edd0`  
-**Latest verified CI:** workflow run #99; compile succeeded; **158 tests passed, 0 failed**.
+**Last verified implementation commit:** `6e0e38553ba0f91b88108fdcd875ea04e1b0b1ca`  
+**Latest design commit:** `9e4aee397a988b580f59b63235b235e02f475a1e`  
+**Latest verified CI:** workflow run #130; compile succeeded; **210 tests passed, 0 failed**.
 
 ## Current position
 
 - **M0 — PASS.**
 - **M1 — PASS at the contract and automated-test gate.**
-- **M2 — NOT STARTED.**
+- **M2 — OUTCOME CONTRACTS AND PROJECTION IMPLEMENTED; DATASET BUILD NOT STARTED.**
 
 The governing V6 documents remain the scope authority. The current branch is a clean V6 application with only its own package, tests, workflow, and governing documents.
 
@@ -26,7 +26,7 @@ A comparative review examined representative patterns in market-data adapters, s
 |---|---|---|
 | M0 — Design and scope freeze | PASS | Architecture boundaries, canonical records, configuration, safety rules, source admission, change control, and acceptance plan are documented. |
 | M1 — Observation-to-paper | PASS | Full-universe REST coverage, market context, two-sided decisions, bounded shortlist, completed candles, public WebSocket feed and reconnect state, durable evidence, conservative paper lifecycle, funding, and restart replay are connected and tested. |
-| M2 — Evidence-to-dataset | CONTRACT DOCUMENTED; implementation not started | `V6_M2_OUTCOME_DATASET_CONTRACT.md` defines mature after-cost outcomes, point-in-time features, population/exclusion accounting, immutable manifests, and deterministic rebuild acceptance tests. |
+| M2 — Evidence-to-dataset | OUTCOME PROJECTION PASS; dataset build pending | Typed `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts exist. `OutcomeProjector` classifies and persists IMMATURE/MATURE/EXCLUDED actual paper outcomes after verifying linked decision, snapshot, context, quote source, funding coverage, side-correct conservative fills, costs, and evidence integrity. Dataset row construction and manifest generation remain. |
 | M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress, and uncertainty. |
 | M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, and explicit review. |
 | M5 — Future authority design | DEFERRED | Separate future design only. No live-order capability in the research runtime. |
@@ -40,11 +40,19 @@ A comparative review examined representative patterns in market-data adapters, s
 - `nbot.context` provides a versioned BTC and broad-market baseline. Insufficient coverage is UNSCORABLE, not neutral evidence.
 - `nbot.decision` evaluates LONG and SHORT independently and selects at most 20 unique symbols.
 - The initial decision score uses 24-hour price change as a transparent pipeline baseline. It is **not** the final structure/pattern-based market scanner and is not a validated trading strategy.
-- The public WebSocket client subscribes only to the bounded shortlist. Duplicate, out-of-order, stale, gap, disconnect, and reconnect/reconciliation states are handled. Stream events are persisted before state mutation. Stopping the feed invalidates its quotes.
+- The public WebSocket client subscribes only to the bounded shortlist for book-ticker and aggregate-trade evidence. Duplicate, out-of-order, stale, gap, disconnect, and reconnect/reconciliation states are handled. Stream records preserve exchange event time separately from local receive time. Stream events are persisted before state mutation. Stopping the feed invalidates its quotes.
 - Paper entries use a fresh stream quote when available, otherwise the REST quote only if it remains aligned and fresh. LONG/SHORT fills use the correct executable side, visible top-of-book quantity, fees, slippage, funding, risk limits, and durable lifecycle events.
 - The paper entry path still requires a structural stop price from its caller. A market-structure stop generator has not yet been built.
 - No exchange credentials, signed account endpoints, or live-order client are present.
-- CI tests use a controlled fake WebSocket connector. A live exchange connection has **not** been smoke-tested in this work. Passing tests do not prove profitability.
+- CI tests use controlled fake REST/WebSocket transports. A live exchange connection has **not** been smoke-tested in this work. Passing tests do not prove profitability.
+
+## M2 implementation notes
+
+- `V6_M2_OUTCOME_DATASET_CONTRACT.md` freezes the maturity, point-in-time, label, lineage, population, and deterministic-manifest rules.
+- `nbot.dataset` provides typed immutable `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts with decimal-safe canonical serialization, stable identities, leakage-key rejection, and manifest count reconciliation.
+- `nbot.outcomes.OutcomeProjector` reads verified paper lifecycle evidence and persists stable, source-digest-bound outcome records. Open trades remain IMMATURE; unresolved, incomplete, conflicting, unlinked, or unaccounted trades are EXCLUDED. Rejected decisions do not become losses.
+- MATURE requires matching decision/snapshot/context, quote-source records received before fills, complete funding coverage, conservative side-correct fills, and exact after-cost accounting reconciliation.
+- Candle history is currently fetched after decisions. It is explicitly prohibited from the corresponding decision-time feature set. The initial dataset may use only decision-time snapshot/context evidence until capture order is corrected.
 
 ## Verification performed
 
@@ -57,9 +65,11 @@ A comparative review examined representative patterns in market-data adapters, s
 
 ## Non-negotiable next action
 
-**M2 next action:** implement the typed `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts from `V6_M2_OUTCOME_DATASET_CONTRACT.md`, with unit tests for valid and invalid maturity states, label separation, feature cutoff, lineage, and deterministic identity. Do not build the dataset generator or start model training until these contracts pass.
+**M2 next action:** implement the deterministic dataset builder that converts verified MATURE outcomes into point-in-time `DatasetRow` records and a `DatasetManifest`, with population counts for rejected/unscorable decisions and explicit exclusion reasons. Use only sources received by decision time; do not use the current post-decision candle snapshots. Add deterministic rebuild and leakage tests.
 
-Do not add strategy families or tune for returns during this step.
+**M3 remains blocked** until the market scanner evaluates structural/pattern, liquidity, volatility, and regime evidence across the eligible universe, with LONG and SHORT independently assessed and all model features captured before each decision. The 24-hour-change score is only a pipeline baseline.
+
+Do not train models or tune for returns before these gates pass.
 
 ## Session handoff
 
