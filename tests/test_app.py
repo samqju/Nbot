@@ -1,0 +1,170 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from nbot.app import V6Application
+from nbot.config import AppConfig, StorageConfig
+from nbot.evidence import EvidenceStore
+from nbot.market import BinancePublicMarketAdapter
+from nbot.paper import ExitReason, FundingEvidence, PaperExecutionPolicy
+
+
+NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW_MS = int(NOW.timestamp() * 1000)
+
+
+def symbol(name):
+    return {
+        "symbol": name, "baseAsset": name.removesuffix("USDT"),
+        "quoteAsset": "USDT", "marginAsset": "USDT",
+        "contractType": "PERPETUAL", "status": "TRADING",
+        "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+        ],
+    }
+
+
+def ticker(name, change):
+    return {
+        "symbol": name, "lastPrice": "100.25", "quoteVolume": "123456.78",
+        "priceChangePercent": change, "closeTime": NOW_MS - 1000,
+    }
+
+
+def book(name, bid="100.20", ask="100.30", time_ms=NOW_MS - 1000):
+    return {
+        "symbol": name, "bidPrice": bid, "bidQty": "100",
+        "askPrice": ask, "askQty": "100", "time": time_ms,
+    }
+
+
+class FakeTransport:
+    def __init__(self, missing_quote=False):
+        self.exchange = {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
+        self.tickers = [ticker("BTCUSDT", "2.0"), ticker("ETHUSDT", "-1.5")]
+        self.books = [book("BTCUSDT")] if missing_quote else [book("BTCUSDT"), book("ETHUSDT")]
+
+    def get_json(self, path):
+        return {
+            "/fapi/v1/exchangeInfo": self.exchange,
+            "/fapi/v1/ticker/24hr": self.tickers,
+            "/fapi/v1/ticker/bookTicker": self.books,
+            "/fapi/v1/time": {"serverTime": NOW_MS},
+        }[path]
+
+
+def make_app(path, missing_quote=False):
+    config = AppConfig()
+    store = EvidenceStore(StorageConfig(sqlite_path=str(path)))
+    adapter = BinancePublicMarketAdapter(
+        config.market, transport=FakeTransport(missing_quote),
+        now_fn=lambda: NOW, sleep_fn=lambda _: None,
+    )
+    return V6Application(config, store, adapter), store, config
+
+
+def policy():
+    return PaperExecutionPolicy(
+        taker_fee_fraction=Decimal("0.0005"),
+        adverse_slippage_fraction=Decimal("0.0002"),
+        quote_freshness_limit_ms=30000,
+        version="paper-cost-baseline-test-v1",
+    )
+
+
+def test_cycle_persists_snapshot_context_all_decisions_then_shortlist(tmp_path):
+    app, store, config = make_app(tmp_path / "app.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        records = list(store.iter_records())
+        types = [item.record_type for item in records]
+        assert types[0] == "market.snapshot"
+        assert types[1] == "market.context"
+        assert types[2:6] == ["market.decision"] * 4
+        assert types[6] == "market.shortlist"
+        assert all(item.config_digest == config.digest() for item in records)
+        assert cycle.decisions.shortlist
+        assert len({item.symbol for item in cycle.decisions.shortlist}) == len(cycle.decisions.shortlist)
+    finally:
+        store.close()
+
+
+def test_same_cycle_replay_is_idempotent_in_evidence_store(tmp_path):
+    app, store, _ = make_app(tmp_path / "app.sqlite3")
+    try:
+        first = app.run_observation_cycle()
+        first_count = len(list(store.iter_records()))
+        second = app.run_observation_cycle()
+        assert first.snapshot.snapshot_id == second.snapshot.snapshot_id
+        assert len(list(store.iter_records())) == first_count
+    finally:
+        store.close()
+
+
+def test_incomplete_quote_coverage_persists_unscorable_decisions_and_empty_shortlist(tmp_path):
+    app, store, _ = make_app(tmp_path / "app.sqlite3", missing_quote=True)
+    try:
+        cycle = app.run_observation_cycle()
+        assert cycle.decisions.shortlist == ()
+        assert cycle.decisions.unscorable_count == 4
+        records = list(store.iter_records())
+        shortlist_record = records[-1]
+        assert shortlist_record.record_type == "market.shortlist"
+        assert shortlist_record.payload["shortlist"] == []
+    finally:
+        store.close()
+
+
+def test_selected_decision_opens_durable_paper_trade_and_restart_recovers_it(tmp_path):
+    path = tmp_path / "app.sqlite3"
+    app, store, config = make_app(path)
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, Decimal("95"), policy())
+        assert trade.status.value == "OPEN"
+        assert list(store.iter_records())[-1].record_type == "paper.trade.opened"
+        restored = V6Application(
+            config,
+            store,
+            BinancePublicMarketAdapter(config.market, transport=FakeTransport(), now_fn=lambda: NOW),
+        ).paper_engine(policy())
+        assert restored.open_trades[0].trade_id == trade.trade_id
+        assert not restored.safe_hold
+    finally:
+        store.close()
+
+
+def test_paper_close_is_durable_and_replay_restores_realized_equity(tmp_path):
+    path = tmp_path / "app.sqlite3"
+    app, store, config = make_app(path)
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, Decimal("95"), policy())
+        exit_time = NOW_MS + 60000
+        closed = app.close_paper_trade(
+            trade.trade_id,
+            # A fresh quote from the same symbol, with sufficient top-of-book quantity.
+            type(cycle.snapshot.observations[0].quote)(
+                symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
+                ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
+            ),
+            exit_time,
+            FundingEvidence(
+                symbol=trade.symbol, coverage_start_ms=NOW_MS - 1000,
+                coverage_end_ms=exit_time, events=(),
+                source="test-complete-funding-feed", source_digest="e" * 64,
+            ),
+            ExitReason.TIME,
+            policy(),
+        )
+        assert closed.status.value == "CLOSED"
+        restored = V6Application(config, store).paper_engine(policy())
+        assert restored.trades[0].status.value == "CLOSED"
+        assert restored.equity == Decimal("10000") + closed.net_pnl
+        assert restored.open_trades == ()
+    finally:
+        store.close()
