@@ -114,7 +114,7 @@ def dataset_row(**overrides):
                 "execution_policy_digest": DIGEST,
                 "config_digest": DIGEST,
                 "btc_regime": "BULLISH",
-                "broad_market_regime": "BULLISH",
+                "broad_market_regime": "SIDEWAYS",
             },
         ),
     )
