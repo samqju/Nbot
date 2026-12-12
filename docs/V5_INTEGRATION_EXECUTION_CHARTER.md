@@ -329,3 +329,99 @@ V5 library + V5-specific stores + V5 tests
 - Add the verified inventory and dependency map to this charter before Gate 0 is declared passed.
 
 **Gate 0 is not yet passed.** The runtime trace is a useful partial finding, but the full caller/store audit and transition decision remain outstanding. No implementation or deletion work should begin until those items are resolved.
+
+
+## 10. Gate 0 — Final disposition and architecture decisions
+
+**<GATE 0 COMPLETE — SOURCE-LEVEL REPOSITORY INVENTORY>**
+
+Gate 0 is complete for the repository-controlled design decisions required before implementation. The checked-in systemd templates/installers, primary runtime launchers, V3 Observation/Execution boundary, V4 runner entry points, V3 database schema, V5 module dependency edges and V5 persistence boundaries have been inspected. This completion is deliberately limited to source-level repository evidence; it is not a claim about the currently enabled services or files on either VPS.
+
+### 10.1 Confirmed runtime boundary
+
+- Observation and Execution are separate machine roles and separate services.
+- Observation's base collector is `run_observation.py --profile live-paper`; it constructs the V3 `ObservationWorker` and profile-specific `EvidenceDatabase`. Its V3 two-tier supervisor is enabled by default unless `NBOT_TWO_TIER_RESEARCH=0`.
+- The base 15-minute research timer invokes `nbot_admin.py research-epoch-run --prune-raw`.
+- Execution's LIVE_PAPER service invokes `run_execution.py --profile live-paper`.
+- Observation-to-Execution proposals/outcomes cross the existing authenticated V3 control protocol (`ObservationControlServer` / `RemoteObservationClient`, `nbot/communication/*`). Execution remains the owner of exchange, risk, entry and position state. The V3.8 adapter captures Execution-owned quotes before entry; it does not make Observation a position-management dependency.
+- V4 research, training and paper contest are optional Observation-side processes. They are not the V5 runtime.
+- No V5 imports or startup calls were found in the inspected production launchers, service templates, V3 CLI and V4 runners. V5 is not a production runtime today.
+
+### 10.2 V5 internal dependency and persistence map
+
+The V5 implementation is a connected research library, not 31 independent runnable services. The inspected direct dependencies include:
+
+- Universe and market capture -> selection/instrument rules -> experience capture and preliminary screening -> shortlist refresh.
+- Experience decisions -> virtual trade engine -> foundation evidence store and primary replay journal; paired-exit policies produce the three paired outcomes.
+- Funding capture -> funding coverage proof -> virtual trade accounting/outcome finalisation.
+- Rejected-opportunity sampling -> durable shadow sample store -> quote-anchored shadow replay -> separate shadow replay outcome store.
+- Counterfactual capture/simulation -> counterfactual outcome stores; the all-decision policy outcome path is separately persisted and audited.
+- Evidence export reads the relevant experience, virtual trade, funding, counterfactual and maturity evidence. Candidate factory consumes a validated dataset and records artifacts/evaluations separately; governance records lifecycle transitions separately.
+- Supervised feed routes the same paired market events to primary and shadow engines. It is a caller-started coordinator, not a systemd service or scheduler.
+
+The V5 SQLite stores are intentionally separated by evidence ownership and append-only lifecycle. The audit found separate stores for universe, quality, experience, preliminary screening, foundation/trades, primary replay, funding, counterfactual outcomes, counterfactual policy outcomes, label maturity, shadow samples, shadow replay, candidate artifacts/evaluations and governance. They are not interchangeable journals.
+
+### 10.3 Storage overlap and reuse decisions
+
+The V3 `EvidenceDatabase` owns `market_events`, `candles_5m`, `market_snapshots`, `event_provenance`, `universe_membership`, `source_captures`, collection attempts and funding history. It is the existing V3 market-evidence database and is referenced by the V3 collector, research epoch and V4 processes.
+
+V5 stores richer point-in-time capture and decision provenance in purpose-specific append-only tables. There is overlap in *subject matter* (market candles, universe membership, market/funding observations), but not a proven drop-in schema or equivalent completeness contract. V3's database has update/retention/epoch semantics that differ from V5's evidence ledgers. Therefore:
+
+1. Keep V3 `EvidenceDatabase` and its databases untouched during V5 research integration.
+2. Keep V5's dedicated append-only stores separate for the first integrated vertical slice; use isolated temporary paths in tests and a dedicated V5 data directory in any future explicitly approved deployment.
+3. Do not consolidate stores merely to reduce file count. A store may be merged only after a written field-level mapping, transaction/atomicity review, immutability review, migration/rollback plan and regression coverage.
+4. Reuse V5's existing `V5ReplayJournal` for primary virtual-trade restart recovery. Do not create a second primary journal.
+5. Keep shadow replay outcomes separate from primary trade outcomes. The shadow replay store currently persists results but not a restartable event checkpoint/journal; the primary replay journal is not a safe substitute without a separately designed identity and recovery contract. Shadow restart recovery remains a later required integration task.
+6. V3 `DecisionLedger` and `ExecutionDurableStore` serve existing V3 decision/execution responsibilities; they are not V5 trade evidence stores and must not be repurposed as such.
+7. Existing V3 WSS transport/state and V5 Binance WSS feed are distinct consumers/contracts. The V5 supervised feed should own the V5 research stream; do not silently multiplex it into V3 runtime state.
+
+### 10.4 Transition decision: coexist, isolate, then evaluate cutover
+
+The chosen migration strategy is **coexistence with a separately isolated V5 research lane**:
+
+- V3 Observation and Execution remain unchanged and continue to own the existing deployed workflow until a separate release decision.
+- V5 is integrated first as an explicitly invoked, research-only vertical slice with its own stores and read-only market-data access. It has no connection to the V3 Execution proposal protocol and no route to order authority.
+- The V5 research lane must demonstrate a complete, restart-auditable observation-to-virtual-trade-to-evidence path before any discussion of replacing V3 collection/research services.
+- Candidate generation/evaluation and forward paper probation remain later gates. A candidate pass cannot activate the V3 proposal protocol or live trading.
+- Any future V3-to-V5 data adapter must be read-only and explicit. Any future Execution integration requires a separate architecture/security review and explicit user approval; it is not part of Gate 1.
+
+This decision avoids a risky big-bang replacement, avoids running two competing execution authorities, and avoids modifying V3 data or operational services while V5 is still being proven.
+
+### 10.5 Retirement / deletion decisions
+
+No V3 or V4 runtime file is approved for deletion by Gate 0. V3 base services are current deployment dependencies. V4 is optional but has its own service templates, installer declarations, runner scripts and data consumers; optional status is not proof of safe retirement. Any later removal must be a separately reviewed change with repository-wide references, installed-unit checks supplied by the operator, data ownership/retention checks and a rollback plan. V6/V7 branches remain out of scope.
+
+### 10.6 Audit limitations and evidence boundary
+
+- This is a source-code and deployment-template audit of the branch, not a remote VPS audit. The GitHub connection does not expose the actual systemd enabled/active state, installed checkout SHA, environment values, database paths or running processes. No claim is made about what is currently running on the user's machines.
+- GitHub code-search results for the PR branch were unavailable because the search index covers the default branch, while V5 exists on this working branch. The audit therefore traced all known checked-in production launchers/service templates and inspected the V5 internal dependency/store boundaries directly. It does not claim a machine-verified proof that no out-of-repository script or manually invoked Python caller exists.
+- Before deployment/cutover, a read-only VPS inventory of active/enabled systemd units, installed Git SHA, process command lines and configured data paths is mandatory. This requires separate access/approval and is not necessary to begin an isolated Gate 1 test harness.
+- No source files, runtime services, production databases, secrets, V6/V7 branches or deployment configuration were changed during Gate 0.
+
+### 10.7 Gate 0 exit checklist
+
+- [x] Identify checked-in Observation and Execution launchers and base/optional services.
+- [x] Trace the existing V3 Observation-to-Execution communication boundary.
+- [x] Identify V3/V4 runtime consumers and their shared V3 evidence database.
+- [x] Inspect V5 internal module dependencies and identify the distinct evidence stores.
+- [x] Decide which existing journals/stores are reused versus kept separate.
+- [x] Decide the safe V3-to-V5 transition approach.
+- [x] Record deletion/retirement constraints.
+- [x] Record what cannot be established without read-only access to the actual VPS.
+- [x] Define Gate 1 boundary: isolated, research-only, synthetic-first vertical slice; no production database, systemd activation, Execution bridge or order authority.
+
+**Gate 0 exit decision: PASS.** The repository-level inventory is sufficiently complete to make the next integration design decision without guessing. The unverified VPS state is an explicit pre-deployment check, not a blocker to isolated Gate 1 development.
+
+## 11. Gate 1 entry contract — integration before expansion
+
+The next task is to design and implement one thin, explicitly invoked V5 research cycle by wiring existing components only. It must demonstrate, in a temporary test environment, this sequence:
+
+1. Capture/validate one complete synthetic eligible universe snapshot.
+2. Produce a two-sided decision batch and record selected and rejected opportunities.
+3. Persist the exact decision batch and point-in-time context links.
+4. Feed a deterministic paired-event stream through the existing supervised feed to primary and (where applicable) shadow paths.
+5. Finalise virtual outcomes only when quote, continuity and funding evidence requirements are satisfied.
+6. Export an audit report that explains complete, blocked and unscorable records without emitting unsupported training labels.
+7. Reopen the stores and verify persisted lineage/recovery; explicitly report the shadow restart limitation rather than masking it.
+
+No new module is presumed necessary. Prefer an integration test/harness and a small caller over a new service framework. Any proposed new production entry point must have a named operator, explicit opt-in, safe shutdown, restart semantics, resource bounds, status reporting, and tests. Do not add candidate training to this first vertical slice. Do not touch V3 runtime or production data. Do not implement live trading.
