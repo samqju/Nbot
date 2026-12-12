@@ -21,6 +21,18 @@ def symbol(name):
         "quoteAsset": "USDT", "marginAsset": "USDT",
         "contractType": "PERPETUAL", "status": "TRADING",
         "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+        ],
+    }
+
+
+def book_ticker(name):
+    return {
+        "symbol": name, "bidPrice": "100.20", "bidQty": "10",
+        "askPrice": "100.30", "askQty": "10", "time": NOW_MS - 1000,
     }
 
 
@@ -39,6 +51,7 @@ class FakeTransport:
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
+            "/fapi/v1/ticker/bookTicker": [book_ticker(row["symbol"]) for row in self.exchange["symbols"]],
             "/fapi/v1/time": {"serverTime": NOW_MS},
         }[path]
 
