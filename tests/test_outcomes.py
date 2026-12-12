@@ -100,9 +100,9 @@ def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NO
         ))
 
 
-def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False, stream_entry=False, stream_receive_delay_ms=100):
+def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False, stream_entry=False, stream_receive_delay_ms=100, snapshot_received_at_ms=NOW_MS):
     item = decision(DecisionStatus.SELECTED if selected else DecisionStatus.REJECTED)
-    append_sources(store, item, include_funding=include_funding)
+    append_sources(store, item, include_funding=include_funding, snapshot_received_at_ms=snapshot_received_at_ms)
     policy = PaperExecutionPolicy(
         Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1"
     )

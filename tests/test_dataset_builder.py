@@ -47,8 +47,7 @@ def test_dataset_manifest_counts_rejected_decisions_without_labeling_them_losses
 
 def test_dataset_builder_excludes_trade_when_decision_snapshot_was_received_late(tmp_path):
     with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "late-feature.sqlite3"))) as store:
-        item = decision()
-        append_sources(store, item, snapshot_received_at_ms=NOW_MS + 1)
+        make_trade(store, status="open", snapshot_received_at_ms=NOW_MS + 1)
         result = builder(store).build(NOW_MS + 60000)
         assert result.rows == ()
         assert result.manifest.excluded_trade_count == 1
