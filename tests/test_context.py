@@ -4,16 +4,55 @@ from decimal import Decimal
 from nbot.context import (
     ContextPolicy, ContextQuality, Regime, classify_market_context,
 )
+from nbot.config import MarketConfig
 from nbot.market import BinancePublicMarketAdapter, CoverageStatus
 
-from test_market import FakeTransport, NOW_MS, adapter, symbol, ticker
+
+NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW_MS = int(NOW.timestamp() * 1000)
+
+
+def symbol(name):
+    return {
+        "symbol": name, "baseAsset": name.removesuffix("USDT"),
+        "quoteAsset": "USDT", "marginAsset": "USDT",
+        "contractType": "PERPETUAL", "status": "TRADING",
+        "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+    }
+
+
+def ticker(name, change):
+    return {
+        "symbol": name, "lastPrice": "100.25", "quoteVolume": "123456.78",
+        "priceChangePercent": change, "closeTime": NOW_MS - 1000,
+    }
+
+
+class FakeTransport:
+    def __init__(self, exchange, tickers):
+        self.exchange = exchange
+        self.tickers = tickers
+
+    def get_json(self, path):
+        return {
+            "/fapi/v1/exchangeInfo": self.exchange,
+            "/fapi/v1/ticker/24hr": self.tickers,
+            "/fapi/v1/time": {"serverTime": NOW_MS},
+        }[path]
+
+
+def adapter(fake):
+    return BinancePublicMarketAdapter(
+        MarketConfig(), transport=fake, now_fn=lambda: NOW,
+        sleep_fn=lambda _: None,
+    )
 
 
 def make_snapshot(btc_change="1.5", changes=("2", "3", "0.5", "-0.2")):
     names = ["BTCUSDT"] + [f"ALT{i}USDT" for i in range(len(changes))]
     exchange = {"symbols": [symbol(name) for name in names]}
-    tickers = [ticker("BTCUSDT", priceChangePercent=btc_change)]
-    tickers.extend(ticker(name, priceChangePercent=value) for name, value in zip(names[1:], changes))
+    tickers = [ticker("BTCUSDT", btc_change)]
+    tickers.extend(ticker(name, value) for name, value in zip(names[1:], changes))
     return adapter(FakeTransport(exchange=exchange, tickers=tickers)).capture_snapshot()
 
 
