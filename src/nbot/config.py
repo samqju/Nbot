@@ -11,6 +11,12 @@ class ConfigurationError(ValueError):
     """Raised when supplied application configuration is invalid."""
 
 
+def _integer(value: object, field_name: str, minimum: int = 0, maximum: int | None = None) -> None:
+    if type(value) is not int or value < minimum or (maximum is not None and value > maximum):
+        bound = f" and at most {maximum}" if maximum is not None else ""
+        raise ConfigurationError(f"{field_name} must be an integer of at least {minimum}{bound}")
+
+
 def _decimal(value: Decimal | str | int, field_name: str) -> Decimal:
     if isinstance(value, bool) or isinstance(value, float):
         raise ConfigurationError(f"{field_name} must be Decimal, string, or integer; floats are forbidden")
@@ -26,6 +32,8 @@ def _decimal(value: Decimal | str | int, field_name: str) -> Decimal:
 def _strict_dataclass(cls: type, raw: Mapping[str, Any], section: str):
     if not isinstance(raw, Mapping):
         raise ConfigurationError(f"{section} must be a mapping")
+    if any(not isinstance(key, str) for key in raw):
+        raise ConfigurationError(f"{section} keys must be strings")
     allowed = {item.name for item in fields(cls)}
     unknown = set(raw) - allowed
     if unknown:
@@ -50,13 +58,11 @@ class MarketConfig:
     def __post_init__(self) -> None:
         if not all(isinstance(v, str) and v.strip() for v in (self.exchange, self.contract_type, self.quote_asset)):
             raise ConfigurationError("market identifiers must be non-empty strings")
-        if self.request_timeout_seconds <= 0 or self.freshness_limit_seconds <= 0:
-            raise ConfigurationError("market time limits must be positive seconds")
-        if self.max_retries < 0:
-            raise ConfigurationError("max_retries cannot be negative")
-        if not 1 <= self.max_active_stream_symbols <= 20:
-            raise ConfigurationError("max_active_stream_symbols must be between 1 and 20")
-        if not self.candle_intervals or any(not isinstance(x, str) or not x for x in self.candle_intervals):
+        _integer(self.request_timeout_seconds, "request_timeout_seconds", 1)
+        _integer(self.freshness_limit_seconds, "freshness_limit_seconds", 1)
+        _integer(self.max_retries, "max_retries", 0)
+        _integer(self.max_active_stream_symbols, "max_active_stream_symbols", 1, 20)
+        if isinstance(self.candle_intervals, str) or not self.candle_intervals or any(not isinstance(x, str) or not x for x in self.candle_intervals):
             raise ConfigurationError("candle_intervals must contain non-empty interval strings")
         object.__setattr__(self, "candle_intervals", tuple(self.candle_intervals))
 
@@ -68,8 +74,7 @@ class ScanConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "minimum_coverage_fraction", _decimal(self.minimum_coverage_fraction, "minimum_coverage_fraction"))
-        if self.interval_seconds <= 0:
-            raise ConfigurationError("scan interval_seconds must be positive")
+        _integer(self.interval_seconds, "scan interval_seconds", 1)
         if not Decimal("0") < self.minimum_coverage_fraction <= Decimal("1"):
             raise ConfigurationError("minimum_coverage_fraction must be in (0, 1]")
 
@@ -83,8 +88,7 @@ class DecisionConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "minimum_quote_volume_usdt", _decimal(self.minimum_quote_volume_usdt, "minimum_quote_volume_usdt"))
-        if not 0 <= self.max_shortlist_symbols <= 20:
-            raise ConfigurationError("max_shortlist_symbols must be between 0 and 20")
+        _integer(self.max_shortlist_symbols, "max_shortlist_symbols", 0, 20)
         if self.minimum_quote_volume_usdt < 0:
             raise ConfigurationError("minimum_quote_volume_usdt cannot be negative")
         if self.tie_break_policy != "symbol_ascending":
@@ -106,8 +110,7 @@ class PaperConfig:
             object.__setattr__(self, name, _decimal(getattr(self, name), name))
         if self.starting_equity_usdt <= 0:
             raise ConfigurationError("starting_equity_usdt must be positive")
-        if self.max_concurrent_positions < 1:
-            raise ConfigurationError("max_concurrent_positions must be positive")
+        _integer(self.max_concurrent_positions, "max_concurrent_positions", 1, 5)
         if not Decimal("0") < self.per_trade_risk_fraction <= Decimal("0.0025"):
             raise ConfigurationError("per_trade_risk_fraction cannot exceed the frozen 0.25% baseline")
         if not Decimal("0") < self.aggregate_open_risk_fraction <= Decimal("0.01"):
@@ -123,10 +126,10 @@ class StorageConfig:
     transaction_timeout_seconds: int = 5
 
     def __post_init__(self) -> None:
-        if not self.sqlite_path.strip():
+        if not isinstance(self.sqlite_path, str) or not self.sqlite_path.strip():
             raise ConfigurationError("sqlite_path must be non-empty")
-        if self.schema_version < 1 or self.transaction_timeout_seconds <= 0:
-            raise ConfigurationError("storage schema_version and timeout must be positive")
+        _integer(self.schema_version, "schema_version", 1)
+        _integer(self.transaction_timeout_seconds, "transaction_timeout_seconds", 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,8 +139,8 @@ class ResearchConfig:
     baseline_policy_version: str = "baseline-v1"
 
     def __post_init__(self) -> None:
-        if self.label_horizon_seconds <= 0 or self.purge_interval_seconds < 0:
-            raise ConfigurationError("research durations must be valid seconds")
+        _integer(self.label_horizon_seconds, "label_horizon_seconds", 1)
+        _integer(self.purge_interval_seconds, "purge_interval_seconds", 0)
         if not self.baseline_policy_version.strip():
             raise ConfigurationError("baseline_policy_version must be non-empty")
 
@@ -151,8 +154,8 @@ class OperationsConfig:
     def __post_init__(self) -> None:
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ConfigurationError("unsupported log_level")
-        if self.shutdown_grace_seconds < 0 or self.health_interval_seconds <= 0:
-            raise ConfigurationError("operations durations must be valid seconds")
+        _integer(self.shutdown_grace_seconds, "shutdown_grace_seconds", 0)
+        _integer(self.health_interval_seconds, "health_interval_seconds", 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +167,16 @@ class AppConfig:
     storage: StorageConfig = StorageConfig()
     research: ResearchConfig = ResearchConfig()
     operations: OperationsConfig = OperationsConfig()
+
+    def __post_init__(self) -> None:
+        expected = {
+            "market": MarketConfig, "scan": ScanConfig, "decision": DecisionConfig,
+            "paper": PaperConfig, "storage": StorageConfig, "research": ResearchConfig,
+            "operations": OperationsConfig,
+        }
+        for name, kind in expected.items():
+            if not isinstance(getattr(self, name), kind):
+                raise ConfigurationError(f"{name} must be a {kind.__name__} instance")
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> "AppConfig":
