@@ -395,6 +395,9 @@ class OutcomeProjector:
 
         structure_id = decision_payload.get("structure_evidence_id")
         decision_source_ids = decision_payload.get("source_record_ids", [])
+        if not isinstance(decision_source_ids, list):
+            reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
+            decision_source_ids = []
         if structure_id is None:
             if decision_source_ids:
                 reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
