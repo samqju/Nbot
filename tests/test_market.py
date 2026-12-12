@@ -294,3 +294,38 @@ def test_public_transport_rejects_account_and_order_endpoints_before_network_acc
     ):
         with pytest.raises(MarketDataError, match="allowlist"):
             transport.get_json(path)
+
+
+def test_public_transport_allows_candles_and_aggregate_trade_backfill(monkeypatch):
+    from nbot.market import UrllibJsonTransport
+
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b"[]"
+
+    def fake_urlopen(request, timeout):
+        seen.append((request.full_url, request.get_method(), timeout))
+        return Response()
+
+    monkeypatch.setattr("nbot.market.urlopen", fake_urlopen)
+    transport = UrllibJsonTransport(7)
+    assert transport.get_json("/fapi/v1/klines?symbol=BTCUSDT&interval=1h&limit=100") == []
+    assert transport.get_json("/fapi/v1/aggTrades?symbol=BTCUSDT&limit=1000") == []
+    assert all(method == "GET" and timeout == 7 for _, method, timeout in seen)
+    assert len(seen) == 2
+
+
+def test_public_transport_still_rejects_private_order_endpoints():
+    from nbot.market import UrllibJsonTransport
+
+    transport = UrllibJsonTransport(7)
+    with pytest.raises(MarketDataError, match="allowlist"):
+        transport.get_json("/fapi/v1/order?symbol=BTCUSDT")

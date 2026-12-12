@@ -136,6 +136,8 @@ class UrllibJsonTransport:
             "/fapi/v1/ticker/24hr",
             "/fapi/v1/ticker/bookTicker",
             "/fapi/v1/time",
+            "/fapi/v1/klines",
+            "/fapi/v1/aggTrades",
             "/fapi/v1/fundingRate",
         }
         if endpoint not in allowed_endpoints:
