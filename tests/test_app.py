@@ -383,3 +383,25 @@ def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_ti
             app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
     finally:
         store.close()
+
+
+def test_app_persists_completed_candle_history_only_after_shortlist(tmp_path):
+    app, store, _ = make_app(tmp_path / "candles.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        records = list(store.iter_records())
+        types = [item.record_type for item in records]
+        shortlist_index = types.index("market.shortlist")
+        candle_records = [item for item in records[shortlist_index + 1:] if item.record_type == "market.candles"]
+        assert len(cycle.candle_snapshots) == 8
+        assert len(candle_records) == 8
+        assert all(item.status.value == "COMPLETE" for item in cycle.candle_snapshots)
+        assert all(item.forming_candle_count == 1 for item in cycle.candle_snapshots)
+        assert all(
+            candle.close_time_ms < item.as_of_ms
+            for item in cycle.candle_snapshots
+            for candle in item.candles
+        )
+        assert all(item.config_digest == app.config_digest for item in candle_records)
+    finally:
+        store.close()
