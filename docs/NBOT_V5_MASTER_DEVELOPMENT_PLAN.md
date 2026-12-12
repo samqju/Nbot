@@ -746,7 +746,8 @@ The 24-hour delay is a conservative research policy, not an exchange finality gu
 - [x] Add an append-only shadow replay outcome ledger bound to the exact persisted sample batch, manifest and decision digests.
 - [x] Require an exact, complete funding capture over the observed entry-to-exit interval before recording a gross-only diagnostic outcome; missing or mismatched funding remains unscorable.
 - [x] Keep modeled costs, fee-adjusted R, maturity-qualified labels and training labels unset. The replay does not assert real fills or grant order authority.
-- [ ] Add a supervised combined stream manager that schedules the primary and shadow paths together under one 20-symbol subscription cap and persists feed/replay checkpoints.
+- [x] Add a supervised combined feed coordinator that routes one read-only stream to primary and shadow paths under one shared 20-symbol subscription cap; it fails closed if active symbols exceed the fixed subscription set.
+- [ ] Add durable shadow feed-event checkpoints and deterministic restart replay. Until then, a process restart must invalidate shadow paths rather than assume uninterrupted evidence.
 - [ ] Add statistically justified sample weighting, point-in-time feature reconstruction, complete population coverage and maturity before any shadow evidence can enter candidate training.
 
 The quote-shadow engine is an explicit caller-driven research component, not a running feed service. Its observed executable-side quote prices are diagnostic reference observations, not exchange fills. Inclusion probabilities do not establish that the sampled cohort represents the entire market without weighting and validation.
@@ -805,3 +806,10 @@ The manifest can now be durably recorded against an already-persisted decision b
 - [ ] Build verified quote-cost and maturity linkage, then point-in-time features, population coverage and justified sample weighting before training.
 
 This stage does not run the WebSocket feed, claim exchange fills, create after-cost labels, or change primary virtual trades. All replay inputs are explicit; missing evidence remains unscorable.
+
+
+## Shared supervised feed coordinator — 2026-12-12
+
+`v5_supervised_feed.py` adds one explicit coordinator around the existing read-only `v5_binance_wss.py` adapter. It verifies primary recovery has completed, verifies that the union of active primary and sampled-shadow symbols is covered by the one fixed subscription set, and routes each paired quote/trade event to both engines. Disconnect, quote-gap and feed-uncertain events are fanned out to both engines. A later active symbol not covered by the fixed subscription set invalidates affected paths and raises rather than silently opening another socket or exceeding 20 symbols.
+
+The coordinator is caller-started and does not schedule itself. It does not yet rotate subscriptions as the active set changes, and it does not durably checkpoint shadow replay state. The primary virtual-trade path retains its existing per-decision replay journal. Shadow replay must be explicitly invalidated on process restart until its own durable event journal/replay is implemented. No exchange orders or live trading authority are introduced.
