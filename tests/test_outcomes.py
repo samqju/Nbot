@@ -100,7 +100,7 @@ def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NO
         ))
 
 
-def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False, stream_entry=False, stream_receive_delay_ms=100, snapshot_received_at_ms=NOW_MS):
+def make_trade(store, status="closed", include_funding=True, selected=True, mutate_pnl=False, favorable_exit=False, stream_entry=False, stream_receive_delay_ms=100, snapshot_received_at_ms=NOW_MS, persist_stream_entry_source=True, include_exit_quote_source=True):
     item = decision(DecisionStatus.SELECTED if selected else DecisionStatus.REJECTED)
     append_sources(store, item, include_funding=include_funding, snapshot_received_at_ms=snapshot_received_at_ms)
     policy = PaperExecutionPolicy(
@@ -113,7 +113,7 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
     if stream_entry:
         entry_quote = quote(time_ms=NOW_MS + 500)
         receive_time_ms = NOW_MS + stream_receive_delay_ms
-        store.append(RecordEnvelope(
+        stream_record = RecordEnvelope(
             "stream-entry-quote", "market.stream_quote", 1,
             datetime.fromtimestamp(receive_time_ms / 1000, timezone.utc),
             {
@@ -123,7 +123,9 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
                 "bid_price": str(entry_quote.bid_price), "bid_quantity": str(entry_quote.bid_quantity),
                 "ask_price": str(entry_quote.ask_price), "ask_quantity": str(entry_quote.ask_quantity),
             }, CONFIG_DIGEST,
-        ))
+        )
+        if persist_stream_entry_source:
+            store.append(stream_record)
         entry_time_ms = NOW_MS + 1000
     opened = engine.open_trade(item, symbol(), entry_quote, Decimal("95"), entry_time_ms)
     store.append(emitted.pop(0))
@@ -158,7 +160,7 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
             terminal_record.schema_version, terminal_record.occurred_at,
             payload, terminal_record.config_digest,
         )
-    if status == "closed":
+    if status == "closed" and include_exit_quote_source:
         exit_quote = quote(bid="101", ask="101.1", time_ms=NOW_MS + 59000)
         store.append(RecordEnvelope(
             "exit-snapshot", "market.snapshot", 1,
@@ -307,3 +309,33 @@ def test_stream_quote_received_after_fill_cannot_support_paper_outcome(tmp_path)
         outcome = projector(store).project(NOW_MS + 60000)[0]
         assert outcome.status.value == "EXCLUDED"
         assert "ENTRY_QUOTE_SOURCE_MISSING" in outcome.reason_codes
+
+
+
+def test_missing_entry_quote_source_excludes_closed_trade(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "missing-entry-quote.sqlite3"))) as store:
+        make_trade(store, stream_entry=True, persist_stream_entry_source=False)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "ENTRY_QUOTE_SOURCE_MISSING" in outcome.reason_codes
+
+
+def test_missing_exit_quote_source_excludes_closed_trade(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "missing-exit-quote.sqlite3"))) as store:
+        make_trade(store, include_exit_quote_source=False)
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "EXIT_QUOTE_SOURCE_MISSING" in outcome.reason_codes
+
+
+def test_conflicting_paper_lifecycle_is_excluded(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "conflicting-lifecycle.sqlite3"))) as store:
+        make_trade(store)
+        opened = next(item for item in store.iter_records() if item.record_type == "paper.trade.opened")
+        store.append(RecordEnvelope(
+            "duplicate-paper-open", opened.record_type, opened.schema_version,
+            opened.occurred_at, opened.payload, opened.config_digest,
+        ))
+        outcome = projector(store).project(NOW_MS + 60000)[0]
+        assert outcome.status.value == "EXCLUDED"
+        assert "PAPER_LIFECYCLE_CONFLICT" in outcome.reason_codes

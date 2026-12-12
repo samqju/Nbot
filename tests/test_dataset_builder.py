@@ -74,3 +74,15 @@ def test_dataset_builder_rebuild_at_new_cutoff_has_new_manifest_identity(tmp_pat
         first = builder(store).build(NOW_MS + 60000)
         later = builder(store).build(NOW_MS + 61000)
         assert first.manifest.dataset_id != later.manifest.dataset_id
+
+
+
+def test_dataset_manifest_counts_unscorable_decisions_without_creating_labels(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "unscorable-population.sqlite3"))) as store:
+        item = decision(DecisionStatus.UNSCORABLE)
+        append_sources(store, item)
+        result = builder(store).build(NOW_MS + 60000)
+        assert result.manifest.decision_count == 1
+        assert result.manifest.unscorable_decision_count == 1
+        assert result.manifest.mature_trade_count == 0
+        assert result.rows == ()
