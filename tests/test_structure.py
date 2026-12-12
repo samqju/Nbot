@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -124,12 +125,10 @@ def test_late_candle_receive_time_is_unscorable():
 
 def test_candle_sequence_gap_is_unscorable():
     rows = list(candles("1h"))
-    rows[30] = CompletedCandle(
-        **{
-            **rows[30].__dict__,
-            "open_time_ms": rows[30].open_time_ms + INTERVALS["1h"],
-            "close_time_ms": rows[30].close_time_ms + INTERVALS["1h"],
-        }
+    rows[30] = replace(
+        rows[30],
+        open_time_ms=rows[30].open_time_ms + INTERVALS["1h"],
+        close_time_ms=rows[30].close_time_ms + INTERVALS["1h"],
     )
     snapshots = {"1h": snapshot("1h", rows=tuple(rows)), "4h": snapshot("4h")}
     result = scanner().analyze(
