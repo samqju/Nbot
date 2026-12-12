@@ -212,6 +212,49 @@ class CandleSnapshot:
     error: str | None = None
 
 
+
+@dataclass(frozen=True, slots=True)
+class AggregateTradeEvent:
+    symbol: str
+    aggregate_trade_id: int
+    first_trade_id: int
+    last_trade_id: int
+    price: Decimal
+    quantity: Decimal
+    trade_time_ms: int
+    event_time_ms: int
+    receive_time_ms: int
+    buyer_is_maker: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise MarketDataError("aggregate trade symbol must be non-empty")
+        for name in ("aggregate_trade_id", "first_trade_id", "last_trade_id", "trade_time_ms", "event_time_ms", "receive_time_ms"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise MarketDataError(f"aggregate trade {name} must be a non-negative integer")
+        if self.first_trade_id > self.last_trade_id:
+            raise MarketDataError("aggregate trade first ID exceeds last ID")
+        for name in ("price", "quantity"):
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+                raise MarketDataError(f"aggregate trade {name} must be a positive finite Decimal")
+        if type(self.buyer_is_maker) is not bool:
+            raise MarketDataError("aggregate trade buyer_is_maker must be boolean")
+
+
+@dataclass(frozen=True, slots=True)
+class AggregateTradeHistorySnapshot:
+    symbol: str
+    as_of_ms: int
+    start_time_ms: int | None
+    from_id: int | None
+    received_at: datetime
+    status: DataStatus
+    events: tuple[AggregateTradeEvent, ...]
+    source_digest: str
+    error: str | None = None
+
 class BinancePublicMarketAdapter:
     """Captures broad REST snapshots; it never subscribes to streams or submits orders."""
 
@@ -514,6 +557,122 @@ class BinancePublicMarketAdapter:
             coverage=coverage,
         )
 
+
+
+    def fetch_aggregate_trades(
+        self,
+        symbol: str,
+        as_of_ms: int,
+        start_time_ms: int | None = None,
+        from_id: int | None = None,
+        limit: int = 1000,
+    ) -> AggregateTradeHistorySnapshot:
+        """Backfill public aggregate trades by time or ID, never mixing the two cursor modes."""
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise MarketDataError("aggregate trade symbol must be non-empty")
+        if type(as_of_ms) is not int or as_of_ms < 0:
+            raise MarketDataError("aggregate trade as_of_ms must be a non-negative integer")
+        if (start_time_ms is None) == (from_id is None):
+            raise MarketDataError("supply exactly one of start_time_ms or from_id")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise MarketDataError("aggregate trade limit must be between 1 and 1000")
+        if start_time_ms is not None:
+            if type(start_time_ms) is not int or start_time_ms < 0 or start_time_ms > as_of_ms:
+                raise MarketDataError("aggregate trade time interval is invalid")
+            if as_of_ms - start_time_ms >= 3_600_000:
+                raise MarketDataError("aggregate trade time query must be shorter than one hour")
+        if from_id is not None and (type(from_id) is not int or from_id < 0):
+            raise MarketDataError("aggregate trade from_id must be a non-negative integer")
+
+        received_at = as_utc(self._now_fn())
+        received_ms = int(received_at.timestamp() * 1000)
+        pages: list[object] = []
+        events: dict[int, AggregateTradeEvent] = {}
+        cursor = from_id
+        page_count = 0
+        error = None
+        status = DataStatus.COMPLETE
+        while page_count < 100:
+            params = {"symbol": symbol, "limit": limit}
+            if cursor is not None:
+                params["fromId"] = cursor
+            else:
+                params["startTime"] = start_time_ms
+                params["endTime"] = as_of_ms
+            path = f"/fapi/v1/aggTrades?{urlencode(params)}"
+            try:
+                payload = self._get(path)
+            except MarketDataError as exc:
+                status, error = DataStatus.UNAVAILABLE, str(exc)
+                pages.append({"request": path, "error": str(exc)})
+                break
+            pages.append(payload)
+            if not isinstance(payload, list):
+                status, error = DataStatus.INVALID, "AGG_TRADE_RESPONSE_NOT_ARRAY"
+                break
+            if not payload:
+                break
+            page_events: list[AggregateTradeEvent] = []
+            try:
+                for row in payload:
+                    if not isinstance(row, dict):
+                        raise MarketDataError("AGG_TRADE_ROW_MALFORMED")
+                    trade_id = _as_int(row.get("a"), "aggTrade.id")
+                    first_id = _as_int(row.get("f"), "aggTrade.firstId")
+                    last_id = _as_int(row.get("l"), "aggTrade.lastId")
+                    trade_time = _as_int(row.get("T"), "aggTrade.time")
+                    if trade_time > as_of_ms:
+                        continue
+                    if start_time_ms is not None and trade_time < start_time_ms:
+                        raise MarketDataError("AGG_TRADE_OUTSIDE_REQUESTED_INTERVAL")
+                    if row.get("m") not in (True, False):
+                        raise MarketDataError("AGG_TRADE_MAKER_FLAG_INVALID")
+                    event = AggregateTradeEvent(
+                        symbol=symbol,
+                        aggregate_trade_id=trade_id,
+                        first_trade_id=first_id,
+                        last_trade_id=last_id,
+                        price=_as_decimal(row.get("p"), "aggTrade.price", positive=True),
+                        quantity=_as_decimal(row.get("q"), "aggTrade.quantity", positive=True),
+                        trade_time_ms=trade_time,
+                        event_time_ms=trade_time,
+                        receive_time_ms=received_ms,
+                        buyer_is_maker=row["m"],
+                    )
+                    if trade_id in events:
+                        raise MarketDataError("AGG_TRADE_DUPLICATE_ID")
+                    events[trade_id] = event
+                    page_events.append(event)
+            except MarketDataError as exc:
+                status, error = DataStatus.INVALID, str(exc)
+                break
+            page_count += 1
+            if len(payload) < limit:
+                break
+            if page_events and page_events[-1].trade_time_ms >= as_of_ms:
+                break
+            if not page_events:
+                break
+            next_cursor = page_events[-1].aggregate_trade_id + 1
+            if cursor is not None and next_cursor <= cursor:
+                status, error = DataStatus.INVALID, "AGG_TRADE_PAGINATION_NO_PROGRESS"
+                break
+            cursor = next_cursor
+        else:
+            status, error = DataStatus.GAP, "AGG_TRADE_PAGE_LIMIT_REACHED"
+
+        ordered = tuple(events[key] for key in sorted(events))
+        if status == DataStatus.COMPLETE and any(
+            right.aggregate_trade_id != left.aggregate_trade_id + 1
+            for left, right in zip(ordered, ordered[1:])
+        ):
+            status, error = DataStatus.GAP, "AGG_TRADE_ID_GAP"
+        digest = _digest(tuple(pages))
+        return AggregateTradeHistorySnapshot(
+            symbol=symbol, as_of_ms=as_of_ms, start_time_ms=start_time_ms,
+            from_id=from_id, received_at=received_at, status=status,
+            events=ordered, source_digest=digest, error=error,
+        )
 
     def fetch_completed_klines(
         self,
