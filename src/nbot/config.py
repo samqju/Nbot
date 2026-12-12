@@ -93,7 +93,7 @@ class DecisionConfig:
             raise ConfigurationError("minimum_quote_volume_usdt cannot be negative")
         if self.tie_break_policy != "symbol_ascending":
             raise ConfigurationError("unsupported tie_break_policy")
-        if not self.scoring_policy_version.strip():
+        if not isinstance(self.scoring_policy_version, str) or not self.scoring_policy_version.strip():
             raise ConfigurationError("scoring_policy_version must be non-empty")
 
 
@@ -141,7 +141,7 @@ class ResearchConfig:
     def __post_init__(self) -> None:
         _integer(self.label_horizon_seconds, "label_horizon_seconds", 1)
         _integer(self.purge_interval_seconds, "purge_interval_seconds", 0)
-        if not self.baseline_policy_version.strip():
+        if not isinstance(self.baseline_policy_version, str) or not self.baseline_policy_version.strip():
             raise ConfigurationError("baseline_policy_version must be non-empty")
 
 
@@ -152,7 +152,7 @@ class OperationsConfig:
     health_interval_seconds: int = 30
 
     def __post_init__(self) -> None:
-        if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
+        if not isinstance(self.log_level, str) or self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ConfigurationError("unsupported log_level")
         _integer(self.shutdown_grace_seconds, "shutdown_grace_seconds", 0)
         _integer(self.health_interval_seconds, "health_interval_seconds", 1)
@@ -191,6 +191,8 @@ class AppConfig:
             "research": ResearchConfig,
             "operations": OperationsConfig,
         }
+        if any(not isinstance(key, str) for key in raw):
+            raise ConfigurationError("application configuration keys must be strings")
         unknown = set(raw) - set(groups)
         if unknown:
             raise ConfigurationError(f"unknown application setting(s): {', '.join(sorted(unknown))}")
