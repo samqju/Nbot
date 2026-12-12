@@ -123,7 +123,7 @@ Every build produces an immutable manifest containing:
 - application code revision, config digest, and execution policy population.
 - first/last decision timestamps and first/last outcome timestamps.
 - counts for all decisions by status, actual paper trades by lifecycle status, mature rows, immature trades, and excluded trades by reason.
-- included sample IDs and source record IDs, ordered deterministically.
+- included sample IDs paired with row-content/lineage digests, plus source record IDs, ordered deterministically.
 - excluded trade IDs and stable exclusion reason codes.
 - row count, feature coverage summary, and source population digest.
 - canonical dataset content digest.

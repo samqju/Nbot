@@ -103,6 +103,19 @@ def dataset_row(**overrides):
         row_lineage_digest=DatasetRow.lineage_digest_for(
             stable_id("v6-dataset-row", "outcome-1", "features-v1"),
             "features-v1", 1000, SOURCE_IDS, DIGEST,
+            {"btc_regime": "BULLISH", "price_change_24h": Decimal("1.2")},
+            {
+                "net_pnl_usdt": Decimal("12.5"),
+                "net_return_fraction": Decimal("0.0125"),
+                "net_r_multiple": Decimal("0.5"),
+                "profitable_after_costs": True,
+                "entry_gross_notional": Decimal("1000"),
+                "planned_stop_risk": Decimal("25"),
+                "execution_policy_digest": DIGEST,
+                "config_digest": DIGEST,
+                "btc_regime": "BULLISH",
+                "broad_market_regime": "BULLISH",
+            },
         ),
     )
     values.update(overrides)
@@ -151,7 +164,7 @@ def manifest_values(**overrides):
         paper_trade_lifecycle_counts={"OPEN": 0, "CLOSED": 2, "UNRESOLVED": 0, "INVALID": 0},
         mature_trade_count=1,
         immature_trade_count=0, excluded_trade_count=1,
-        included_sample_ids=("sample-1",), immature_trade_ids=(),
+        included_sample_ids=("sample-1",), included_row_digests=(DIGEST,), immature_trade_ids=(),
         excluded_trade_ids=("trade-2",), exclusion_reason_counts={"FUNDING_COVERAGE_INCOMPLETE": 1},
         source_record_ids=SOURCE_IDS, first_decision_time_ms=1000,
         last_decision_time_ms=1500, first_outcome_time_ms=1800,

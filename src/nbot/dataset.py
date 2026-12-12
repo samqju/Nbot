@@ -265,11 +265,15 @@ class DatasetRow:
         feature_as_of_ms: int,
         source_record_ids: tuple[str, ...],
         source_digest: str,
+        features: Mapping[str, object],
+        labels: Mapping[str, object],
     ) -> str:
         return _digest({
             "sample_id": sample_id,
             "feature_schema_id": feature_schema_id,
             "feature_as_of_ms": feature_as_of_ms,
+            "features": features,
+            "labels": labels,
             "source_record_ids": list(source_record_ids),
             "source_digest": source_digest,
         })
@@ -323,7 +327,19 @@ class DatasetRow:
             raise DatasetContractError("sample_id does not match its stable outcome/schema identity")
         expected_lineage = self.lineage_digest_for(
             self.sample_id, self.feature_schema_id, self.feature_as_of_ms,
-            self.source_record_ids, self.source_digest,
+            self.source_record_ids, self.source_digest, self.features,
+            {
+                "net_pnl_usdt": self.net_pnl_usdt,
+                "net_return_fraction": self.net_return_fraction,
+                "net_r_multiple": self.net_r_multiple,
+                "profitable_after_costs": self.profitable_after_costs,
+                "entry_gross_notional": self.entry_gross_notional,
+                "planned_stop_risk": self.planned_stop_risk,
+                "execution_policy_digest": self.execution_policy_digest,
+                "config_digest": self.config_digest,
+                "btc_regime": self.btc_regime.value,
+                "broad_market_regime": self.broad_market_regime.value,
+            },
         )
         if self.row_lineage_digest != expected_lineage:
             raise DatasetContractError("row_lineage_digest does not match ordered source lineage")
@@ -391,6 +407,7 @@ class DatasetManifest:
     immature_trade_count: int
     excluded_trade_count: int
     included_sample_ids: tuple[str, ...]
+    included_row_digests: tuple[str, ...]
     immature_trade_ids: tuple[str, ...]
     excluded_trade_ids: tuple[str, ...]
     exclusion_reason_counts: Mapping[str, int]
@@ -434,17 +451,25 @@ class DatasetManifest:
             raise DatasetContractError("actual trade count does not reconcile to lifecycle counts")
         if self.actual_trade_count != self.mature_trade_count + self.immature_trade_count + self.excluded_trade_count:
             raise DatasetContractError("paper-trade maturity population counts do not reconcile")
-        if self.immature_trade_count != self.paper_trade_lifecycle_counts[TradeStatus.OPEN.value]:
-            raise DatasetContractError("open paper trades must be counted as immature")
+        if self.immature_trade_count > self.paper_trade_lifecycle_counts[TradeStatus.OPEN.value]:
+            raise DatasetContractError("immature outcomes cannot exceed open paper trades")
         if self.mature_trade_count > self.paper_trade_lifecycle_counts[TradeStatus.CLOSED.value]:
             raise DatasetContractError("mature outcomes cannot exceed closed paper trades")
         if self.excluded_trade_count < (
             self.paper_trade_lifecycle_counts[TradeStatus.UNRESOLVED.value]
             + self.paper_trade_lifecycle_counts[TradeStatus.INVALID.value]
+            + self.paper_trade_lifecycle_counts[TradeStatus.OPEN.value]
+            - self.immature_trade_count
         ):
             raise DatasetContractError("unresolved and invalid paper trades must be excluded")
         if self.mature_trade_count != len(self.included_sample_ids):
             raise DatasetContractError("mature trade count must equal included sample count")
+        if (
+            not isinstance(self.included_row_digests, tuple)
+            or len(self.included_row_digests) != len(self.included_sample_ids)
+            or any(not isinstance(value, str) or not _HEX_DIGEST.fullmatch(value) for value in self.included_row_digests)
+        ):
+            raise DatasetContractError("included row digests must align with sample IDs")
         if self.immature_trade_count != len(self.immature_trade_ids):
             raise DatasetContractError("immature trade count does not match immature_trade_ids")
         if self.excluded_trade_count != len(self.excluded_trade_ids):
