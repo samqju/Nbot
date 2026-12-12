@@ -744,25 +744,30 @@ class MarketStreamBook:
             )
         return reconciled
 
-    def ingest_payload(self, payload: object, now_ms: int) -> MarketStreamState:
+    @staticmethod
+    def parse_payload(payload: object) -> MarketStreamEvent:
         if not isinstance(payload, dict) or payload.get("e") != "bookTicker":
             raise MarketDataError("invalid USD-M bookTicker stream payload")
         symbol = payload.get("s")
         if not isinstance(symbol, str) or not symbol:
             raise MarketDataError("bookTicker event has no valid symbol")
+        return MarketStreamEvent(
+            symbol=symbol,
+            update_id=_as_int(payload.get("u"), "stream.updateId"),
+            event_time_ms=_as_int(payload.get("E"), "stream.eventTime"),
+            transaction_time_ms=_as_int(payload.get("T"), "stream.transactionTime"),
+            bid_price=_as_decimal(payload.get("b"), "stream.bidPrice", positive=True),
+            bid_quantity=_as_decimal(payload.get("B"), "stream.bidQty", positive=True),
+            ask_price=_as_decimal(payload.get("a"), "stream.askPrice", positive=True),
+            ask_quantity=_as_decimal(payload.get("A"), "stream.askQty", positive=True),
+        )
+
+    def ingest_payload(self, payload: object, now_ms: int) -> MarketStreamState:
+        symbol = payload.get("s") if isinstance(payload, dict) else None
         try:
-            event = MarketStreamEvent(
-                symbol=symbol,
-                update_id=_as_int(payload.get("u"), "stream.updateId"),
-                event_time_ms=_as_int(payload.get("E"), "stream.eventTime"),
-                transaction_time_ms=_as_int(payload.get("T"), "stream.transactionTime"),
-                bid_price=_as_decimal(payload.get("b"), "stream.bidPrice", positive=True),
-                bid_quantity=_as_decimal(payload.get("B"), "stream.bidQty", positive=True),
-                ask_price=_as_decimal(payload.get("a"), "stream.askPrice", positive=True),
-                ask_quantity=_as_decimal(payload.get("A"), "stream.askQty", positive=True),
-            )
+            event = self.parse_payload(payload)
         except MarketDataError:
-            if symbol in self._states:
+            if isinstance(symbol, str) and symbol in self._states:
                 state = self._states[symbol]
                 self._states[symbol] = MarketStreamState(
                     symbol, MarketStreamStatus.INVALID, state.quote, state.last_update_id,
