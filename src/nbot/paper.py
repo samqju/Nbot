@@ -541,5 +541,36 @@ class PaperEngine:
         self._events.append(closed.to_record_envelope("paper.trade.closed", exit_time_ms))
         return closed
 
+    def evaluate_stop(
+        self,
+        trade_id: str,
+        quote: BookQuote,
+        reference_time_ms: int,
+        funding: FundingEvidence,
+    ) -> PaperTrade:
+        """Close only when the executable side reaches the frozen protective stop."""
+        if self._safe_hold:
+            raise PaperSafeHoldError("paper book is on safe hold")
+        trade = self._trades.get(trade_id)
+        if trade is None:
+            raise PaperTradeRejected("UNKNOWN_TRADE")
+        if trade.status != TradeStatus.OPEN:
+            raise PaperTradeRejected("TRADE_NOT_OPEN")
+        self._validate_quote(quote, trade.symbol, reference_time_ms)
+        stop_triggered = (
+            quote.bid_price <= trade.stop_price
+            if trade.side == Side.LONG
+            else quote.ask_price >= trade.stop_price
+        )
+        if not stop_triggered:
+            return trade
+        return self.close_trade(
+            trade_id=trade_id,
+            quote=quote,
+            exit_time_ms=reference_time_ms,
+            funding=funding,
+            exit_reason=ExitReason.STOP,
+        )
+
     def _tick_for_trade(self, trade: PaperTrade) -> Decimal:
         return trade.price_tick_size
