@@ -82,7 +82,6 @@ class RecordEnvelope:
 
     def __post_init__(self) -> None:
         if not isinstance(self.record_id, str) or not self.record_id.strip():
-        if not isinstance(self.record_id, str) or not self.record_id.strip():
             raise DomainError("record_id must be a non-empty string")
         if not isinstance(self.record_type, str) or not self.record_type.strip():
             raise DomainError("record_type must be a non-empty string")
