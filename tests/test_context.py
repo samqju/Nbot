@@ -1,0 +1,90 @@
+from dataclasses import replace
+from decimal import Decimal
+
+from nbot.context import (
+    ContextPolicy, ContextQuality, Regime, classify_market_context,
+)
+from nbot.market import BinancePublicMarketAdapter, CoverageStatus
+
+from test_market import FakeTransport, NOW_MS, adapter, symbol, ticker
+
+
+def make_snapshot(btc_change="1.5", changes=("2", "3", "0.5", "-0.2")):
+    names = ["BTCUSDT"] + [f"ALT{i}USDT" for i in range(len(changes))]
+    exchange = {"symbols": [symbol(name) for name in names]}
+    tickers = [ticker("BTCUSDT", priceChangePercent=btc_change)]
+    tickers.extend(ticker(name, priceChangePercent=value) for name, value in zip(names[1:], changes))
+    return adapter(FakeTransport(exchange=exchange, tickers=tickers)).capture_snapshot()
+
+
+def test_btc_and_broad_market_bullish_context_is_deterministic():
+    snapshot = make_snapshot()
+    context = classify_market_context(snapshot)
+    assert context.quality == ContextQuality.COMPLETE
+    assert context.btc_regime == Regime.BULLISH
+    assert context.broad_market_regime == Regime.BULLISH
+    assert context.positive_symbols == 3
+    assert context.negative_symbols == 1
+    assert context.breadth_fraction == Decimal("0.75")
+    assert context.context_id == classify_market_context(snapshot).context_id
+
+
+def test_btc_bearish_and_broad_market_bearish_are_independent():
+    snapshot = make_snapshot("-2.0", ("-2", "-3", "-0.5", "0.2"))
+    context = classify_market_context(snapshot)
+    assert context.btc_regime == Regime.BEARISH
+    assert context.broad_market_regime == Regime.BEARISH
+
+
+def test_small_btc_change_is_sideways_and_balanced_breadth_is_sideways():
+    snapshot = make_snapshot("0.4", ("2", "-2", "0", "0"))
+    context = classify_market_context(snapshot)
+    assert context.btc_regime == Regime.SIDEWAYS
+    assert context.broad_market_regime == Regime.SIDEWAYS
+    assert context.flat_symbols == 2
+
+
+def test_incomplete_market_coverage_makes_context_unscorable():
+    snapshot = make_snapshot()
+    partial = replace(
+        snapshot,
+        coverage=replace(snapshot.coverage, status=CoverageStatus.PARTIAL),
+    )
+    context = classify_market_context(partial)
+    assert context.quality == ContextQuality.UNSCORABLE
+    assert context.btc_regime == Regime.NEUTRAL
+    assert context.broad_market_regime == Regime.NEUTRAL
+    assert context.reason_codes == ("MARKET_COVERAGE_INCOMPLETE",)
+
+
+def test_missing_btc_keeps_broad_market_context_partial():
+    snapshot = make_snapshot()
+    altered = replace(
+        snapshot,
+        observations=tuple(item for item in snapshot.observations if item.symbol != "BTCUSDT"),
+    )
+    context = classify_market_context(altered)
+    assert context.quality == ContextQuality.PARTIAL
+    assert context.btc_regime == Regime.NEUTRAL
+    assert context.broad_market_regime == Regime.BULLISH
+    assert "BTC_CONTEXT_UNAVAILABLE" in context.reason_codes
+
+
+def test_empty_broad_market_sample_is_not_called_sideways():
+    snapshot = make_snapshot(changes=())
+    context = classify_market_context(snapshot)
+    assert context.quality == ContextQuality.PARTIAL
+    assert context.broad_market_regime == Regime.NEUTRAL
+    assert "BROAD_MARKET_SAMPLE_UNAVAILABLE" in context.reason_codes
+
+
+def test_policy_thresholds_are_validated_and_versioned():
+    import pytest
+
+    with pytest.raises(ValueError):
+        ContextPolicy(btc_direction_threshold_pct=Decimal("0"))
+    with pytest.raises(ValueError):
+        ContextPolicy(broad_market_breadth_threshold=Decimal("0.5"))
+    first = classify_market_context(make_snapshot(), ContextPolicy())
+    second = classify_market_context(make_snapshot(), ContextPolicy(version="context-baseline-v2"))
+    assert first.context_id != second.context_id
