@@ -872,7 +872,7 @@ class BinanceBookTickerStreamClient:
     @staticmethod
     def _stream_url(symbols: tuple[str, ...]) -> str:
         streams = "/".join(f"{symbol.lower()}@bookTicker" for symbol in symbols)
-        return f"wss://fstream.binance.com/stream?streams={streams}"
+        return f"wss://fstream.binance.com/public/stream?streams={streams}"
 
     async def _call(self, callback, *args):
         result = callback(*args)
@@ -930,6 +930,7 @@ class BinanceBookTickerStreamClient:
                         if status is not None and status != MarketStreamStatus.LIVE:
                             raise MarketDataError("stream state requires REST reconciliation")
                 if stop_event.is_set():
+                    await self._call(on_disconnect, None)
                     break
                 raise ConnectionError("market stream closed without a stop request")
             except asyncio.CancelledError:
