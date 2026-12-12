@@ -3,6 +3,7 @@ from decimal import Decimal
 import pytest
 
 from nbot.dataset import DatasetContractError, DatasetManifest, DatasetRow, OutcomeRecord
+from nbot.context import Regime
 from nbot.domain import OutcomeStatus, Side
 from nbot.identity import stable_id
 
@@ -27,6 +28,9 @@ def mature_outcome(**overrides):
         source_digest=DIGEST,
         label_rule_version="realized-after-cost-v1",
         config_digest=DIGEST,
+        entry_gross_notional=Decimal("1000"),
+        planned_stop_risk=Decimal("25"),
+        execution_policy_digest=DIGEST,
     )
     values.update(overrides)
     return OutcomeRecord(**values)
@@ -92,6 +96,14 @@ def dataset_row(**overrides):
         net_pnl_usdt=Decimal("12.5"), net_return_fraction=Decimal("0.0125"),
         net_r_multiple=Decimal("0.5"), profitable_after_costs=True,
         source_record_ids=SOURCE_IDS, source_digest=DIGEST,
+        schema_version=1, status=OutcomeStatus.MATURE,
+        btc_regime=Regime.BULLISH, broad_market_regime=Regime.SIDEWAYS,
+        entry_gross_notional=Decimal("1000"), planned_stop_risk=Decimal("25"),
+        execution_policy_digest=DIGEST, config_digest=DIGEST,
+        row_lineage_digest=DatasetRow.lineage_digest_for(
+            stable_id("v6-dataset-row", "outcome-1", "features-v1"),
+            "features-v1", 1000, SOURCE_IDS, DIGEST,
+        ),
     )
     values.update(overrides)
     return DatasetRow(**values)
@@ -130,11 +142,14 @@ def test_dataset_row_requires_stable_sample_identity():
 def manifest_values(**overrides):
     values = dict(
         schema_version=1, build_as_of_ms=3000,
+        population_definition="actual-paper-trades-only; rejected and unscorable decisions are counted but not labelled",
         feature_schema_id="features-v1", label_rule_version="realized-after-cost-v1",
         maturity_rule_version="closed-funded-trade-v1", code_revision="abc123",
         config_digest=DIGEST, execution_policy_digests=(DIGEST,),
         decision_count=5, selected_decision_count=2, rejected_decision_count=2,
-        unscorable_decision_count=1, actual_trade_count=2, mature_trade_count=1,
+        unscorable_decision_count=1, actual_trade_count=2,
+        paper_trade_lifecycle_counts={"OPEN": 0, "CLOSED": 2, "UNRESOLVED": 0, "INVALID": 0},
+        mature_trade_count=1,
         immature_trade_count=0, excluded_trade_count=1,
         included_sample_ids=("sample-1",), immature_trade_ids=(),
         excluded_trade_ids=("trade-2",), exclusion_reason_counts={"FUNDING_COVERAGE_INCOMPLETE": 1},
@@ -170,7 +185,10 @@ def test_dataset_manifest_rejects_unreconciled_population_counts():
 
 def test_dataset_manifest_rejects_mature_count_not_equal_to_rows():
     with pytest.raises(DatasetContractError, match="included sample count"):
-        DatasetManifest.build(**manifest_values(actual_trade_count=3, mature_trade_count=2))
+        DatasetManifest.build(**manifest_values(
+            actual_trade_count=3, mature_trade_count=2,
+            paper_trade_lifecycle_counts={"OPEN": 0, "CLOSED": 3, "UNRESOLVED": 0, "INVALID": 0},
+        ))
 
 
 def test_dataset_manifest_rejects_invalid_feature_coverage():
