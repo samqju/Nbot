@@ -1,0 +1,449 @@
+"""Mature-outcome projection from verified V6 paper and decision evidence."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Iterable
+
+from .dataset import DatasetContractError, OutcomeRecord, _digest
+from .domain import OutcomeStatus
+from .evidence import EvidenceStore, EvidenceSafeHoldError
+from .paper import PaperRecoveryError, PaperTrade
+
+
+class OutcomeProjectionError(RuntimeError):
+    """Outcome projection cannot proceed from the available evidence."""
+
+
+def _record_time_ms(record) -> int:
+    return int(record.occurred_at.astimezone(timezone.utc).timestamp() * 1000)
+
+
+def _decision_time_ms(value: object) -> int:
+    if not isinstance(value, str):
+        raise OutcomeProjectionError("decision timestamp is missing")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise OutcomeProjectionError("decision timestamp is invalid") from exc
+    if parsed.tzinfo is None:
+        raise OutcomeProjectionError("decision timestamp must include a timezone")
+    return int(parsed.astimezone(timezone.utc).timestamp() * 1000)
+
+
+def _record_content(record) -> dict[str, object]:
+    return {
+        "record_id": record.record_id,
+        "record_type": record.record_type,
+        "schema_version": record.schema_version,
+        "occurred_at": record.occurred_at.isoformat(),
+        "payload": record.payload,
+        "config_digest": record.config_digest,
+    }
+
+
+class OutcomeProjector:
+    """Classifies actual paper trades; rejected decisions never become losing labels."""
+
+    def __init__(
+        self,
+        evidence_store: EvidenceStore,
+        label_rule_version: str = "realized-after-cost-v1",
+    ) -> None:
+        if not isinstance(label_rule_version, str) or not label_rule_version.strip():
+            raise ValueError("label_rule_version must be non-empty")
+        self._store = evidence_store
+        self._label_rule_version = label_rule_version
+
+    def project(self, build_as_of_ms: int) -> tuple[OutcomeRecord, ...]:
+        if type(build_as_of_ms) is not int or build_as_of_ms < 0:
+            raise ValueError("build_as_of_ms must be a non-negative integer")
+        report = self._store.verify_integrity()
+        if not report.ok or self._store.safe_hold:
+            raise OutcomeProjectionError("evidence store integrity is not verified")
+
+        records = [
+            record for record in self._store.iter_records()
+            if _record_time_ms(record) <= build_as_of_ms
+            and not record.record_type.startswith("outcome.")
+            and record.record_type != "dataset.manifest"
+        ]
+        by_id = {record.record_id: record for record in records}
+        decisions = {
+            record.payload.get("decision_id"): record
+            for record in records if record.record_type == "market.decision"
+        }
+        snapshots = {
+            record.payload.get("snapshot_id"): record
+            for record in records if record.record_type == "market.snapshot"
+        }
+        contexts = {
+            record.payload.get("context_id"): record
+            for record in records if record.record_type == "market.context"
+        }
+        funding_records = [
+            record for record in records if record.record_type == "market.funding_history"
+        ]
+
+        paper_events: dict[str, list] = defaultdict(list)
+        for record in records:
+            if record.record_type not in {
+                "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
+            }:
+                continue
+            trade_id = record.payload.get("trade_id")
+            if not isinstance(trade_id, str) or not trade_id:
+                raise OutcomeProjectionError("paper event has no stable trade_id")
+            paper_events[trade_id].append(record)
+
+        outcomes: list[OutcomeRecord] = []
+        for trade_id in sorted(paper_events):
+            events = sorted(paper_events[trade_id], key=lambda item: (_record_time_ms(item), item.record_id))
+            opens = [item for item in events if item.record_type == "paper.trade.opened"]
+            terminals = [
+                item for item in events
+                if item.record_type in {"paper.trade.closed", "paper.trade.unresolved"}
+            ]
+            seed = opens[0] if opens else events[0]
+            decision_id = seed.payload.get("decision_id")
+            if not isinstance(decision_id, str) or not decision_id:
+                raise OutcomeProjectionError(f"paper lifecycle for {trade_id} has no decision_id")
+
+            if len(opens) != 1 or len(terminals) > 1:
+                outcome = self._excluded(
+                    trade_id, decision_id, events, (), build_as_of_ms,
+                    ("PAPER_LIFECYCLE_CONFLICT",), seed.payload,
+                )
+                outcomes.append(outcome)
+                continue
+
+            try:
+                opened = PaperTrade.from_record_envelope(opens[0])
+            except PaperRecoveryError:
+                outcome = self._excluded(
+                    trade_id, decision_id, events, (), build_as_of_ms,
+                    ("INVALID_PAPER_OPEN_EVENT",), seed.payload,
+                )
+                outcomes.append(outcome)
+                continue
+
+            linked, link_reasons = self._linked_decision_sources(
+                opened, decisions, snapshots, contexts,
+            )
+            source_records = list(events) + linked
+            if link_reasons:
+                outcomes.append(self._excluded(
+                    trade_id, opened.decision_id, source_records, (), build_as_of_ms,
+                    tuple(sorted(set(link_reasons))), opens[0].payload,
+                ))
+                continue
+
+            if not terminals:
+                outcomes.append(self._immature(opened, source_records))
+                continue
+
+            terminal_record = terminals[0]
+            try:
+                terminal = PaperTrade.from_record_envelope(terminal_record)
+            except PaperRecoveryError:
+                outcomes.append(self._excluded(
+                    trade_id, opened.decision_id, source_records, (), build_as_of_ms,
+                    ("INVALID_PAPER_TERMINAL_EVENT",), terminal_record.payload,
+                ))
+                continue
+            if not self._same_trade(opened, terminal):
+                outcomes.append(self._excluded(
+                    trade_id, opened.decision_id, source_records, (), build_as_of_ms,
+                    ("PAPER_LIFECYCLE_IDENTITY_MISMATCH",), terminal_record.payload,
+                ))
+                continue
+            if terminal.status.value == "UNRESOLVED":
+                reason = terminal.unresolved_reason or "TRADE_UNRESOLVED"
+                outcomes.append(self._excluded(
+                    trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                    (reason,), terminal_record.payload,
+                ))
+                continue
+            if terminal.status.value != "CLOSED":
+                outcomes.append(self._excluded(
+                    trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                    ("INVALID_TERMINAL_TRADE_STATUS",), terminal_record.payload,
+                ))
+                continue
+
+            funding, funding_reason = self._funding_source(
+                terminal, funding_records,
+            )
+            if funding_reason:
+                outcomes.append(self._excluded(
+                    trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                    (funding_reason,), terminal_record.payload,
+                ))
+                continue
+            assert funding is not None
+            source_records.append(funding)
+            accounting_reason = self._verify_closed_accounting(terminal, funding)
+            if accounting_reason:
+                outcomes.append(self._excluded(
+                    trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                    (accounting_reason,), terminal_record.payload,
+                ))
+                continue
+
+            source_ids = tuple(sorted({item.record_id for item in source_records}))
+            source_digest = _digest([_record_content(by_id[item]) for item in source_ids])
+            assert terminal.exit_time_ms is not None
+            gross_notional = terminal.gross_notional
+            planned_risk = terminal.planned_stop_risk
+            if gross_notional <= 0 or planned_risk <= 0:
+                outcomes.append(self._excluded(
+                    trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
+                    ("INVALID_LABEL_DENOMINATOR",), terminal_record.payload,
+                ))
+                continue
+            net_pnl = terminal.net_pnl
+            assert net_pnl is not None
+            observed_at = max(_record_time_ms(item) for item in source_records)
+            outcomes.append(OutcomeRecord(
+                outcome_id=OutcomeRecord.identity(
+                    trade_id, OutcomeStatus.MATURE, self._label_rule_version, source_digest
+                ),
+                trade_id=trade_id,
+                decision_id=terminal.decision_id,
+                status=OutcomeStatus.MATURE,
+                observed_at_ms=observed_at,
+                matured_at_ms=terminal.exit_time_ms,
+                net_pnl_usdt=net_pnl,
+                net_return_fraction=net_pnl / gross_notional,
+                net_r_multiple=net_pnl / planned_risk,
+                profitable_after_costs=net_pnl > 0,
+                source_record_ids=source_ids,
+                source_digest=source_digest,
+                label_rule_version=self._label_rule_version,
+                config_digest=terminal.config_digest,
+                entry_gross_notional=gross_notional,
+                planned_stop_risk=planned_risk,
+                execution_policy_digest=terminal.execution_policy_digest,
+            ))
+
+        for outcome in outcomes:
+            self._store.append(outcome.to_record_envelope())
+        if not self._store.verify_integrity().ok or self._store.safe_hold:
+            raise OutcomeProjectionError("evidence integrity failed after outcome projection")
+        return tuple(outcomes)
+
+    def _linked_decision_sources(self, trade, decisions, snapshots, contexts):
+        linked = []
+        reasons = []
+        decision = decisions.get(trade.decision_id)
+        snapshot = snapshots.get(trade.scan_id)
+        context = contexts.get(trade.context_id)
+        for record, reason in (
+            (decision, "DECISION_SOURCE_MISSING"),
+            (snapshot, "MARKET_SNAPSHOT_MISSING"),
+            (context, "MARKET_CONTEXT_MISSING"),
+        ):
+            if record is None:
+                reasons.append(reason)
+            else:
+                linked.append(record)
+        if reasons:
+            return linked, reasons
+
+        decision_payload = decision.payload
+        snapshot_payload = snapshot.payload
+        context_payload = context.payload
+        try:
+            decision_time = _decision_time_ms(decision_payload.get("decision_time"))
+        except OutcomeProjectionError:
+            return linked, ["INVALID_DECISION_TIME"]
+        if (
+            decision_payload.get("status") != "SELECTED"
+            or decision_payload.get("scan_id") != trade.scan_id
+            or decision_payload.get("context_id") != trade.context_id
+            or decision_payload.get("symbol") != trade.symbol
+            or decision_payload.get("side") != trade.side.value
+            or decision_payload.get("source_digest") != trade.decision_source_digest
+        ):
+            reasons.append("DECISION_TRADE_LINK_MISMATCH")
+        if (
+            snapshot_payload.get("snapshot_id") != trade.scan_id
+            or snapshot_payload.get("coverage", {}).get("status") != "COMPLETE"
+            or snapshot_payload.get("exchange_time_ms") is None
+            or snapshot_payload.get("exchange_time_ms") > decision_time
+        ):
+            reasons.append("MARKET_SNAPSHOT_NOT_POINT_IN_TIME_COMPLETE")
+        if (
+            context_payload.get("context_id") != trade.context_id
+            or context_payload.get("source_snapshot_id") != trade.scan_id
+            or context_payload.get("quality") != "COMPLETE"
+            or _record_time_ms(context) > decision_time
+            or context_payload.get("btc_regime") != decision_payload.get("btc_regime")
+            or context_payload.get("broad_market_regime") != decision_payload.get("broad_market_regime")
+        ):
+            reasons.append("MARKET_CONTEXT_LINK_MISMATCH")
+        observation = next(
+            (
+                item for item in snapshot_payload.get("observations", [])
+                if isinstance(item, dict) and item.get("symbol") == trade.symbol
+            ),
+            None,
+        )
+        if (
+            observation is None or observation.get("status") != "COMPLETE"
+            or not isinstance(observation.get("ticker"), dict)
+            or not isinstance(observation.get("quote"), dict)
+            or observation["quote"].get("time_ms", decision_time + 1) > decision_time
+            or observation["ticker"].get("close_time_ms", decision_time + 1) > decision_time
+        ):
+            reasons.append("DECISION_MARKET_OBSERVATION_INVALID")
+        if trade.entry_time_ms < decision_time:
+            reasons.append("PAPER_ENTRY_PRECEDES_DECISION")
+        return linked, reasons
+
+    @staticmethod
+    def _same_trade(opened: PaperTrade, terminal: PaperTrade) -> bool:
+        return all((
+            opened.trade_id == terminal.trade_id,
+            opened.decision_id == terminal.decision_id,
+            opened.scan_id == terminal.scan_id,
+            opened.context_id == terminal.context_id,
+            opened.symbol == terminal.symbol,
+            opened.side == terminal.side,
+            opened.quantity == terminal.quantity,
+            opened.entry_time_ms == terminal.entry_time_ms,
+            opened.execution_policy_digest == terminal.execution_policy_digest,
+            opened.config_digest == terminal.config_digest,
+        ))
+
+    def _funding_source(self, trade: PaperTrade, records):
+        if not trade.funding_source_digest:
+            return None, "FUNDING_SOURCE_DIGEST_MISSING"
+        matches = [
+            record for record in records
+            if record.payload.get("symbol") == trade.symbol
+            and record.payload.get("source_digest") == trade.funding_source_digest
+            and record.payload.get("source") == trade.funding_source
+            and record.payload.get("coverage_start_ms", trade.entry_time_ms + 1) <= trade.entry_time_ms
+            and record.payload.get("coverage_end_ms", -1) >= (trade.exit_time_ms or 0)
+        ]
+        if len(matches) != 1:
+            return None, "FUNDING_EVIDENCE_MISSING_OR_AMBIGUOUS"
+        return matches[0], None
+
+    @staticmethod
+    def _verify_closed_accounting(trade: PaperTrade, funding_record) -> str | None:
+        if any(value is None for value in (
+            trade.exit_price, trade.exit_time_ms, trade.exit_fee, trade.gross_pnl,
+            trade.funding_cost, trade.net_pnl, trade.exit_bid, trade.exit_ask,
+        )):
+            return "CLOSED_TRADE_ACCOUNTING_INCOMPLETE"
+        payload = funding_record.payload
+        if (
+            payload.get("coverage_start_ms", trade.entry_time_ms + 1) > trade.entry_time_ms
+            or payload.get("coverage_end_ms", -1) < trade.exit_time_ms
+        ):
+            return "FUNDING_COVERAGE_INCOMPLETE"
+        funding_cost = Decimal("0")
+        sign = Decimal("1") if trade.side.value == "LONG" else Decimal("-1")
+        try:
+            for item in payload.get("events", []):
+                funding_time = int(item["funding_time_ms"])
+                if trade.entry_time_ms < funding_time <= trade.exit_time_ms:
+                    funding_cost += (
+                        trade.quantity * Decimal(item["mark_price"])
+                        * Decimal(item["funding_rate"]) * sign
+                    )
+            expected_gross = (
+                (trade.exit_price - trade.entry_price) * trade.quantity
+                if trade.side.value == "LONG"
+                else (trade.entry_price - trade.exit_price) * trade.quantity
+            )
+            expected_entry_fee = trade.entry_price * trade.quantity * trade.taker_fee_fraction
+            expected_exit_fee = trade.exit_price * trade.quantity * trade.taker_fee_fraction
+            expected_net = expected_gross - expected_entry_fee - expected_exit_fee - funding_cost
+            expected_notional = trade.entry_price * trade.quantity
+        except Exception:
+            return "FUNDING_OR_PAPER_ACCOUNTING_INVALID"
+        if (
+            trade.funding_cost != funding_cost
+            or trade.gross_pnl != expected_gross
+            or trade.entry_fee != expected_entry_fee
+            or trade.exit_fee != expected_exit_fee
+            or trade.net_pnl != expected_net
+            or trade.gross_notional != expected_notional
+        ):
+            return "PAPER_ACCOUNTING_RECONCILIATION_FAILED"
+        return None
+
+    def _immature(self, trade: PaperTrade, source_records) -> OutcomeRecord:
+        source_ids = tuple(sorted({item.record_id for item in source_records}))
+        source_digest = _digest([_record_content(item) for item in sorted(source_records, key=lambda x: x.record_id)])
+        observed_at = max(_record_time_ms(item) for item in source_records)
+        return OutcomeRecord(
+            outcome_id=OutcomeRecord.identity(
+                trade.trade_id, OutcomeStatus.IMMATURE, self._label_rule_version, source_digest
+            ),
+            trade_id=trade.trade_id,
+            decision_id=trade.decision_id,
+            status=OutcomeStatus.IMMATURE,
+            observed_at_ms=observed_at,
+            matured_at_ms=None,
+            net_pnl_usdt=None,
+            net_return_fraction=None,
+            net_r_multiple=None,
+            profitable_after_costs=None,
+            source_record_ids=source_ids,
+            source_digest=source_digest,
+            label_rule_version=self._label_rule_version,
+            reason_codes=("TRADE_STILL_OPEN",),
+            config_digest=trade.config_digest,
+            entry_gross_notional=trade.gross_notional,
+            planned_stop_risk=trade.planned_stop_risk,
+            execution_policy_digest=trade.execution_policy_digest,
+        )
+
+    def _excluded(self, trade_id, decision_id, event_records, linked_records, build_as_of_ms, reasons, payload):
+        source_records = list(event_records) + list(linked_records)
+        source_ids = tuple(sorted({item.record_id for item in source_records}))
+        if not source_ids:
+            raise OutcomeProjectionError(f"excluded trade {trade_id} has no source record")
+        source_digest = _digest([
+            _record_content(item) for item in sorted(source_records, key=lambda x: x.record_id)
+        ])
+        observed_at = max(_record_time_ms(item) for item in source_records)
+        config_digest = payload.get("config_digest")
+        if config_digest is None:
+            config_digest = next((item.config_digest for item in source_records if item.config_digest), None)
+        execution_digest = payload.get("execution_policy_digest")
+        notional = payload.get("gross_notional")
+        risk = payload.get("planned_stop_risk")
+        try:
+            notional = Decimal(notional) if notional is not None else None
+            risk = Decimal(risk) if risk is not None else None
+        except Exception:
+            notional = risk = None
+        return OutcomeRecord(
+            outcome_id=OutcomeRecord.identity(
+                trade_id, OutcomeStatus.EXCLUDED, self._label_rule_version, source_digest
+            ),
+            trade_id=trade_id,
+            decision_id=decision_id,
+            status=OutcomeStatus.EXCLUDED,
+            observed_at_ms=observed_at,
+            matured_at_ms=None,
+            net_pnl_usdt=None,
+            net_return_fraction=None,
+            net_r_multiple=None,
+            profitable_after_costs=None,
+            source_record_ids=source_ids,
+            source_digest=source_digest,
+            label_rule_version=self._label_rule_version,
+            reason_codes=tuple(sorted(set(reasons))),
+            config_digest=config_digest,
+            entry_gross_notional=notional,
+            planned_stop_risk=risk,
+            execution_policy_digest=execution_digest,
+        )
