@@ -333,7 +333,7 @@ def test_public_transport_still_rejects_private_order_endpoints():
 
 def test_ticker_24h_range_is_parsed_and_validated():
     market = adapter(FakeTransport(tickers=[ticker("BTCUSDT")]))
-    snapshot = market.fetch_market_snapshot()
+    snapshot = market.capture_snapshot()
     observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
     assert observation.ticker.high_price == Decimal("105.00")
     assert observation.ticker.low_price == Decimal("95.00")
