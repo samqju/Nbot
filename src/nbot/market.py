@@ -312,23 +312,24 @@ class BinancePublicMarketAdapter:
         invalid_rows = 0
         invalid_quote_rows = 0
         eligible_names = {item.symbol for item in eligible}
+        known_names = eligible_names | {item.symbol for item in excluded}
         for row in ticker_payload:
             if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not row["symbol"]:
                 invalid_rows += 1
                 continue
             symbol = row["symbol"]
-            if symbol not in eligible_names:
+            if symbol not in known_names:
                 unexpected.add(symbol)
-            else:
+            elif symbol in eligible_names:
                 grouped[symbol].append(row)
         for row in quote_payload:
             if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not row["symbol"]:
                 invalid_quote_rows += 1
                 continue
             symbol = row["symbol"]
-            if symbol not in eligible_names:
+            if symbol not in known_names:
                 unexpected_quotes.add(symbol)
-            else:
+            elif symbol in eligible_names:
                 quote_grouped[symbol].append(row)
 
         duplicate_symbols = tuple(sorted(symbol for symbol, rows in grouped.items() if len(rows) > 1))
