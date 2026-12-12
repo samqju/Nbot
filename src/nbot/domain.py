@@ -61,6 +61,14 @@ class DomainError(ValueError):
     """Raised when a domain contract is invalid."""
 
 
+def _freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class RecordEnvelope:
     """Versioned immutable envelope for append-only evidence records."""
@@ -74,6 +82,7 @@ class RecordEnvelope:
 
     def __post_init__(self) -> None:
         if not isinstance(self.record_id, str) or not self.record_id.strip():
+        if not isinstance(self.record_id, str) or not self.record_id.strip():
             raise DomainError("record_id must be a non-empty string")
         if not isinstance(self.record_type, str) or not self.record_type.strip():
             raise DomainError("record_type must be a non-empty string")
@@ -86,4 +95,4 @@ class RecordEnvelope:
         ):
             raise DomainError("config_digest must be a non-empty string when supplied")
         object.__setattr__(self, "occurred_at", as_utc(self.occurred_at))
-        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+        object.__setattr__(self, "payload", _freeze(dict(self.payload)))
