@@ -255,3 +255,35 @@ def test_market_adapter_uses_public_get_endpoints_only(tmp_path):
         assert not any("order" in path.lower() or "account" in path.lower() for path in app.market_adapter._transport.calls)
     finally:
         store.close()
+
+
+def test_application_stream_is_limited_to_shortlist_and_reconciles_after_disconnect(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-app.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        assert app.activate_stream_shortlist(cycle)
+        expected = tuple(sorted(item.symbol for item in cycle.decisions.shortlist))
+        assert app.market_stream.active_symbols == expected
+        assert not app.market_stream.ready
+        for index, name in enumerate(expected):
+            event = {
+                "e": "bookTicker", "u": 100 + index, "E": NOW_MS + 1000,
+                "T": NOW_MS + 1000, "s": name, "b": "100.20", "B": "10",
+                "a": "100.30", "A": "10",
+            }
+            app.ingest_market_stream_event(event, NOW_MS + 1000)
+        assert app.market_stream.ready
+        app.mark_market_stream_disconnected()
+        assert not app.market_stream.ready
+        assert app.market_stream_quote(expected[0], NOW_MS + 1000) is None
+        assert app.activate_stream_shortlist(cycle)
+        for index, name in enumerate(expected):
+            event = {
+                "e": "bookTicker", "u": 200 + index, "E": NOW_MS + 2000,
+                "T": NOW_MS + 2000, "s": name, "b": "100.21", "B": "10",
+                "a": "100.31", "A": "10",
+            }
+            app.ingest_market_stream_event(event, NOW_MS + 2000)
+        assert app.market_stream.ready
+    finally:
+        store.close()
