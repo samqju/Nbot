@@ -1,0 +1,63 @@
+from decimal import Decimal
+
+import pytest
+
+from nbot.config import AppConfig, ConfigurationError, DecisionConfig, PaperConfig
+
+
+def test_defaults_match_frozen_research_baseline():
+    config = AppConfig()
+    assert config.paper.starting_equity_usdt == Decimal("10000")
+    assert config.paper.per_trade_risk_fraction == Decimal("0.0025")
+    assert config.paper.aggregate_open_risk_fraction == Decimal("0.01")
+    assert config.paper.max_gross_leverage == Decimal("1.0")
+    assert config.market.max_active_stream_symbols == 20
+    assert config.decision.max_shortlist_symbols == 20
+
+
+def test_mapping_loads_typed_groups():
+    config = AppConfig.from_mapping({
+        "decision": {"max_shortlist_symbols": 12},
+        "paper": {"starting_equity_usdt": "25000"},
+    })
+    assert config.decision.max_shortlist_symbols == 12
+    assert config.paper.starting_equity_usdt == Decimal("25000")
+
+
+@pytest.mark.parametrize("raw", [
+    {"unexpected": {}},
+    {"market": {"api_key": "not-allowed"}},
+    {"paper": {"live_trading": True}},
+])
+def test_unknown_or_authority_settings_fail_closed(raw):
+    with pytest.raises(ConfigurationError):
+        AppConfig.from_mapping(raw)
+
+
+@pytest.mark.parametrize("value", [-1, 21])
+def test_shortlist_limit_cannot_exceed_twenty(value):
+    with pytest.raises(ConfigurationError):
+        DecisionConfig(max_shortlist_symbols=value)
+
+
+def test_risk_policy_cannot_be_relaxed_above_frozen_baseline():
+    with pytest.raises(ConfigurationError):
+        PaperConfig(per_trade_risk_fraction=Decimal("0.003"))
+    with pytest.raises(ConfigurationError):
+        PaperConfig(aggregate_open_risk_fraction=Decimal("0.011"))
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_gross_leverage=Decimal("1.1"))
+
+
+def test_float_money_or_risk_values_are_rejected():
+    with pytest.raises(ConfigurationError):
+        PaperConfig(starting_equity_usdt=10000.10)
+
+
+def test_configuration_digest_is_stable_and_sensitive_to_changes():
+    first = AppConfig()
+    second = AppConfig.from_mapping({})
+    changed = AppConfig.from_mapping({"decision": {"max_shortlist_symbols": 10}})
+    assert first.digest() == second.digest()
+    assert first.digest() != changed.digest()
+    assert len(first.digest()) == 64
