@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 import hashlib
+import inspect
 import json
 import time
 from typing import Callable, Protocol
@@ -841,4 +843,112 @@ class MarketStreamBook:
             )
             return None
         return state.quote
+
+
+
+class BinanceBookTickerStreamClient:
+    """Reconnectable public USD-M combined bookTicker stream client."""
+
+    def __init__(
+        self,
+        connector=None,
+        initial_backoff_seconds: float = 1.0,
+        maximum_backoff_seconds: float = 30.0,
+        sleep_fn=asyncio.sleep,
+    ) -> None:
+        if initial_backoff_seconds <= 0 or maximum_backoff_seconds < initial_backoff_seconds:
+            raise ValueError("stream reconnect backoff settings are invalid")
+        self._connector = connector or self._default_connector
+        self._initial_backoff = initial_backoff_seconds
+        self._maximum_backoff = maximum_backoff_seconds
+        self._sleep_fn = sleep_fn
+
+    @staticmethod
+    def _default_connector(url: str, **kwargs):
+        try:
+            from websockets.asyncio.client import connect
+        except ImportError as exc:
+            raise MarketDataError("install the declared websockets dependency to use live market streams") from exc
+        return connect(url, **kwargs)
+
+    @staticmethod
+    def _stream_url(symbols: tuple[str, ...]) -> str:
+        streams = "/".join(f"{symbol.lower()}@bookTicker" for symbol in symbols)
+        return f"wss://fstream.binance.com/stream?streams={streams}"
+
+    async def _call(self, callback, *args):
+        result = callback(*args)
+        if inspect.isawaitable(result):
+            return await result
+        return result
+
+    async def run(
+        self,
+        symbols: list[str] | tuple[str, ...],
+        on_event,
+        on_reconnect,
+        on_disconnect,
+        stop_event: asyncio.Event,
+        max_reconnects: int | None = None,
+    ) -> None:
+        if not isinstance(symbols, (list, tuple)) or not symbols:
+            raise MarketDataError("stream client requires a non-empty symbol shortlist")
+        if any(not isinstance(item, str) or not item.isalnum() or item.upper() != item for item in symbols):
+            raise MarketDataError("stream shortlist contains an invalid Binance symbol")
+        if len(set(symbols)) != len(symbols) or len(symbols) > 20:
+            raise MarketDataError("stream shortlist must contain at most 20 unique symbols")
+        if max_reconnects is not None and (type(max_reconnects) is not int or max_reconnects < 0):
+            raise ValueError("max_reconnects must be a non-negative integer or None")
+        if not isinstance(stop_event, asyncio.Event):
+            raise ValueError("stop_event must be an asyncio.Event")
+
+        normalized = tuple(sorted(symbols))
+        url = self._stream_url(normalized)
+        attempts = 0
+        while not stop_event.is_set():
+            try:
+                async with self._connector(
+                    url, ping_interval=20, ping_timeout=20, close_timeout=10
+                ) as websocket:
+                    ready = await self._call(on_reconnect)
+                    if not ready:
+                        raise MarketDataError("REST reconciliation failed; stream remains paused")
+                    async for raw_message in websocket:
+                        if stop_event.is_set():
+                            break
+                        if isinstance(raw_message, bytes):
+                            raw_message = raw_message.decode("utf-8")
+                        try:
+                            message = json.loads(raw_message)
+                        except (TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                            raise MarketDataError("stream delivered invalid JSON") from exc
+                        payload = message.get("data") if isinstance(message, dict) and "data" in message else message
+                        if not isinstance(payload, dict) or payload.get("e") != "bookTicker":
+                            raise MarketDataError("stream delivered a non-bookTicker event")
+                        if payload.get("s") not in normalized:
+                            raise MarketDataError("stream delivered a symbol outside the active shortlist")
+                        state = await self._call(on_event, payload)
+                        status = getattr(state, "status", None)
+                        if status is not None and status != MarketStreamStatus.LIVE:
+                            raise MarketDataError("stream state requires REST reconciliation")
+                if stop_event.is_set():
+                    break
+                raise ConnectionError("market stream closed without a stop request")
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self._call(on_disconnect, exc)
+                if stop_event.is_set():
+                    break
+                attempts += 1
+                if max_reconnects is not None and attempts > max_reconnects:
+                    raise MarketDataError("market stream exhausted reconnect attempts") from exc
+                delay = min(
+                    self._initial_backoff * (2 ** (attempts - 1)),
+                    self._maximum_backoff,
+                )
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
 
