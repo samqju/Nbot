@@ -149,7 +149,7 @@ def test_invalid_exchange_metadata_fails_closed():
 
 def test_transport_failure_produces_failed_snapshot_and_no_false_coverage():
     fake = FakeTransport(errors={"/fapi/v1/ticker/24hr": [OSError("offline")]})
-    snapshot = adapter(fake).capture_snapshot()
+    snapshot = adapter(fake, max_retries=0).capture_snapshot()
     assert snapshot.coverage.status == CoverageStatus.FAILED
     assert snapshot.coverage.expected_count == 2
     assert snapshot.coverage.valid_count == 0
