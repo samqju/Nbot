@@ -47,7 +47,76 @@ Use one deployable application with internal modules. Do not split into multiple
 
 A module may call the contract of another boundary, but it must not duplicate that boundary's state or decision rules.
 
-## 4. Canonical record contracts
+## 4.1 Initial package boundaries
+
+Use one installable Python package named `nbot`. These are internal ownership boundaries, not separate services:
+
+| Package/module | Sole responsibility | Initial implementation scope |
+|---|---|---|
+| `nbot.config` | Typed configuration and validation | Immutable settings objects; explicit units; reject invalid or unknown values |
+| `nbot.domain` | Canonical records, enums, IDs, UTC time, domain errors | Pure contracts; no I/O or exchange dependencies |
+| `nbot.market` | Public market data and universe coverage | Public endpoints only; no credentials or order authority |
+| `nbot.context` | BTC and broad-market context | Point-in-time context calculations |
+| `nbot.decision` | Two-sided evaluation and shortlist | Deterministic LONG/SHORT decisions and ranking |
+| `nbot.evidence` | Canonical SQLite persistence and replay | Append-only records, integrity, atomic writes, recovery |
+| `nbot.paper` | Virtual positions and execution accounting | Simulated fills, costs, risk limits, lifecycle |
+| `nbot.datasets` | Verified outcomes and point-in-time datasets | Maturity, exclusions, immutable manifests |
+| `nbot.models` | Baselines, candidate training, evaluation | Reproducible artifacts and independent evaluation |
+| `nbot.probation` | Forward paper validation | Frozen candidate and separate paper book |
+| `nbot.governance` | Review records and future authority state | No live authority implementation in M0–M4 |
+| `nbot.app` | Application composition and lifecycle | Startup, cycle orchestration, shutdown, health |
+
+M1 creates only the minimum foundation modules needed for typed settings, domain contracts, IDs/time, and their tests. Later packages are introduced only when their milestone begins. No package may duplicate another package's ownership.
+
+## 4.2 Configuration contract
+
+Configuration is typed, validated at startup, immutable after validation, and grouped by purpose. Persist the effective configuration digest with every scan, decision, paper trade, dataset, and model artifact that depends on it. Never silently substitute defaults for malformed supplied values.
+
+Required groups and explicit units:
+
+- `market`: exchange/environment identifier, eligible contract type, quote asset, request limits, timeouts, retry/backoff limits, candle intervals, freshness limits, and maximum active stream symbols.
+- `scan`: schedule interval, expected universe/data requirements, and coverage thresholds. A threshold failure produces PARTIAL/FAILED, never a complete scan.
+- `decision`: maximum shortlist size (hard-clamped to 20), deterministic tie-break policy, minimum data/liquidity eligibility, and versioned scoring policy.
+- `paper`: virtual starting equity, allowed symbols, maximum concurrent positions, per-trade risk, portfolio open-risk ceiling, leverage ceiling, fee schedule, slippage assumptions, funding source/fallback, and stop/exit rules.
+- `storage`: SQLite path, schema version, transaction timeout, and integrity/recovery policy.
+- `research`: dataset cutoffs, label horizon/maturity, chronological split boundaries, purge interval, and baseline/evaluation policy.
+- `operations`: logging level, shutdown grace period, and health reporting interval.
+
+All durations must name their unit; all rates must state whether they are fractions or percentages; monetary values use decimal-safe representations. Secrets are not part of research configuration. The observation runtime must reject exchange credentials and must not expose signed account/order endpoints.
+
+## 4.3 Frozen M1 paper-risk baseline (simulation only)
+
+These defaults define a conservative, reproducible research simulation; they are not a recommendation, a live-trading policy, or permission to trade. They remain configurable only through a versioned paper-policy change recorded in evidence:
+
+- Virtual starting equity: 10,000 USDT.
+- Maximum concurrent positions: 5.
+- Maximum planned loss at initial stop: 0.25% of current virtual equity per position.
+- Maximum aggregate open initial-stop risk: 1.00% of current virtual equity.
+- Maximum gross notional exposure: 1.0× virtual equity; no borrowing or leverage above 1× in the baseline.
+- No averaging down, martingale sizing, or adding to a losing position.
+- Every position requires a valid stop and executable-side entry evidence before acceptance.
+- If the stop, quote, cost schedule, funding treatment, or portfolio state is missing or ambiguous, reject or mark the opportunity UNRESOLVED/UNSCORABLE; never invent a fill.
+- LONG entry/exit use ask/bid; SHORT entry/exit use bid/ask. Apply adverse slippage and fees on each fill. Apply funding only for eligible open-position funding events.
+- Position size is the minimum of stop-risk size and remaining gross-exposure capacity. Any rounding is conservative and uses exchange precision metadata.
+- No portfolio risk may be increased while state is uncertain, stale, or unreconciled. Recovery uncertainty places the paper engine on safe hold.
+
+The values above are initial simulation controls only. They must be validated by deterministic tests and may be changed only with a documented reason, version increment, and regression evidence. They must never be reused as live settings by implication.
+
+## 4.4 M0/M1 verification strategy
+
+Tests are organized by observable contract, not by implementation convenience:
+
+1. **Domain contract tests:** status vocabulary, required fields, schema versions, stable ID behavior, UTC normalization, decimal-safe boundaries, and invalid-value rejection.
+2. **Configuration tests:** valid configuration loads; invalid units/ranges/unknown fields fail closed; effective configuration digest is stable; secrets/order permissions are rejected from research settings.
+3. **Market-data tests (M1):** eligible-universe filtering, duplicate/out-of-order/gapped events, stale data, reconnect reconciliation, and exact COMPLETE/PARTIAL/FAILED coverage accounting.
+4. **Decision tests (M1):** LONG and SHORT are evaluated independently; zero-to-twenty unique shortlist; deterministic tie-breaking; selected/rejected/unscorable population is fully persisted.
+5. **Evidence tests (M1):** append-only behavior, atomic writes, idempotent duplicate handling, integrity verification, deterministic replay, and safe hold on corruption or uncertain state.
+6. **Paper tests (M1):** side-correct bid/ask, adverse slippage, fees, funding timing/sign, risk sizing, exposure caps, stop/exit behavior, and ambiguous-path fail-closed handling.
+7. **End-to-end regression (M1):** deterministic fixture from public-data snapshot through coverage, context, decisions, evidence, paper lifecycle, restart, and replay; assert identical outputs and no order-capable code path.
+
+For each milestone change, run focused tests, the full relevant suite, and the milestone acceptance suite. Record exact command, commit, counts (passed/failed/skipped), and any environment limitation. Inspection is not a test run. M0 is a document/design gate and does not claim runtime tests; M1 must implement and execute these tests before its gate can pass.
+
+## 5. Canonical record contracts
 
 All timestamps are UTC Unix milliseconds. All prices, quantities, rates, and financial values use decimal-safe representations at persistence and execution boundaries. Floating-point values may be used internally for research calculations only when conversion and rounding rules are explicit.
 
