@@ -170,7 +170,7 @@ def test_dataset_manifest_rejects_unreconciled_population_counts():
 
 def test_dataset_manifest_rejects_mature_count_not_equal_to_rows():
     with pytest.raises(DatasetContractError, match="included sample count"):
-        DatasetManifest.build(**manifest_values(mature_trade_count=2))
+        DatasetManifest.build(**manifest_values(actual_trade_count=3, mature_trade_count=2))
 
 
 def test_dataset_manifest_rejects_invalid_feature_coverage():
