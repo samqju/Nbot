@@ -189,3 +189,21 @@ def test_adapter_calls_only_public_market_data_get_endpoints():
     assert fake.calls == [
         "/fapi/v1/exchangeInfo", "/fapi/v1/ticker/24hr", "/fapi/v1/time",
     ]
+
+
+def test_negative_quote_volume_is_invalid():
+    fake = FakeTransport(tickers=[
+        ticker("BTCUSDT", quoteVolume="-1"), ticker("ETHUSDT"),
+    ])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.observations[0].status == DataStatus.INVALID
+
+
+def test_missing_required_exchange_metadata_fails_closed():
+    malformed = symbol("BTCUSDT")
+    malformed.pop("status")
+    fake = FakeTransport(exchange={"symbols": [malformed]})
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+    assert "status" in snapshot.error
