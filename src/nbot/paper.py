@@ -1,7 +1,7 @@
 """Conservative virtual execution, risk sizing, and trade lifecycle accounting."""
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from enum import StrEnum
 
@@ -113,6 +113,7 @@ class PaperTrade:
     entry_ask: Decimal
     entry_price: Decimal
     stop_price: Decimal
+    price_tick_size: Decimal
     gross_notional: Decimal
     planned_stop_risk: Decimal
     entry_fee: Decimal
@@ -137,7 +138,7 @@ class PaperTrade:
             raise ValueError("unsupported paper event type")
         if type(occurred_at_ms) is not int or occurred_at_ms < 0:
             raise ValueError("occurred_at_ms must be a non-negative integer")
-        occurred_at = datetime(1970, 1, 1, tzinfo=timezone.utc) + __import__("datetime").timedelta(milliseconds=occurred_at_ms)
+        occurred_at = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=occurred_at_ms)
         payload = {
             "trade_id": self.trade_id,
             "decision_id": self.decision_id,
@@ -149,6 +150,7 @@ class PaperTrade:
             "entry_ask": str(self.entry_ask),
             "entry_price": str(self.entry_price),
             "stop_price": str(self.stop_price),
+            "price_tick_size": str(self.price_tick_size),
             "gross_notional": str(self.gross_notional),
             "planned_stop_risk": str(self.planned_stop_risk),
             "entry_fee": str(self.entry_fee),
@@ -331,7 +333,7 @@ class PaperEngine:
         gross_remaining = (
             self._equity * self._config.max_gross_leverage - self._active_gross()
         )
-        if risk_budget <= 0:
+        if risk_budget <= 0 or risk_budget < risk_per_unit * minimum_quantity:
             raise PaperTradeRejected("AGGREGATE_OPEN_RISK_LIMIT")
         if gross_remaining <= 0:
             raise PaperTradeRejected("GROSS_EXPOSURE_LIMIT")
@@ -368,6 +370,7 @@ class PaperEngine:
             entry_ask=quote.ask_price,
             entry_price=entry_price,
             stop_price=stop_price,
+            price_tick_size=tick,
             gross_notional=gross_notional,
             planned_stop_risk=planned_stop_risk,
             entry_fee=entry_fee,
@@ -403,6 +406,8 @@ class PaperEngine:
             self._validate_quote(quote, trade.symbol, exit_time_ms)
         except PaperTradeRejected as exc:
             return self._mark_unresolved(trade, exit_time_ms, exc.reason_code)
+        if quote.time_ms <= trade.entry_quote_time_ms:
+            return self._mark_unresolved(trade, exit_time_ms, "EXIT_QUOTE_NOT_NEWER_THAN_ENTRY")
         available_exit_quantity = quote.bid_quantity if trade.side == Side.LONG else quote.ask_quantity
         if available_exit_quantity < trade.quantity:
             return self._mark_unresolved(trade, exit_time_ms, "INSUFFICIENT_EXIT_BOOK_QUANTITY")
@@ -455,6 +460,4 @@ class PaperEngine:
         return closed
 
     def _tick_for_trade(self, trade: PaperTrade) -> Decimal:
-        # Recover the exact symbol tick from the opened trade's recorded entry precision.
-        # A dedicated field keeps later exit rounding independent of mutable exchange metadata.
-        return getattr(trade, "price_tick_size", None) or Decimal("0.00000001")
+        return trade.price_tick_size
