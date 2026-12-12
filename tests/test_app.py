@@ -67,6 +67,19 @@ class FakeTransport:
                 row for row in self.funding_rows
                 if row["symbol"] == symbol_name and start <= row["fundingTime"] <= end
             ]
+        if path.startswith("/fapi/v1/klines?"):
+            query = parse_qs(urlparse(path).query)
+            symbol_name = query["symbol"][0]
+            interval = query["interval"][0]
+            duration = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000}[interval]
+            rows = []
+            for offset in (3, 2, 1, 0):
+                open_time = NOW_MS - offset * duration
+                rows.append([
+                    open_time, "100", "101", "99", "100.5", "1000",
+                    open_time + duration - 1, "100000", 10, "500", "50000", "0",
+                ])
+            return rows
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
