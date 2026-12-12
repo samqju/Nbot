@@ -343,7 +343,7 @@ class BinancePublicMarketAdapter:
             unexpected_symbols=tuple(sorted(unexpected)),
             invalid_ticker_rows=invalid_rows,
         )
-        received_at = self._now_fn()
+        received_at = as_utc(self._now_fn())
         source_digest = _digest(tuple(payloads))
         snapshot_id = stable_id("market-snapshot", str(exchange_time_ms), source_digest)
         return MarketSnapshot(
