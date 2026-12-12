@@ -150,6 +150,9 @@ class _Path:
         if self.entry_time_ms is None:
             if tick.trade_time_ms < self.decision_time_ms:
                 return
+            if tick.quote_time_ms < self.decision_time_ms:
+                self.invalidate("ENTRY_QUOTE_PREDATES_DECISION")
+                return
             if tick.trade_time_ms > self.deadline_ms + HORIZON_CLOSE_GRACE_MS:
                 self.invalidate("ENTRY_WINDOW_MISSED")
                 return
@@ -218,13 +221,26 @@ class _Path:
             proof = funding.proof
             expected_start = self.entry_time_ms
             expected_end = self.exit_time_ms
+            funding_payload = {
+                "version": "NBOT_V5_FUNDING_CAPTURE_V1",
+                "symbol": funding.symbol,
+                "coverage_start_ms": funding.coverage_start_ms,
+                "coverage_end_ms": funding.coverage_end_ms,
+                "captured_at_ms": funding.captured_at_ms,
+                "raw_event_count": funding.raw_event_count,
+                "settlements": [asdict(event) for event in funding.settlements],
+                "proof": asdict(proof),
+            }
             if (funding.symbol != self.decision.symbol
                     or funding.coverage_start_ms != expected_start
                     or funding.coverage_end_ms != expected_end
                     or proof.symbol != self.decision.symbol
                     or proof.coverage_start_ms != expected_start
                     or proof.coverage_end_ms != expected_end
-                    or not proof.complete
+                    or not proof.complete or proof.gaps
+                    or not isinstance(proof.source_digest, str)
+                    or len(proof.source_digest) != 64
+                    or _digest(funding_payload) != funding.capture_digest
                     or funding.captured_at_ms < expected_end):
                 reason = "FUNDING_PROOF_INCOMPLETE_OR_MISMATCHED"
             else:
@@ -436,7 +452,9 @@ class V5ShadowReplayStore:
                 or outcome.fees_adjusted_r is not None
                 or outcome.status not in ("OBSERVED_GROSS_ONLY", "UNSCORABLE")
                 or (outcome.status == "OBSERVED_GROSS_ONLY") != (outcome.gross_r is not None)
-                or len(outcome.quote_path_digest) != 64):
+                or len(outcome.quote_path_digest) != 64
+                or any(c not in "0123456789abcdef" for c in outcome.quote_path_digest)
+                or (outcome.gross_r is not None and not math.isfinite(outcome.gross_r))):
             raise ValueError("V5_SHADOW_REPLAY_OUTCOME_INVALID")
         payload = asdict(outcome)
         raw = _canonical(payload)
