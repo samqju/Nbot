@@ -1,0 +1,28 @@
+name: V6 contract tests
+
+on:
+  push:
+    branches:
+      - work/v6-clean-architecture
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out V6 branch
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Compile package and tests
+        run: python -m compileall -q src tests
+      - name: Run focused contract tests
+        run: python -m pytest -q
