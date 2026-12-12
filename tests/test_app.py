@@ -85,12 +85,30 @@ class FakeTransport:
             symbol_name = query["symbol"][0]
             interval = query["interval"][0]
             duration = {"1m": 60000, "5m": 300000, "15m": 900000, "1h": 3600000, "4h": 14400000}[interval]
+            base_as_of = NOW_MS - (NOW_MS % duration)
             rows = []
-            for offset in (3, 2, 1, 0):
-                open_time = NOW_MS - offset * duration
+            direction_up = symbol_name == "BTCUSDT"
+            for index in range(60):
+                base = 100 + index * 0.3 if direction_up else 200 - index * 0.3
+                phase = index % 6
+                if phase == 2:
+                    high, low, close = base + 3, base - 0.5, base + 0.5
+                elif phase == 5:
+                    high, low, close = base + 0.5, base - 3, base - 0.5
+                else:
+                    high, low, close = base + 1, base - 1, base + 0.1
+                open_price = base
+                quote_volume = 100000
+                if index == 59:
+                    if direction_up:
+                        close, high, low = base + 5, base + 6, base - 1
+                    else:
+                        close, high, low = base - 5, base + 1, base - 6
+                    quote_volume = 300000
+                open_time = base_as_of - (60 - index) * duration
                 rows.append([
-                    open_time, "100", "101", "99", "100.5", "1000",
-                    open_time + duration - 1, "100000", 10, "500", "50000", "0",
+                    open_time, str(open_price), str(high), str(low), str(close), "1000",
+                    open_time + duration - 1, str(quote_volume), 10, "500", "50000", "0",
                 ])
             return rows
         return {
@@ -132,8 +150,16 @@ def test_cycle_persists_snapshot_context_all_decisions_then_shortlist(tmp_path):
         types = [item.record_type for item in records]
         assert types[0] == "market.snapshot"
         assert types[1] == "market.context"
-        assert types[2:6] == ["market.decision"] * 4
-        assert types[6] == "market.shortlist"
+        assert types.count("market.candles") == 8
+        assert types.count("market.structure") == 2
+        assert types.count("market.decision") == 4
+        first_decision = types.index("market.decision")
+        last_predecision_evidence = max(
+            index for index, value in enumerate(types)
+            if value in {"market.candles", "market.structure"}
+        )
+        assert last_predecision_evidence < first_decision < types.index("market.shortlist")
+        assert types[-1] == "market.shortlist"
         assert all(item.config_digest == config.digest() for item in records)
         assert cycle.decisions.shortlist
         assert len({item.symbol for item in cycle.decisions.shortlist}) == len(cycle.decisions.shortlist)
@@ -405,16 +431,17 @@ def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_ti
         store.close()
 
 
-def test_app_persists_completed_candle_history_only_after_shortlist(tmp_path):
+def test_app_persists_completed_candle_history_before_decisions(tmp_path):
     app, store, _ = make_app(tmp_path / "candles.sqlite3")
     try:
         cycle = app.run_observation_cycle()
         records = list(store.iter_records())
         types = [item.record_type for item in records]
-        shortlist_index = types.index("market.shortlist")
-        candle_records = [item for item in records[shortlist_index + 1:] if item.record_type == "market.candles"]
+        decision_index = types.index("market.decision")
+        candle_records = [item for item in records[:decision_index] if item.record_type == "market.candles"]
         assert len(cycle.candle_snapshots) == 8
         assert len(candle_records) == 8
+        assert len(cycle.structure_evidence) == 2
         assert all(item.status.value == "COMPLETE" for item in cycle.candle_snapshots)
         assert all(item.forming_candle_count == 1 for item in cycle.candle_snapshots)
         assert all(
