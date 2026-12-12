@@ -132,11 +132,15 @@ class OutcomeProjector:
             linked, link_reasons = self._linked_decision_sources(
                 opened, decisions, snapshots, contexts,
             )
-            source_records = list(events) + linked
-            if link_reasons:
+            needs_exit_quote = bool(terminals and terminals[0].record_type == "paper.trade.closed")
+            quote_sources, quote_reasons = self._quote_source_records(
+                opened, records, include_exit=needs_exit_quote,
+            )
+            source_records = list(events) + linked + quote_sources
+            if link_reasons or quote_reasons:
                 outcomes.append(self._excluded(
                     trade_id, opened.decision_id, source_records, (), build_as_of_ms,
-                    tuple(sorted(set(link_reasons))), opens[0].payload,
+                    tuple(sorted(set(link_reasons + quote_reasons))), opens[0].payload,
                 ))
                 continue
 
@@ -233,6 +237,77 @@ class OutcomeProjector:
         if not self._store.verify_integrity().ok or self._store.safe_hold:
             raise OutcomeProjectionError("evidence integrity failed after outcome projection")
         return tuple(outcomes)
+
+    @staticmethod
+    def _quote_source_records(trade: PaperTrade, records, *, include_exit: bool):
+        requirements = [
+            (
+                "entry", trade.entry_quote_time_ms, trade.entry_bid, trade.entry_bid_quantity,
+                trade.entry_ask, trade.entry_ask_quantity, trade.entry_time_ms,
+            )
+        ]
+        if include_exit:
+            requirements.append((
+                "exit", trade.exit_quote_time_ms, trade.exit_bid, trade.exit_bid_quantity,
+                trade.exit_ask, trade.exit_ask_quantity, trade.exit_time_ms,
+            ))
+        selected = []
+        reasons = []
+        for label, quote_time, bid, bid_qty, ask, ask_qty, fill_time in requirements:
+            if any(value is None for value in (quote_time, bid, bid_qty, ask, ask_qty, fill_time)):
+                reasons.append(f"{label.upper()}_QUOTE_FIELDS_INCOMPLETE")
+                continue
+            matches = []
+            for record in records:
+                payload = record.payload
+                if record.record_type == "market.stream_quote":
+                    if payload.get("symbol") != trade.symbol:
+                        continue
+                    event_times = (payload.get("event_time_ms"), payload.get("transaction_time_ms"))
+                    receive_time = payload.get("receive_time_ms", _record_time_ms(record))
+                    if receive_time > fill_time or quote_time not in event_times:
+                        continue
+                    candidate = (
+                        payload.get("bid_price"), payload.get("bid_quantity"),
+                        payload.get("ask_price"), payload.get("ask_quantity"),
+                    )
+                elif record.record_type == "market.snapshot":
+                    candidate = None
+                    receive_time = _record_time_ms(record)
+                    if receive_time > fill_time:
+                        continue
+                    for observation in payload.get("observations", []):
+                        if not isinstance(observation, Mapping) or observation.get("symbol") != trade.symbol:
+                            continue
+                        quote = observation.get("quote")
+                        if not isinstance(quote, Mapping) or quote.get("time_ms") != quote_time:
+                            continue
+                        candidate = (
+                            quote.get("bid_price"), quote.get("bid_quantity"),
+                            quote.get("ask_price"), quote.get("ask_quantity"),
+                        )
+                        break
+                    if candidate is None:
+                        continue
+                else:
+                    continue
+                try:
+                    matches_quote = (
+                        Decimal(candidate[0]) == bid
+                        and Decimal(candidate[1]) == bid_qty
+                        and Decimal(candidate[2]) == ask
+                        and Decimal(candidate[3]) == ask_qty
+                    )
+                except Exception:
+                    matches_quote = False
+                if matches_quote:
+                    matches.append((receive_time, record.record_id, record))
+            if not matches:
+                reasons.append(f"{label.upper()}_QUOTE_SOURCE_MISSING")
+                continue
+            matches.sort(key=lambda item: (item[0], item[1]))
+            selected.append(matches[0][2])
+        return selected, reasons
 
     def _linked_decision_sources(self, trade, decisions, snapshots, contexts):
         linked = []

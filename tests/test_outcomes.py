@@ -141,6 +141,26 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
             terminal_record.schema_version, terminal_record.occurred_at,
             payload, terminal_record.config_digest,
         )
+    if status == "closed":
+        exit_quote = quote(bid="101", ask="101.1", time_ms=NOW_MS + 59000)
+        store.append(RecordEnvelope(
+            "exit-snapshot", "market.snapshot", 1,
+            datetime.fromtimestamp((NOW_MS + 59000) / 1000, timezone.utc),
+            {
+                "snapshot_id": "exit-scan", "source_digest": "e" * 64,
+                "exchange_time_ms": NOW_MS + 59000, "eligible_symbols": ["BTCUSDT"],
+                "coverage": {"status": "COMPLETE"},
+                "observations": [{
+                    "symbol": "BTCUSDT", "status": "COMPLETE",
+                    "ticker": {"close_time_ms": NOW_MS + 58999, "last_price": "101", "quote_volume": "100000"},
+                    "quote": {
+                        "bid_price": str(exit_quote.bid_price), "bid_quantity": str(exit_quote.bid_quantity),
+                        "ask_price": str(exit_quote.ask_price), "ask_quantity": str(exit_quote.ask_quantity),
+                        "time_ms": exit_quote.time_ms,
+                    },
+                }],
+            }, CONFIG_DIGEST,
+        ))
     store.append(terminal_record)
     return closed
 
