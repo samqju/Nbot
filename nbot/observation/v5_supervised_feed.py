@@ -7,7 +7,6 @@ in-memory rejected-shadow engine; restart invalidation remains explicit.
 """
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 
 from .v5_binance_wss import BinanceUsdMReplayFeed, FeedGap
@@ -39,11 +38,9 @@ class V5SupervisedFeedManager:
         primary: V5VirtualTradeEngine,
         shadow: V5RejectedShadowReplay,
     ) -> None:
-        if (not isinstance(feed, BinanceUsdMReplayFeed)
-                or not isinstance(primary, V5VirtualTradeEngine)
-                or not isinstance(shadow, V5RejectedShadowReplay)):
+        if not isinstance(feed, BinanceUsdMReplayFeed):
             raise ValueError("V5_SUPERVISED_FEED_COMPONENT_INVALID")
-        if not primary.recovery_checked:
+        if not getattr(primary, "recovery_checked", False):
             raise RuntimeError("V5_PRIMARY_RECOVERY_CHECK_REQUIRED")
         required = set(primary.active_symbols) | set(shadow.active_symbols)
         subscribed = set(feed.symbols)
@@ -65,8 +62,6 @@ class V5SupervisedFeedManager:
             raise RuntimeError("V5_SUPERVISED_FEED_ACTIVE_SYMBOL_UNSUBSCRIBED")
 
     def consume(self, event: PairedTick | FeedGap) -> None:
-        if self._running is False:
-            raise RuntimeError("V5_SUPERVISED_FEED_NOT_RUNNING")
         self._assert_coverage()
         if isinstance(event, PairedTick):
             if event.symbol not in self.feed.symbols:
