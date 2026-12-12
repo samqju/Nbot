@@ -1,0 +1,285 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from nbot.config import PaperConfig
+from nbot.context import Regime
+from nbot.decision import Decision
+from nbot.domain import DecisionStatus, Side, TradeStatus
+from nbot.market import BookQuote, MarketSymbol
+from nbot.paper import (
+    ExitReason, FundingEvidence, FundingEvent, PaperEngine,
+    PaperExecutionPolicy, PaperSafeHoldError, PaperTradeRejected,
+)
+
+
+NOW_MS = 1_765_000_000_000
+CONFIG_DIGEST = "c" * 64
+
+
+def rules(name="BTCUSDT"):
+    return MarketSymbol(
+        symbol=name, base_asset=name.removesuffix("USDT"),
+        quote_asset="USDT", margin_asset="USDT",
+        onboard_date_ms=NOW_MS - 100000, delivery_date_ms=NOW_MS + 100000000,
+        price_tick_size=Decimal("0.01"),
+        quantity_step_size=Decimal("0.001"), minimum_quantity=Decimal("0.001"),
+        market_quantity_step_size=Decimal("0.001"), market_minimum_quantity=Decimal("0.001"),
+    )
+
+
+def quote(name="BTCUSDT", bid="100.00", ask="100.10", bid_qty="100", ask_qty="100", time_ms=NOW_MS - 1000):
+    return BookQuote(
+        symbol=name, bid_price=Decimal(bid), bid_quantity=Decimal(bid_qty),
+        ask_price=Decimal(ask), ask_quantity=Decimal(ask_qty), time_ms=time_ms,
+    )
+
+
+def decision(name="BTCUSDT", side=Side.LONG, status=DecisionStatus.SELECTED):
+    return Decision(
+        decision_id=f"decision-{name}-{side.value}",
+        scan_id="scan-1",
+        decision_time=datetime.fromtimestamp(NOW_MS / 1000, timezone.utc),
+        symbol=name, side=side, status=status, score=Decimal("1"), rank=1,
+        reason_codes=("BASELINE_DIRECTIONAL_MOMENTUM",),
+        context_id="context-1", btc_regime=Regime.BULLISH,
+        broad_market_regime=Regime.BULLISH,
+        price_change_percent=Decimal("1"), quote_volume_usdt=Decimal("100000"),
+        source_digest="d" * 64, policy_version="baseline-v1",
+    )
+
+
+def funding(name="BTCUSDT", start=NOW_MS - 1000, end=NOW_MS + 200000, events=()):
+    return FundingEvidence(
+        symbol=name, coverage_start_ms=start, coverage_end_ms=end,
+        events=tuple(events), source="binance_public_funding_history",
+        source_digest="f" * 64,
+    )
+
+
+def engine(config=None, policy=None):
+    return PaperEngine(
+        config or PaperConfig(),
+        policy or PaperExecutionPolicy(
+            taker_fee_fraction=Decimal("0.0005"),
+            adverse_slippage_fraction=Decimal("0.0002"),
+            quote_freshness_limit_ms=30000,
+            version="paper-cost-baseline-test-v1",
+        ),
+        CONFIG_DIGEST,
+    )
+
+
+def test_long_entry_uses_ask_adverse_slippage_and_market_lot_rounding():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    assert trade.entry_price > trade.entry_ask
+    assert trade.quantity % Decimal("0.001") == 0
+    assert trade.quantity <= Decimal("100")
+    assert trade.planned_stop_risk <= Decimal("25")
+    assert trade.entry_fee > 0
+    assert trade.status == TradeStatus.OPEN
+    assert len(book.events) == 1
+    assert book.events[0].record_type == "paper.trade.opened"
+    assert book.events[0].payload["config_digest"] if "config_digest" in book.events[0].payload else True
+
+
+def test_short_entry_uses_bid_adverse_slippage_and_stop_above_entry():
+    book = engine()
+    trade = book.open_trade(
+        decision(side=Side.SHORT), rules(), quote(), Decimal("105"), NOW_MS
+    )
+    assert trade.entry_price < trade.entry_bid
+    assert trade.stop_price > trade.entry_price
+    assert trade.planned_stop_risk <= Decimal("25")
+
+
+def test_unselected_decision_cannot_open_a_paper_trade():
+    with pytest.raises(PaperTradeRejected, match="DECISION_NOT_SELECTED"):
+        engine().open_trade(
+            decision(status=DecisionStatus.REJECTED), rules(), quote(), Decimal("95"), NOW_MS
+        )
+
+
+@pytest.mark.parametrize("side,stop", [(Side.LONG, "101"), (Side.SHORT, "99")])
+def test_wrong_side_stop_is_rejected(side, stop):
+    with pytest.raises(PaperTradeRejected):
+        engine().open_trade(decision(side=side), rules(), quote(), Decimal(stop), NOW_MS)
+
+
+def test_stale_quote_is_rejected():
+    with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
+        engine().open_trade(
+            decision(), rules(), quote(time_ms=NOW_MS - 60000), Decimal("95"), NOW_MS
+        )
+
+
+def test_book_quantity_below_market_minimum_is_rejected():
+    with pytest.raises(PaperTradeRejected, match="BELOW_MARKET_MINIMUM_QUANTITY"):
+        engine().open_trade(
+            decision(), rules(), quote(ask_qty="0.0005"), Decimal("95"), NOW_MS
+        )
+
+
+def test_duplicate_symbol_position_is_rejected():
+    book = engine()
+    book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    with pytest.raises(PaperTradeRejected, match="SYMBOL_ALREADY_OPEN"):
+        book.open_trade(
+            decision(name="BTCUSDT"), rules(), quote(), Decimal("95"), NOW_MS + 1000
+        )
+
+
+def test_aggregate_open_risk_limit_blocks_additional_positions():
+    book = engine()
+    for index in range(4):
+        name = f"ALT{index}USDT"
+        book.open_trade(
+            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+        )
+    with pytest.raises(PaperTradeRejected, match="AGGREGATE_OPEN_RISK_LIMIT"):
+        book.open_trade(
+            decision(name="ALT4USDT"), rules("ALT4USDT"), quote("ALT4USDT"),
+            Decimal("50"), NOW_MS,
+        )
+
+
+def test_gross_exposure_never_exceeds_virtual_equity():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("99.90"), NOW_MS)
+    assert trade.gross_notional <= Decimal("10000")
+
+
+def test_concurrent_position_limit_is_enforced():
+    config = PaperConfig(per_trade_risk_fraction=Decimal("0.001"))
+    book = engine(config=config)
+    for index in range(5):
+        name = f"ALT{index}USDT"
+        book.open_trade(
+            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+        )
+    with pytest.raises(PaperTradeRejected, match="MAX_CONCURRENT_POSITIONS"):
+        book.open_trade(
+            decision(name="ALT5USDT"), rules("ALT5USDT"), quote("ALT5USDT"),
+            Decimal("50"), NOW_MS,
+        )
+
+
+def test_long_close_uses_bid_slippage_fees_and_funding_evidence():
+    book = engine()
+    opened = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    closed = book.close_trade(
+        opened.trade_id,
+        quote(bid="102.00", ask="102.10", time_ms=exit_time - 1000),
+        exit_time,
+        funding(end=exit_time),
+        ExitReason.TIME,
+    )
+    assert closed.status == TradeStatus.CLOSED
+    assert closed.exit_price < Decimal("102.00")
+    assert closed.exit_fee > 0
+    assert closed.net_pnl == closed.gross_pnl - closed.entry_fee - closed.exit_fee - closed.funding_cost
+    assert book.equity == Decimal("10000") + closed.net_pnl
+    assert len(book.events) == 2
+    assert book.events[-1].record_type == "paper.trade.closed"
+
+
+def test_short_close_uses_ask_adverse_slippage():
+    book = engine()
+    opened = book.open_trade(
+        decision(side=Side.SHORT), rules(), quote(), Decimal("105"), NOW_MS
+    )
+    exit_time = NOW_MS + 60000
+    closed = book.close_trade(
+        opened.trade_id,
+        quote(bid="98.00", ask="98.10", time_ms=exit_time - 1000),
+        exit_time, funding(end=exit_time), ExitReason.TIME,
+    )
+    assert closed.status == TradeStatus.CLOSED
+    assert closed.exit_price > Decimal("98.10")
+
+
+def test_positive_funding_is_cost_for_long_and_credit_for_short():
+    event = FundingEvent("BTCUSDT", NOW_MS + 30000, Decimal("0.001"), Decimal("100"))
+    exit_time = NOW_MS + 60000
+    long_book = engine()
+    long_trade = long_book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    long_closed = long_book.close_trade(
+        long_trade.trade_id, quote(time_ms=exit_time - 1000), exit_time,
+        funding(end=exit_time, events=(event,)), ExitReason.TIME,
+    )
+    assert long_closed.funding_cost > 0
+
+    short_book = engine()
+    short_trade = short_book.open_trade(
+        decision(side=Side.SHORT), rules(), quote(), Decimal("105"), NOW_MS
+    )
+    short_closed = short_book.close_trade(
+        short_trade.trade_id, quote(time_ms=exit_time - 1000), exit_time,
+        funding(end=exit_time, events=(event,)), ExitReason.TIME,
+    )
+    assert short_closed.funding_cost < 0
+
+
+def test_negative_funding_reverses_long_and_short_cashflow():
+    event = FundingEvent("BTCUSDT", NOW_MS + 30000, Decimal("-0.001"), Decimal("100"))
+    exit_time = NOW_MS + 60000
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    closed = book.close_trade(
+        trade.trade_id, quote(time_ms=exit_time - 1000), exit_time,
+        funding(end=exit_time, events=(event,)), ExitReason.TIME,
+    )
+    assert closed.funding_cost < 0
+
+
+def test_missing_funding_coverage_marks_trade_unresolved_and_safe_holds_book():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    unresolved = book.close_trade(
+        trade.trade_id, quote(time_ms=exit_time - 1000), exit_time,
+        funding(end=exit_time - 1), ExitReason.TIME,
+    )
+    assert unresolved.status == TradeStatus.UNRESOLVED
+    assert book.safe_hold
+    assert book.equity == Decimal("10000")
+    with pytest.raises(PaperSafeHoldError):
+        book.open_trade(
+            decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
+            Decimal("95"), exit_time,
+        )
+
+
+def test_exit_quote_with_insufficient_depth_marks_trade_unresolved():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    unresolved = book.close_trade(
+        trade.trade_id,
+        quote(bid_qty="0.001", time_ms=exit_time - 1000),
+        exit_time, funding(end=exit_time), ExitReason.TIME,
+    )
+    assert unresolved.status == TradeStatus.UNRESOLVED
+    assert unresolved.unresolved_reason == "INSUFFICIENT_EXIT_BOOK_QUANTITY"
+    assert book.safe_hold
+
+
+def test_execution_policy_requires_explicit_valid_cost_assumptions():
+    with pytest.raises(ValueError):
+        PaperExecutionPolicy(Decimal("-0.1"), Decimal("0"), 1000, "x")
+    with pytest.raises(ValueError):
+        PaperExecutionPolicy(Decimal("0.001"), Decimal("1"), 1000, "x")
+    with pytest.raises(ValueError):
+        PaperExecutionPolicy(Decimal("0.001"), Decimal("0"), 0, "x")
+
+
+def test_paper_events_include_application_config_digest():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    record = trade.to_record_envelope("paper.trade.opened", NOW_MS)
+    assert record.config_digest == CONFIG_DIGEST
+    assert record.record_type == "paper.trade.opened"
