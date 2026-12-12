@@ -1,10 +1,11 @@
 """V6 application orchestration: capture, classify, decide, persist, then publish."""
 
 from dataclasses import dataclass
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from .clock import as_utc
+from .clock import as_utc, utc_now
 from .config import AppConfig
 from .context import ContextPolicy, MarketContext, classify_market_context
 from .decision import Decision, DecisionCycleResult, build_decision_cycle
@@ -12,8 +13,9 @@ from .domain import RecordEnvelope
 from .evidence import EvidenceStore
 from .identity import stable_id
 from .market import (
-    BinanceFundingAdapter, BinancePublicMarketAdapter, BookQuote, MarketDataError,
-    MarketSnapshot, MarketStreamBook, MarketStreamState, UrllibJsonTransport,
+    BinanceBookTickerStreamClient, BinanceFundingAdapter, BinancePublicMarketAdapter,
+    BookQuote, MarketDataError, MarketSnapshot, MarketStreamBook,
+    MarketStreamState, UrllibJsonTransport,
 )
 from .paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
@@ -248,6 +250,44 @@ class V6Application:
 
     def market_stream_quote(self, symbol: str, now_ms: int) -> BookQuote | None:
         return self.market_stream.quote_for(symbol, now_ms)
+
+    async def run_market_stream(
+        self,
+        cycle: ObservationCycle,
+        stop_event: asyncio.Event,
+        client: BinanceBookTickerStreamClient | None = None,
+        max_reconnects: int | None = None,
+        now_ms_fn=None,
+    ) -> None:
+        """Run shortlist bookTicker streams; every reconnect first captures and reconciles a REST snapshot."""
+        symbols = [item.symbol for item in cycle.decisions.shortlist]
+        if not symbols:
+            raise MarketDataError("cannot start a market stream with an empty shortlist")
+        self.market_stream.set_active_symbols(symbols)
+        stream_client = client or BinanceBookTickerStreamClient()
+
+        def current_time_ms() -> int:
+            if now_ms_fn is not None:
+                return now_ms_fn()
+            return int(utc_now().timestamp() * 1000)
+
+        def on_disconnect(_error) -> None:
+            self.mark_market_stream_disconnected()
+
+        async def on_reconnect() -> bool:
+            snapshot = self.market_adapter.capture_snapshot()
+            self.evidence_store.append(self._snapshot_record(snapshot))
+            if snapshot.exchange_time_ms is None:
+                return False
+            return self.market_stream.reconcile(snapshot, snapshot.exchange_time_ms)
+
+        def on_event(payload):
+            return self.ingest_market_stream_event(payload, current_time_ms())
+
+        await stream_client.run(
+            symbols, on_event, on_reconnect, on_disconnect, stop_event,
+            max_reconnects=max_reconnects,
+        )
 
     def paper_engine(self, policy: PaperExecutionPolicy) -> PaperEngine:
         """Return the app-owned paper book, restoring it from evidence on first use."""
