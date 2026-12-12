@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
+import hashlib
 from enum import StrEnum
 
 from .config import PaperConfig
@@ -40,6 +41,14 @@ class PaperExecutionPolicy:
     adverse_slippage_fraction: Decimal
     quote_freshness_limit_ms: int
     version: str
+
+    @property
+    def digest(self) -> str:
+        value = "|".join((
+            self.version, str(self.taker_fee_fraction),
+            str(self.adverse_slippage_fraction), str(self.quote_freshness_limit_ms),
+        ))
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
     def __post_init__(self) -> None:
         for name in ("taker_fee_fraction", "adverse_slippage_fraction"):
@@ -105,15 +114,25 @@ class FundingEvidence:
 class PaperTrade:
     trade_id: str
     decision_id: str
+    scan_id: str
+    context_id: str
+    decision_source_digest: str
     symbol: str
     side: Side
     status: TradeStatus
     quantity: Decimal
     entry_bid: Decimal
     entry_ask: Decimal
+    entry_bid_quantity: Decimal
+    entry_ask_quantity: Decimal
     entry_price: Decimal
     stop_price: Decimal
     price_tick_size: Decimal
+    market_quantity_step_size: Decimal
+    market_minimum_quantity: Decimal
+    taker_fee_fraction: Decimal
+    adverse_slippage_fraction: Decimal
+    execution_policy_digest: str
     gross_notional: Decimal
     planned_stop_risk: Decimal
     entry_fee: Decimal
@@ -124,11 +143,16 @@ class PaperTrade:
     exit_price: Decimal | None = None
     exit_time_ms: int | None = None
     exit_quote_time_ms: int | None = None
+    exit_bid: Decimal | None = None
+    exit_ask: Decimal | None = None
+    exit_bid_quantity: Decimal | None = None
+    exit_ask_quantity: Decimal | None = None
     exit_fee: Decimal | None = None
     gross_pnl: Decimal | None = None
     funding_cost: Decimal | None = None
     net_pnl: Decimal | None = None
     exit_reason: ExitReason | None = None
+    funding_source: str | None = None
     funding_source_digest: str | None = None
     unresolved_reason: str | None = None
 
@@ -142,15 +166,25 @@ class PaperTrade:
         payload = {
             "trade_id": self.trade_id,
             "decision_id": self.decision_id,
+            "scan_id": self.scan_id,
+            "context_id": self.context_id,
+            "decision_source_digest": self.decision_source_digest,
             "symbol": self.symbol,
             "side": self.side.value,
             "status": self.status.value,
             "quantity": str(self.quantity),
             "entry_bid": str(self.entry_bid),
             "entry_ask": str(self.entry_ask),
+            "entry_bid_quantity": str(self.entry_bid_quantity),
+            "entry_ask_quantity": str(self.entry_ask_quantity),
             "entry_price": str(self.entry_price),
             "stop_price": str(self.stop_price),
             "price_tick_size": str(self.price_tick_size),
+            "market_quantity_step_size": str(self.market_quantity_step_size),
+            "market_minimum_quantity": str(self.market_minimum_quantity),
+            "taker_fee_fraction": str(self.taker_fee_fraction),
+            "adverse_slippage_fraction": str(self.adverse_slippage_fraction),
+            "execution_policy_digest": self.execution_policy_digest,
             "gross_notional": str(self.gross_notional),
             "planned_stop_risk": str(self.planned_stop_risk),
             "entry_fee": str(self.entry_fee),
@@ -159,11 +193,16 @@ class PaperTrade:
             "exit_price": str(self.exit_price) if self.exit_price is not None else None,
             "exit_time_ms": self.exit_time_ms,
             "exit_quote_time_ms": self.exit_quote_time_ms,
+            "exit_bid": str(self.exit_bid) if self.exit_bid is not None else None,
+            "exit_ask": str(self.exit_ask) if self.exit_ask is not None else None,
+            "exit_bid_quantity": str(self.exit_bid_quantity) if self.exit_bid_quantity is not None else None,
+            "exit_ask_quantity": str(self.exit_ask_quantity) if self.exit_ask_quantity is not None else None,
             "exit_fee": str(self.exit_fee) if self.exit_fee is not None else None,
             "gross_pnl": str(self.gross_pnl) if self.gross_pnl is not None else None,
             "funding_cost": str(self.funding_cost) if self.funding_cost is not None else None,
             "net_pnl": str(self.net_pnl) if self.net_pnl is not None else None,
             "exit_reason": self.exit_reason.value if self.exit_reason else None,
+            "funding_source": self.funding_source,
             "funding_source_digest": self.funding_source_digest,
             "unresolved_reason": self.unresolved_reason,
             "execution_policy_version": self.policy_version,
@@ -282,6 +321,17 @@ class PaperEngine:
             raise PaperTradeRejected("DECISION_NOT_SELECTED")
         if decision.symbol != market_symbol.symbol or quote.symbol != decision.symbol:
             raise PaperTradeRejected("TRADE_SYMBOL_MISMATCH")
+        if market_symbol.quote_asset != "USDT" or market_symbol.margin_asset != "USDT":
+            raise PaperTradeRejected("INELIGIBLE_CONTRACT_ASSET")
+        if decision.exchange_time_ms is None:
+            raise PaperTradeRejected("DECISION_EXCHANGE_TIME_MISSING")
+        if (
+            quote.time_ms > decision.exchange_time_ms + 1000
+            or decision.exchange_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms
+            or reference_time_ms < decision.exchange_time_ms
+            or reference_time_ms - decision.exchange_time_ms > self._policy.quote_freshness_limit_ms
+        ):
+            raise PaperTradeRejected("QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT")
         if any(item.symbol == decision.symbol for item in self.open_trades):
             raise PaperTradeRejected("SYMBOL_ALREADY_OPEN")
         if len(self.open_trades) >= self._config.max_concurrent_positions:
@@ -362,15 +412,25 @@ class PaperEngine:
         trade = PaperTrade(
             trade_id=trade_id,
             decision_id=decision.decision_id,
+            scan_id=decision.scan_id,
+            context_id=decision.context_id,
+            decision_source_digest=decision.source_digest,
             symbol=decision.symbol,
             side=decision.side,
             status=TradeStatus.OPEN,
             quantity=quantity,
             entry_bid=quote.bid_price,
             entry_ask=quote.ask_price,
+            entry_bid_quantity=quote.bid_quantity,
+            entry_ask_quantity=quote.ask_quantity,
             entry_price=entry_price,
             stop_price=stop_price,
             price_tick_size=tick,
+            market_quantity_step_size=step,
+            market_minimum_quantity=minimum_quantity,
+            taker_fee_fraction=fee_rate,
+            adverse_slippage_fraction=slippage,
+            execution_policy_digest=self._policy.digest,
             gross_notional=gross_notional,
             planned_stop_risk=planned_stop_risk,
             entry_fee=entry_fee,
@@ -408,6 +468,10 @@ class PaperEngine:
             return self._mark_unresolved(trade, exit_time_ms, exc.reason_code)
         if quote.time_ms <= trade.entry_quote_time_ms:
             return self._mark_unresolved(trade, exit_time_ms, "EXIT_QUOTE_NOT_NEWER_THAN_ENTRY")
+        if not isinstance(funding, FundingEvidence):
+            return self._mark_unresolved(trade, exit_time_ms, "FUNDING_EVIDENCE_UNAVAILABLE")
+        if not isinstance(exit_reason, ExitReason):
+            raise PaperTradeRejected("INVALID_EXIT_REASON")
         available_exit_quantity = quote.bid_quantity if trade.side == Side.LONG else quote.ask_quantity
         if available_exit_quantity < trade.quantity:
             return self._mark_unresolved(trade, exit_time_ms, "INSUFFICIENT_EXIT_BOOK_QUANTITY")
@@ -447,11 +511,16 @@ class PaperEngine:
             exit_price=exit_price,
             exit_time_ms=exit_time_ms,
             exit_quote_time_ms=quote.time_ms,
+            exit_bid=quote.bid_price,
+            exit_ask=quote.ask_price,
+            exit_bid_quantity=quote.bid_quantity,
+            exit_ask_quantity=quote.ask_quantity,
             exit_fee=exit_fee,
             gross_pnl=gross_pnl,
             funding_cost=funding_cost,
             net_pnl=net_pnl,
             exit_reason=exit_reason,
+            funding_source=funding.source,
             funding_source_digest=funding.source_digest,
         )
         self._trades[trade_id] = closed
