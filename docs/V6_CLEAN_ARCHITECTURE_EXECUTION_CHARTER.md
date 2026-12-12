@@ -47,7 +47,7 @@ Use one cohesive application with clear internal boundaries. Do not create separ
 | Probation | Paper-probation controller | Prospective performance and risk evidence |
 | Authority and health | Governance controller | Explicit approvals, expiry, monitoring, suspension, and rollback |
 
-A responsibility has one canonical owner. Avoid duplicate scanners, feeds, schedulers, ledgers, exporters, registries, or governance state. A module is not justified merely because it is easy to add.
+A responsibility has one canonical owner. Avoid duplicate scanners, feeds, schedulers, ledgers, exporters, registries, or governance state.
 
 ## 4. Non-negotiable correctness and safety rules
 
@@ -70,128 +70,65 @@ A responsibility has one canonical owner. Avoid duplicate scanners, feeds, sched
 ### Milestone 0 — Freeze the design and scope
 
 **Work**
-- Define the package boundaries, canonical data contracts, one evidence-store design, configuration model, runtime entry point, and test strategy.
-- Map each required behaviour to one owning component.
-- Decide the smallest viable end-to-end research cycle.
-- List explicit non-goals so optional ideas do not enter implementation by drift.
+- Define package boundaries, canonical record contracts, configuration, status vocabulary, ownership, and integration test plan.
+- Define public-data permissions and confirm no order authority exists in the research runtime.
+- Freeze the risk and paper-execution assumptions before collecting labels.
+- Establish the progress ledger and change-control process.
 
-**Complete when**
-- Every required behaviour has one owner and a testable contract.
-- Storage and runtime boundaries are documented.
-- No duplicate owner or speculative feature remains in the proposed design.
-- The first integration-test scenario is specified.
+**Exit gate**
+- The governing plan, build playbook, and architecture decisions agree.
+- No unresolved ambiguity remains about the first vertical slice.
+- Every first-slice responsibility has one owner and a testable contract.
+- No runtime feature work begins until this gate is reviewed.
 
-### Milestone 1 — Complete observation-to-paper vertical slice
+### Milestone 1 — Observation-to-paper vertical slice
 
-**Work**
-- Capture a complete eligible-universe snapshot and record coverage.
-- Evaluate both directions and persist all decisions and context.
-- Rank and select no more than 20 unique symbols.
-- Start one supervised read-only market feed after recovery and subscription checks.
-- Simulate qualified virtual trades with conservative risk and execution assumptions.
-- Record costs, funding, exits, gaps, and unscorable reasons.
-- Produce one cycle summary with coverage, decisions, trades, outcomes, and exclusions.
+Build the smallest complete path from public market observation through two-sided decisions and conservative paper execution. Include coverage, evidence, recovery, and regression tests.
 
-**Complete when**
-- A single invocation through the actual V6 runtime entry point completes a synthetic end-to-end cycle.
-- Integration tests cover observation, screening, persistence, feed events, paper trade, outcome, and summary.
-- Restart behaviour is tested: deterministic recovery or explicit fail-closed invalidation.
-- No exchange order endpoint is called.
-- Full regression passes on the exact commit.
+### Milestone 2 — Evidence-to-dataset
 
-### Milestone 2 — Verified evidence-to-dataset pipeline
+Build mature outcome verification, point-in-time features, exclusion audit, immutable dataset manifests, and deterministic rebuilds.
 
-**Work**
-- Build point-in-time features from the canonical evidence store.
-- Verify exact decision, market context, virtual-trade, fee, slippage, funding, accounting, and maturity lineage.
-- Preserve rejected and unscorable population counts and exclusion reasons.
-- Produce deterministic content-addressed datasets and audit summaries.
+### Milestone 3 — Candidate generation and evaluation
 
-**Complete when**
-- A reproducible dataset is built from persisted fixtures.
-- Tests prove no future-data leakage, correct costs/funding, exact lineage, and complete population accounting.
-- No gross-only or immature outcome becomes a training label.
-- Full regression passes on the exact commit.
-
-### Milestone 3 — Candidate generation and independent evaluation
-
-**Work**
-- Train candidate models only from approved Milestone 2 datasets.
-- Separate train, validation, and test chronologically and purge overlapping outcome horizons.
-- Compare with a simple fixed baseline.
-- Report net after-cost return, drawdown, worst/tail outcomes, sample size, coverage, regime/side performance, stability, and uncertainty.
-- Store immutable model and evaluation provenance.
-
-**Complete when**
-- A reproducible candidate can be trained and independently evaluated on a distinct later dataset.
-- Adversarial tests cover leakage, duplicate data, lineage mismatch, and invalid chronology.
-- Evaluation produces explicit pass/fail reasons.
-- Passing offline evaluation does not start probation or grant authority.
-- Full regression passes on the exact commit.
+Add a transparent baseline and reproducible candidate models. Evaluate chronologically on unseen data with purge gaps, cost stress, uncertainty, and clear PASS/FAIL/WAIT outcomes.
 
 ### Milestone 4 — Forward paper probation
 
-**Work**
-- Start probation only for a candidate with a valid independent evaluation pass.
-- Run prospectively through the same paper-trading and evidence pipeline.
-- Enforce minimum duration, sample size, data quality, cost coverage, drawdown, concentration, and operational limits.
-- Implement expiry, failure, suspension, and safe recovery.
+Run frozen candidates prospectively under fixed paper rules, separate books, minimum duration/sample/coverage, and risk gates.
 
-**Complete when**
-- Integration tests cover successful probation and failure paths.
-- Evidence is prospective and independently auditable.
-- A probation pass does not authorise live trading.
-- Full regression passes on the exact commit.
+### Milestone 5 — Future live-authority design
 
-### Milestone 5 — Human-controlled live authorisation design
+Only after all research stages pass, design explicit human authorization, expiry, monitoring, suspension, emergency handling, and separately approved replacement. This milestone does not authorize real trading.
 
-**Work**
-- Define the exact approval record for model identity, model digest, risk policy, market scope, limits, and expiry.
-- Define health monitoring, alerts, restrictions, suspension, rollback, and emergency halt.
-- Define replacement qualification: full independent evaluation, forward probation, and separate approval.
+## 6. Scope-control rules
 
-**Complete when**
-- Governance and fail-safe behaviour are tested without enabling real orders.
-- The user has reviewed and explicitly approved a separate live deployment proposal.
-- No live activation occurs as part of ordinary development.
+- One application first; no distributed architecture without measured need.
+- One canonical evidence store.
+- No duplicate responsibility or parallel source of truth.
+- No strategy or indicator is accepted because it exists or has a successful historical backtest.
+- No model is accepted without independent unseen evaluation and forward paper probation.
+- No live order capability in research milestones.
+- Every change must map to a requirement, milestone, acceptance test, and owner.
+- Remove unused code only after dependency and runtime references are checked.
+- Never weaken tests to make a milestone appear complete.
 
-## 6. Strict change-control rules — prevent unnecessary features
+## 7. Progress reporting
 
-Before any implementation change, write down:
-1. Which numbered requirement or milestone needs it?
-2. What observable failure or missing behaviour exists today?
-3. Why can the current owning component not be fixed or extended simply?
-4. Which single component owns and calls the change?
-5. Which integration test will prove it works end to end?
-6. What complexity or existing code does it remove or consolidate?
+Every work session ends with:
+- Current milestone and exit criteria.
+- Completed work and commit.
+- Tests actually executed and exact results.
+- Remaining blockers and risks.
+- One next task.
 
-If there is no clear answer, do not make the change.
-
-Additional rules:
-- No new strategy family, indicator, dashboard, service, database, queue, framework, or standalone module unless a milestone requirement proves it necessary.
-- No speculative optimisation before the end-to-end baseline works.
-- No broad refactor during a milestone unless it is required to complete that milestone safely.
-- Prefer deleting unnecessary code over adding another layer, but only after proving it is unused and safe to remove.
-- Do not repeat unchanged tests without a reason. Run targeted tests for each change and the full regression suite at milestone boundaries.
-- Do not weaken, skip, or delete valid tests to make a build pass.
-- A file, class, unit test, or document is not a completed feature. The behaviour must be connected to the runtime and integration-tested.
-
-## 7. Required progress report
-
-At every milestone report only:
-- **Completed:** observable end-to-end behaviour.
-- **Evidence:** exact commit, integration-test result, full regression count and result.
-- **Not complete:** concrete remaining acceptance criteria.
-- **Next:** one immediate task tied to the next milestone.
-
-Never claim a gate is complete based only on documentation, isolated unit tests, or an earlier commit's CI result.
+The next session begins by checking the actual branch state and reading this plan and the build playbook. Do not restart the roadmap from memory.
 
 ## 8. Decision log
 
-| Date | Decision | Reason |
-|---|---|---|
-| 2026-12-12 | V6 is governed by this single vision and milestone plan. | Prevent scope drift and unnecessary feature accumulation. |
-| 2026-12-12 | Build one cohesive research system with one owner per responsibility. | Reduce duplication and make the complete lifecycle understandable and testable. |
-| 2026-12-12 | Research and paper milestones precede any live-authority design or activation. | Require objective evidence and explicit human control. |
-
-**Execution rule:** Every change must move a stated milestone toward an observable end-to-end result. If it does not, do not build it.
+- V6 is built as a clean, minimal application, not a wholesale copy of an existing branch.
+- Existing code is reference material only until its implementation, tests, dependencies, and limitations are reviewed.
+- Research and paper milestones have no exchange order authority.
+- Evidence quality and reproducibility take priority over model complexity or trade frequency.
+- The maximum shortlist is twenty unique symbols; fewer is always acceptable.
+- Profitability is unproven until independent prospective evidence supports it.

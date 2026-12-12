@@ -1,0 +1,84 @@
+# NBOT V6 — Architecture Decisions and Build Guardrails
+
+**Status:** Binding decisions for implementation  
+**Scope:** Clean V6 working tree only
+
+## Decision 1 — Build from a clean, minimal foundation
+
+Create the runtime as a new, cohesive application. Do not copy an entire existing project tree, preserve obsolete command surfaces, or import unrelated deployment and operational files. Reuse an algorithm only after its behavior, tests, dependencies, and limitations have been inspected and its contract has been rewritten for this application.
+
+## Decision 2 — One application, explicit internal boundaries
+
+Start with one Python application and one canonical SQLite evidence store. Use internal modules with explicit data contracts. Keep market transport, decisions, evidence persistence, paper execution, dataset construction, model research, and governance as separate responsibilities inside the application. Split processes or databases only after a measured operational need.
+
+## Decision 3 — Public observation has no trading authority
+
+The observation layer accepts no exchange credentials and exposes no signed account or order endpoints. Its network allowlist contains only required public market-data endpoints. The research runtime has no live order client.
+
+## Decision 4 — Coverage truth before intelligence
+
+A scan cannot be called complete unless the eligible universe is known and the required data is valid for every included symbol. Every excluded or unavailable symbol has a reason. The selected shortlist is not a proxy for market coverage. Data-quality failure blocks scoring or marks the affected symbol unscorable.
+
+## Decision 5 — Evidence is the central product
+
+The canonical store is append-only for source observations, decisions, paper lifecycle events, and matured outcomes. Corrections are new linked records, not silent rewrites. Stable IDs, schema versions, source digests, and deterministic replay are required. Operational state must be reconstructable from verified records or held safely.
+
+## Decision 6 — Keep actual and hypothetical populations separate
+
+A paper trade is created only when the paper engine accepts a selected decision and records its simulated entry. Rejected opportunities may be studied counterfactually, but their hypothetical outcomes never enter the actual paper account, actual trade count, or actual realized PnL.
+
+## Decision 7 — Execution realism is a prerequisite for learning
+
+Do not train from mid-price-only fills. Use executable bid/ask sides, explicit fees and adverse slippage, and funding events when applicable. A missing quote, unresolved gap, ambiguous path, or incomplete cost is unscorable. Any bar-based approximation must be labeled as such and cannot be represented as exchange-native execution proof.
+
+## Decision 8 — Simple baseline before machine learning
+
+First prove the data and accounting path with deterministic rules and a transparent baseline. Add machine learning only after the dataset contract, maturity, purging, and repeatability tests pass. Complexity must earn its place through a measured improvement on unseen data.
+
+## Decision 9 — No self-approval
+
+Training, model registration, offline evaluation, and paper probation cannot authorize one another. Each stage emits evidence and a review result. Human approval is required for any future authority change. A replacement candidate repeats all gates and requires a new approval.
+
+## Decision 10 — No automatic scope expansion
+
+The maximum active shortlist is twenty unique symbols. It is acceptable to select fewer. No strategy quota, trade quota, model-generation quota, or schedule quota may force low-quality activity.
+
+## Decision 11 — Recovery and failure are designed up front
+
+All state transitions are atomic and replayable. Duplicate events are idempotent. Conflicting immutable records, broken hash chains, missing sequence ranges, or uncertain open-position state trigger a safe hold. Never silently reset or overwrite the evidence store to recover.
+
+## Decision 12 — Tests prove behavior, not profitability
+
+Unit and integration tests prove contracts, determinism, accounting, recovery, and authority boundaries. Historical backtests and paper runs provide empirical evidence, not guarantees. A passing CI workflow is not evidence of positive trading expectancy.
+
+## Initial implementation order
+
+1. Freeze configuration, typed records, ID/time conventions, and error/status vocabulary.
+2. Build the canonical store and verify append-only, atomic, replay, and corruption-hold behavior.
+3. Build the public market adapter and full-universe completeness report.
+4. Build the deterministic two-sided decision cycle and shortlist.
+5. Build the conservative paper engine and accounting.
+6. Connect the full vertical slice and its failure/restart tests.
+7. Only then build mature outcome and dataset construction.
+8. Only then add baseline and candidate model research.
+9. Only after independent offline acceptance add forward paper probation.
+10. Consider future live-authority design only after the preceding stages are complete.
+
+## Required status vocabulary
+
+Use explicit machine-readable statuses rather than ambiguous booleans:
+
+- Data: COMPLETE, PARTIAL, STALE, GAP, INVALID, UNAVAILABLE
+- Decision: SELECTED, REJECTED, UNSCORABLE
+- Trade path: OPEN, CLOSED, UNRESOLVED, INVALID
+- Outcome: IMMATURE, MATURE, EXCLUDED
+- Evaluation: PASS, FAIL, WAIT
+- Authority: NONE, REVIEW_REQUIRED, APPROVED, EXPIRED, REVOKED, SUSPENDED
+
+## Anti-distraction rule
+
+No task may be started solely because it is interesting, easy, or already exists in a branch. It must map to a stated requirement, a current milestone, an acceptance test, and a clear owner. If it does not, defer it.
+
+## Session handoff rule
+
+The final update of every session must name the current milestone, last verified commit, tests actually executed, blockers, and exactly one next action. At the start of the next session, verify the branch and commit before doing anything else.
