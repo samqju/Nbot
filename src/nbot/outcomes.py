@@ -356,6 +356,7 @@ class OutcomeProjector:
         if any(value is None for value in (
             trade.exit_price, trade.exit_time_ms, trade.exit_fee, trade.gross_pnl,
             trade.funding_cost, trade.net_pnl, trade.exit_bid, trade.exit_ask,
+            trade.exit_bid_quantity, trade.exit_ask_quantity,
         )):
             return "CLOSED_TRADE_ACCOUNTING_INCOMPLETE"
         payload = funding_record.payload
@@ -368,6 +369,9 @@ class OutcomeProjector:
             trade.exit_time_ms <= trade.entry_time_ms
             or trade.entry_quote_time_ms > trade.entry_time_ms
             or trade.exit_quote_time_ms > trade.exit_time_ms
+            or trade.quantity <= 0 or trade.entry_price <= 0 or trade.exit_price <= 0
+            or trade.stop_price <= 0 or trade.taker_fee_fraction < 0
+            or trade.adverse_slippage_fraction < 0
             or trade.entry_bid <= 0 or trade.entry_ask <= trade.entry_bid
             or trade.exit_bid <= 0 or trade.exit_ask <= trade.exit_bid
             or trade.entry_bid_quantity < trade.quantity
