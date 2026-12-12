@@ -246,7 +246,33 @@ class V6Application:
         self.market_stream.mark_disconnected()
 
     def ingest_market_stream_event(self, payload: object, now_ms: int) -> MarketStreamState:
-        return self.market_stream.ingest_payload(payload, now_ms)
+        event = MarketStreamBook.parse_payload(payload)
+        record = RecordEnvelope(
+            record_id=stable_id(
+                "v6-evidence", "market.stream_event", event.symbol,
+                str(event.update_id), str(event.event_time_ms),
+            ),
+            record_type="market.stream_event",
+            schema_version=1,
+            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=event.event_time_ms),
+            payload={
+                "symbol": event.symbol,
+                "update_id": event.update_id,
+                "event_time_ms": event.event_time_ms,
+                "transaction_time_ms": event.transaction_time_ms,
+                "bid_price": str(event.bid_price),
+                "bid_quantity": str(event.bid_quantity),
+                "ask_price": str(event.ask_price),
+                "ask_quantity": str(event.ask_quantity),
+            },
+            config_digest=self.config_digest,
+        )
+        try:
+            self.evidence_store.append(record)
+            return self.market_stream.ingest(event, now_ms)
+        except Exception:
+            self.market_stream.mark_disconnected()
+            raise
 
     def market_stream_quote(self, symbol: str, now_ms: int) -> BookQuote | None:
         return self.market_stream.quote_for(symbol, now_ms)
