@@ -5,7 +5,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from .clock import as_utc, utc_now
+from .clock import as_utc
 from .config import AppConfig
 from .context import ContextPolicy, MarketContext, classify_market_context
 from .decision import Decision, DecisionCycleResult, build_decision_cycle
@@ -269,7 +269,7 @@ class V6Application:
         def current_time_ms() -> int:
             if now_ms_fn is not None:
                 return now_ms_fn()
-            return int(utc_now().timestamp() * 1000)
+            return self.market_adapter.current_time_ms()
 
         def on_disconnect(_error) -> None:
             self.mark_market_stream_disconnected()
@@ -279,7 +279,7 @@ class V6Application:
             self.evidence_store.append(self._snapshot_record(snapshot))
             if snapshot.exchange_time_ms is None:
                 return False
-            return self.market_stream.reconcile(snapshot, snapshot.exchange_time_ms)
+            return self.market_stream.reconcile(snapshot, current_time_ms())
 
         def on_event(payload):
             return self.ingest_market_stream_event(payload, current_time_ms())
