@@ -336,6 +336,10 @@ class PaperEngine:
     def safe_hold(self) -> bool:
         return self._safe_hold
 
+    def enter_safe_hold(self) -> None:
+        """Block new paper risk when the evidence or recovery boundary is uncertain."""
+        self._safe_hold = True
+
     @property
     def trades(self) -> tuple[PaperTrade, ...]:
         return tuple(self._trades.values())
