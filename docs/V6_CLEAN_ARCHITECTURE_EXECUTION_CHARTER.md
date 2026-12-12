@@ -1,153 +1,197 @@
-# NBOT V6 — Clean Architecture Execution Charter
+# NBOT V6 — Vision and Milestone Execution Plan
 
-**Status:** Active execution plan  
-**Version:** V6 (new, independent architecture)  
+**Status:** Governing V6 product and delivery document  
 **Repository:** `samqju/Nbot`  
 **Working branch:** `work/v6-clean-architecture`  
-**Base:** `main` at `d497e961e2891c43669d64f2a16d210011d703a4`  
-**Purpose:** Build the Nbot described in the user's vision as one coherent system. V6 is not a continuation, compatibility layer, or upgrade path for V3/V4/V5.
+**Purpose:** Define exactly what Nbot must become, what must be built, and when work is complete. This document is the scope authority for implementation.
 
-## 1. Governing decision
+## 1. Product vision
 
-V6 starts from `main` and carries forward **no V3, V4, or V5 runtime architecture by default**. Older implementations are reference material only. A component may be selectively re-used only after its code, dependencies, correctness, fit to the V6 design, and tests have been reviewed and the reuse is simpler and safer than a clean implementation.
+Build an autonomous research and paper-trading system for Binance USDⓈ-M USDT-margined futures. It observes the eligible market, evaluates opportunities independently on both sides, learns from complete and trustworthy evidence, and develops candidate models through objective testing.
 
-There is no requirement to preserve old interfaces, schemas, databases, service layouts, file names, model formats, or operational behaviour. Do not add adapters or compatibility shims merely to keep old versions working.
+The system must first demonstrate that it can consistently collect reliable evidence, make explainable decisions, simulate trades with realistic costs, and evaluate models without data leakage. Real trading is a separate future capability and remains disabled unless explicitly authorised by the user.
 
-The old V3/V4/V5 branches and deployed systems are not modified by this charter. This V6 branch is independent. No merge, deployment, production-data change, or live trading activation without separate explicit approval.
+The system is not intended to be a collection of indicators, strategies, dashboards, or disconnected experimental modules. Every component must serve a defined stage of this lifecycle.
 
-## 2. Product vision and non-negotiable behaviour
+## 2. Required end state
 
-V6 must:
+Nbot is complete only when the following lifecycle works as one connected system:
 
-1. Observe the eligible Binance USD-M USDT futures universe, with explicit completeness and data-quality reporting.
-2. Evaluate both LONG and SHORT possibilities using price structure, market structure, chart patterns, liquidity, volatility, BTC context, and broad market regime.
-3. Select up to 20 **unique symbols** with the strongest evidence. Twenty is a hard maximum, never a quota. No duplicate pair may consume multiple slots.
-4. Preserve the full decision context for selected and rejected opportunities, including why each was selected, rejected, or unscorable.
-5. Conduct research through virtual/paper trades only. Record decision, entry, exit, stop, sizing, costs, funding, market conditions, and outcomes with verifiable timestamps and lineage.
-6. Build datasets only from point-in-time, mature, verified evidence. Rejected/non-entered opportunities remain visible in population accounting and are never silently labelled as losses.
-7. Generate candidate models, evaluate them independently on later unseen chronological data, and compare them with a simple baseline.
-8. Require a separate forward paper probation after offline evaluation.
-9. Keep live trading disabled by default. No model can obtain live authority automatically.
-10. Require explicit human approval for the exact model version and risk policy before any future live activation.
-11. Monitor an authorised model continuously. On deterioration or risk breach, alert and restrict/suspend it safely. A replacement must pass the same evaluation and paper probation and receive its own explicit human approval. Never auto-promote.
+1. **Observe the market:** Capture the eligible futures universe and required market data. Record timestamps, source, completeness, and quality. An incomplete scan must be visibly incomplete.
+2. **Understand market context:** Classify BTC conditions and the broader market regime (bullish, bearish, sideways, or neutral where appropriate). Calculate only the contextual measures needed by the decision process.
+3. **Find opportunities:** Evaluate LONG and SHORT independently using price structure, market structure, chart patterns, liquidity, volatility, and relevant context. Rank by evidence quality.
+4. **Select a bounded shortlist:** Select up to 20 unique symbols. Twenty is a hard maximum, not a target or quota. Never duplicate a symbol to fill the shortlist.
+5. **Explain every decision:** Persist selected, rejected, and unscorable opportunities, with the evidence and reasons available at decision time. Do not silently discard rejected candidates.
+6. **Paper trade:** Simulate qualified opportunities without sending exchange orders. Model bid/ask execution, fees, slippage, funding, risk sizing, stops, exits, and operational failures conservatively.
+7. **Preserve trustworthy outcomes:** Store trade lifecycle events and source evidence with durable lineage. Missing, stale, incomplete, or ambiguous evidence must remain unscorable; never replace unknown values with zero.
+8. **Build learning datasets:** Reconstruct features using only information available at the original decision time. Require verified, mature, after-cost outcomes for supervised labels. Keep rejected/non-entered opportunities visible in population accounting; they are not losses.
+9. **Create candidate models:** Train reproducibly from approved datasets. Freeze each model with its feature schema, source-data digest, training window, code revision, and configuration.
+10. **Evaluate independently:** Test candidates on later unseen chronological data, with purge gaps to prevent overlapping outcome leakage. Compare against a simple baseline and report net after-cost performance, drawdown, tail risk, trade count, coverage, regime/side stability, and uncertainty.
+11. **Run forward paper probation:** A candidate that passes offline evaluation must prove itself prospectively under the same controlled paper-trading process. Enforce minimum duration, sample size, data quality, and risk limits.
+12. **Govern any future live use:** Live capability stays disabled by default. The user must explicitly approve the exact model version, risk policy, scope, and authorisation period. Monitor performance and risk continuously. Deterioration triggers alerting and restriction/suspension. A replacement must repeat evaluation and probation and receive separate explicit approval; never promote automatically.
 
-## 3. V6 compound architecture — one owner per responsibility
+## 3. Minimal compound architecture
 
-Build the smallest cohesive set of components that fulfils the vision. Avoid microservices and parallel pipelines unless a measured operational need requires them.
+Use one cohesive application with clear internal boundaries. Do not create separate services, databases, frameworks, or abstraction layers unless a demonstrated reliability, security, scaling, or operational requirement makes separation necessary.
 
-| Responsibility | Single canonical owner | Required output |
+| Required responsibility | Single owner | Required result |
 |---|---|---|
-| Market data and universe | Market-data/universe service | Timestamped full-universe snapshot and explicit coverage |
-| Screening and decisions | One scanner/decision engine | Two-sided ranked decisions; max 20 unique selected symbols; all rejects retained |
-| Evidence store | One canonical append-only evidence store | Immutable decision, context, feed, trade, cost, funding and outcome lineage |
-| Market event feed | One supervised feed coordinator | Fresh paired quotes/trades, gap/reconnect events, bounded subscriptions |
-| Paper trading | One virtual execution engine | Deterministic entries/exits, risk sizing, costs/funding and restart-safe state |
-| Dataset builder | One evidence-to-feature/export boundary | Point-in-time features, mature after-cost labels, coverage/exclusion audit |
-| Model lifecycle | One candidate registry/trainer/evaluator | Immutable model provenance and independent chronological evaluation |
-| Paper probation | One probation controller | Prospective performance and risk evidence |
-| Authority and monitoring | One governance/health controller | Human approval records, expiry, alerts, suspension and rollback state |
+| Market data and universe | Market observation | Timestamped eligible-universe snapshot and coverage report |
+| Context and screening | Decision engine | BTC/market context and two-sided ranked decisions |
+| Shortlist | Decision engine | Up to 20 unique symbols, with no forced quota |
+| Evidence | Canonical evidence store | Append-only, auditable decision and event lineage |
+| Market events | Supervised feed | Fresh paired market events and explicit gap/reconnect handling |
+| Paper execution | Virtual-trade engine | Deterministic entries, exits, costs, funding, and recoverable state |
+| Learning data | Evidence-to-dataset boundary | Point-in-time features, mature after-cost labels, exclusion audit |
+| Model lifecycle | Candidate registry and evaluator | Reproducible artifacts and independent evaluation reports |
+| Probation | Paper-probation controller | Prospective performance and risk evidence |
+| Authority and health | Governance controller | Explicit approvals, expiry, monitoring, suspension, and rollback |
 
-A logical module boundary does not require a separate process, database, or service. Start as a cohesive application with clear interfaces. Split processes only when justified by reliability, security, scaling, or deployment evidence.
+A responsibility has one canonical owner. Avoid duplicate scanners, feeds, schedulers, ledgers, exporters, registries, or governance state. A module is not justified merely because it is easy to add.
 
-## 4. Data and safety invariants
+## 4. Non-negotiable correctness and safety rules
 
-- Full-universe coverage must be demonstrated, not inferred from a non-empty response. Incomplete cycles are marked incomplete and cannot masquerade as full scans.
-- Evaluate LONG and SHORT independently. Preserve all eligible decisions, including rejects and unscorable rows.
-- The combined active market-feed subscription budget is at most 20 unique symbols.
-- Never use future information in decision-time features. Dataset construction must be point-in-time and deterministic.
-- Missing/stale/gapped quotes, uncertain fills, incomplete fees/funding, or immature outcomes are unscorable—not zero cost, zero funding, or a loss.
-- Separate actual paper trades from hypothetical rejected-opportunity research. Never combine their populations or claim hypothetical fills were real.
-- Use append-only evidence and content digests where they materially support auditability; do not create a separate database for every stage without a concrete isolation requirement.
-- Recovery must be deterministic from persisted evidence, or fail closed and invalidate unfinished paths.
-- Learning, evaluation, probation, and live authority are distinct permissions. No stage grants the next stage's authority.
-- No exchange order endpoint, private API credential, production scheduler, or live execution path is enabled during V6 research gates.
+- Full-market coverage must be measured and reported. Partial data cannot be described as a complete scan.
+- Evaluate both directions independently and preserve the complete decision population.
+- The combined active market-data subscription is limited to 20 unique symbols.
+- Decision-time features must not contain future information.
+- Simulated execution must use conservative, side-correct bid/ask assumptions and account for fees, slippage, and funding where evidence permits.
+- Missing or ambiguous evidence is unscorable, not a fabricated value or assumed fill.
+- Actual paper trades and hypothetical rejected-opportunity analysis are separate populations.
+- Dataset labels require verified source lineage, complete costs/funding/accounting, and maturity.
+- Model evaluation must be chronological, independent, and leakage-safe.
+- Passing a model gate never grants permission for the next stage.
+- No exchange order may be sent during the research milestones.
+- Recovery must either restore state deterministically from verified records or fail closed and invalidate unfinished work.
+- All decisions and model transitions must be explainable and auditable.
 
-## 5. Execution gates
+## 5. Milestones and completion criteria
 
-### Gate 0 — V6 design and repository selection
-- Inventory the V6 clean branch and map only the source material needed to implement the architecture.
-- Review old code selectively; do not bulk-port V5 modules.
-- For every proposed reused component, record its exact source, dependencies, test evidence, changes required, and why reuse is better than replacement.
-- Define the minimal package, data contracts, one canonical store, runtime entry point, and test strategy.
-- Exclude compatibility layers and legacy services from the V6 design.
+### Milestone 0 — Freeze the design and scope
 
-**Pass:** A reviewed V6 component map and dependency graph exists; every carried component is justified; no legacy dependency is implicit.
+**Work**
+- Define the package boundaries, canonical data contracts, one evidence-store design, configuration model, runtime entry point, and test strategy.
+- Map each required behaviour to one owning component.
+- Decide the smallest viable end-to-end research cycle.
+- List explicit non-goals so optional ideas do not enter implementation by drift.
 
-### Gate 1 — Integrated observation-to-paper vertical slice
-- Capture a complete eligible universe with explicit coverage.
-- Produce two-sided decisions and max-20 unique shortlist.
-- Persist selected and rejected decisions with point-in-time context.
-- Consume one supervised read-only feed.
-- Run at least one complete virtual trade path with conservative execution-cost and funding accounting.
-- Persist outcome evidence and produce a cycle audit summary.
-- Prove deterministic restart recovery or explicit fail-closed invalidation.
+**Complete when**
+- Every required behaviour has one owner and a testable contract.
+- Storage and runtime boundaries are documented.
+- No duplicate owner or speculative feature remains in the proposed design.
+- The first integration-test scenario is specified.
 
-**Pass:** One integration test runs the complete synthetic cycle across the actual V6 entry point and canonical store. No exchange orders are sent.
+### Milestone 1 — Complete observation-to-paper vertical slice
 
-### Gate 2 — Evidence-to-dataset
-- Reconstruct frozen point-in-time features from persisted evidence.
-- Require verified after-cost labels, funding, accounting, and maturity.
-- Account for the complete decision population and all exclusions.
-- Keep rejected opportunities distinct from actual trades.
-- Produce deterministic, content-addressed datasets and audit reports.
+**Work**
+- Capture a complete eligible-universe snapshot and record coverage.
+- Evaluate both directions and persist all decisions and context.
+- Rank and select no more than 20 unique symbols.
+- Start one supervised read-only market feed after recovery and subscription checks.
+- Simulate qualified virtual trades with conservative risk and execution assumptions.
+- Record costs, funding, exits, gaps, and unscorable reasons.
+- Produce one cycle summary with coverage, decisions, trades, outcomes, and exclusions.
 
-**Pass:** Reproducible dataset build with lineage, leakage, coverage, and exclusion tests.
+**Complete when**
+- A single invocation through the actual V6 runtime entry point completes a synthetic end-to-end cycle.
+- Integration tests cover observation, screening, persistence, feed events, paper trade, outcome, and summary.
+- Restart behaviour is tested: deterministic recovery or explicit fail-closed invalidation.
+- No exchange order endpoint is called.
+- Full regression passes on the exact commit.
 
-### Gate 3 — Candidate generation and independent evaluation
-- Train only from Gate 2 datasets.
-- Use chronological train/validation/test separation and purge overlapping outcome horizons.
-- Compare with a fixed baseline and report net after-cost return, drawdown, tail risk, trade count, regime/side coverage, stability, and uncertainty.
-- Freeze model artifact, feature schema, code revision, data digest, and evaluation report.
+### Milestone 2 — Verified evidence-to-dataset pipeline
 
-**Pass:** Reproducible independent evaluation on a distinct later dataset. An offline pass grants no trading permission.
+**Work**
+- Build point-in-time features from the canonical evidence store.
+- Verify exact decision, market context, virtual-trade, fee, slippage, funding, accounting, and maturity lineage.
+- Preserve rejected and unscorable population counts and exclusion reasons.
+- Produce deterministic content-addressed datasets and audit summaries.
 
-### Gate 4 — Forward paper probation
-- Start only after a valid offline pass.
-- Enforce minimum duration, sample size, evidence quality, cost coverage, and risk limits.
-- Test failure, expiry, suspension, recovery, and rollback.
+**Complete when**
+- A reproducible dataset is built from persisted fixtures.
+- Tests prove no future-data leakage, correct costs/funding, exact lineage, and complete population accounting.
+- No gross-only or immature outcome becomes a training label.
+- Full regression passes on the exact commit.
 
-**Pass:** End-to-end prospective probation is tested. It still grants no live permission.
+### Milestone 3 — Candidate generation and independent evaluation
 
-### Gate 5 — Human-authorised live lifecycle (future, separate approval)
-- Require explicit approval of exact model version, scope, risk policy, and authorisation period.
-- Keep execution disabled until separate deployment/activation approval.
-- Monitor health and performance; suspend on defined deterioration or risk breaches.
-- Require every replacement to repeat evaluation and probation and receive explicit approval.
+**Work**
+- Train candidate models only from approved Milestone 2 datasets.
+- Separate train, validation, and test chronologically and purge overlapping outcome horizons.
+- Compare with a simple fixed baseline.
+- Report net after-cost return, drawdown, worst/tail outcomes, sample size, coverage, regime/side performance, stability, and uncertainty.
+- Store immutable model and evaluation provenance.
 
-**Pass:** Safety review plus separate explicit approval. Passing code tests is not approval.
+**Complete when**
+- A reproducible candidate can be trained and independently evaluated on a distinct later dataset.
+- Adversarial tests cover leakage, duplicate data, lineage mismatch, and invalid chronology.
+- Evaluation produces explicit pass/fail reasons.
+- Passing offline evaluation does not start probation or grant authority.
+- Full regression passes on the exact commit.
 
-## 6. Scope discipline
+### Milestone 4 — Forward paper probation
 
-Before adding a file, answer in the PR description or this charter:
-1. Which required behaviour is missing?
-2. Why can no existing V6 component fulfil it?
-3. Which canonical component owns and calls it?
-4. Which integration test proves it?
-5. Does it replace or consolidate another component?
+**Work**
+- Start probation only for a candidate with a valid independent evaluation pass.
+- Run prospectively through the same paper-trading and evidence pipeline.
+- Enforce minimum duration, sample size, data quality, cost coverage, drawdown, concentration, and operational limits.
+- Implement expiry, failure, suspension, and safe recovery.
 
-If these answers are unclear, do not add the file. Prefer fewer, cohesive modules over a growing collection of standalone components. Do not repeatedly run unchanged tests; test the latest branch head after meaningful changes.
+**Complete when**
+- Integration tests cover successful probation and failure paths.
+- Evidence is prospective and independently auditable.
+- A probation pass does not authorise live trading.
+- Full regression passes on the exact commit.
 
-## 7. Explicit exclusions
+### Milestone 5 — Human-controlled live authorisation design
 
-- No V3/V4/V5 backward compatibility, adapters, or preservation requirements.
-- No porting of modules merely because they already exist.
-- No duplicate scanner, feed, scheduler, database, replay journal, evidence exporter, candidate registry, or governance lifecycle.
-- No V3/V4 service or schema dependencies in the V6 runtime.
-- No automatic live authorisation or automatic replacement promotion.
-- No merge, deployment, production database migration, secrets access, or real exchange orders without separate approval.
+**Work**
+- Define the exact approval record for model identity, model digest, risk policy, market scope, limits, and expiry.
+- Define health monitoring, alerts, restrictions, suspension, rollback, and emergency halt.
+- Define replacement qualification: full independent evaluation, forward probation, and separate approval.
 
-## 8. Progress record
+**Complete when**
+- Governance and fail-safe behaviour are tested without enabling real orders.
+- The user has reviewed and explicitly approved a separate live deployment proposal.
+- No live activation occurs as part of ordinary development.
 
-For each gate record: status, exact commit, observable behaviour, integration test command and result, full regression count/result, limitations, and next single task. Distinguish unit-tested, integration-tested, full-regression-tested, and connected-to-runtime. Documentation or isolated unit tests alone do not complete a gate.
+## 6. Strict change-control rules — prevent unnecessary features
 
-## 9. Initial decision log
+Before any implementation change, write down:
+1. Which numbered requirement or milestone needs it?
+2. What observable failure or missing behaviour exists today?
+3. Why can the current owning component not be fixed or extended simply?
+4. Which single component owns and calls the change?
+5. Which integration test will prove it works end to end?
+6. What complexity or existing code does it remove or consolidate?
+
+If there is no clear answer, do not make the change.
+
+Additional rules:
+- No new strategy family, indicator, dashboard, service, database, queue, framework, or standalone module unless a milestone requirement proves it necessary.
+- No speculative optimisation before the end-to-end baseline works.
+- No broad refactor during a milestone unless it is required to complete that milestone safely.
+- Prefer deleting unnecessary code over adding another layer, but only after proving it is unused and safe to remove.
+- Do not repeat unchanged tests without a reason. Run targeted tests for each change and the full regression suite at milestone boundaries.
+- Do not weaken, skip, or delete valid tests to make a build pass.
+- A file, class, unit test, or document is not a completed feature. The behaviour must be connected to the runtime and integration-tested.
+
+## 7. Required progress report
+
+At every milestone report only:
+- **Completed:** observable end-to-end behaviour.
+- **Evidence:** exact commit, integration-test result, full regression count and result.
+- **Not complete:** concrete remaining acceptance criteria.
+- **Next:** one immediate task tied to the next milestone.
+
+Never claim a gate is complete based only on documentation, isolated unit tests, or an earlier commit's CI result.
+
+## 8. Decision log
 
 | Date | Decision | Reason |
 |---|---|---|
-| 2026-12-12 | Name the new clean execution V6. | User explicitly directed that the new execution be marked V6. |
-| 2026-12-12 | Start V6 from `main` on an independent branch. | Prevent accumulated V5 implementation and legacy runtime assumptions from silently becoming V6 architecture. |
-| 2026-12-12 | No backward compatibility with V3/V4/V5. | Only the architecture required to fulfil the product vision should be carried. |
-| 2026-12-12 | Selectively reuse reviewed components only. | Reuse is justified by correctness and fit, not by age or sunk cost. |
-| 2026-12-12 | Keep research-only gates separate from live authority. | Protect capital and require explicit human authorisation. |
+| 2026-12-12 | V6 is governed by this single vision and milestone plan. | Prevent scope drift and unnecessary feature accumulation. |
+| 2026-12-12 | Build one cohesive research system with one owner per responsibility. | Reduce duplication and make the complete lifecycle understandable and testable. |
+| 2026-12-12 | Research and paper milestones precede any live-authority design or activation. | Require objective evidence and explicit human control. |
 
-**Execution rule:** Build V6 as one coherent system from its product requirements. Treat older versions as optional reference material, never as architectural constraints.
+**Execution rule:** Every change must move a stated milestone toward an observable end-to-end result. If it does not, do not build it.
