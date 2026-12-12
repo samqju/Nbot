@@ -89,7 +89,7 @@ def funding(symbol, start, end, *, complete=True):
 class V5RejectedShadowReplayTests(unittest.TestCase):
     def setup_replay(self, root):
         decisions, candles = rejected_batch()
-        experience = persist_sources(root, decisions, candles)
+        experience, _ = persist_sources(root, decisions, candles)
         sample_store = V5ShadowSampleStore(root / "v5" / "sample.db")
         sample_store.initialize()
         manifest = build_rejected_shadow_sample(decisions, cycle_id="shadow-cycle-1")
