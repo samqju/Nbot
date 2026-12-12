@@ -117,7 +117,6 @@ class StructureEvidence:
     def to_record_envelope(self, config_digest: str) -> RecordEnvelope:
         return RecordEnvelope(
             record_id=self.record_id,
-            record_id=record_id,
             record_type="market.structure",
             schema_version=1,
             occurred_at=datetime.fromtimestamp(self.decision_time_ms / 1000, timezone.utc),
