@@ -182,6 +182,36 @@ def _utc_from_ms(value: int) -> datetime:
     return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=value)
 
 
+
+@dataclass(frozen=True, slots=True)
+class CompletedCandle:
+    open_time_ms: int
+    close_time_ms: int
+    open_price: Decimal
+    high_price: Decimal
+    low_price: Decimal
+    close_price: Decimal
+    base_volume: Decimal
+    quote_volume: Decimal
+    trade_count: int
+    taker_buy_base_volume: Decimal
+    taker_buy_quote_volume: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CandleSnapshot:
+    snapshot_id: str
+    symbol: str
+    interval: str
+    as_of_ms: int
+    received_at: datetime
+    status: DataStatus
+    candles: tuple[CompletedCandle, ...]
+    forming_candle_count: int
+    source_digest: str
+    error: str | None = None
+
+
 class BinancePublicMarketAdapter:
     """Captures broad REST snapshots; it never subscribes to streams or submits orders."""
 
@@ -483,6 +513,102 @@ class BinancePublicMarketAdapter:
             observations=tuple(observations),
             coverage=coverage,
         )
+
+
+    def fetch_completed_klines(
+        self,
+        symbol: str,
+        interval: str,
+        as_of_ms: int,
+        limit: int | None = None,
+    ) -> CandleSnapshot:
+        """Fetch point-in-time candles and exclude the still-forming interval."""
+        interval_ms = {
+            "1m": 60_000, "3m": 180_000, "5m": 300_000,
+            "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000,
+            "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000,
+            "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000,
+        }
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise MarketDataError("candle symbol must be non-empty")
+        if interval not in self._config.candle_intervals or interval not in interval_ms:
+            raise MarketDataError("candle interval is not enabled in configuration")
+        if type(as_of_ms) is not int or as_of_ms < 0:
+            raise MarketDataError("candle as_of_ms must be a non-negative integer")
+        requested_limit = self._config.candle_history_limit if limit is None else limit
+        if type(requested_limit) is not int or not 2 <= requested_limit <= 1500:
+            raise MarketDataError("candle history limit must be between 2 and 1500")
+        query = urlencode({"symbol": symbol, "interval": interval, "limit": requested_limit})
+        path = f"/fapi/v1/klines?{query}"
+        received_at = as_utc(self._now_fn())
+        try:
+            payload = self._get(path)
+        except MarketDataError as exc:
+            digest = _digest({"error": str(exc), "path": path})
+            return CandleSnapshot(
+                stable_id("candle-snapshot", symbol, interval, str(as_of_ms), digest),
+                symbol, interval, as_of_ms, received_at, DataStatus.UNAVAILABLE,
+                (), 0, digest, str(exc),
+            )
+        source_digest = _digest(payload)
+        def result(status: DataStatus, candles=(), forming=0, error=None):
+            snapshot_id = stable_id(
+                "candle-snapshot", symbol, interval, str(as_of_ms),
+                source_digest, received_at.isoformat(),
+            )
+            return CandleSnapshot(
+                snapshot_id, symbol, interval, as_of_ms, received_at,
+                status, tuple(candles), forming, source_digest, error,
+            )
+        if not isinstance(payload, list):
+            return result(DataStatus.INVALID, error="KLINE_RESPONSE_NOT_ARRAY")
+        if not payload:
+            return result(DataStatus.UNAVAILABLE, error="NO_KLINE_ROWS")
+        candles: list[CompletedCandle] = []
+        forming_count = 0
+        try:
+            for row in payload:
+                if not isinstance(row, list) or len(row) < 11:
+                    return result(DataStatus.INVALID, candles, forming_count, "MALFORMED_KLINE_ROW")
+                open_time = _as_int(row[0], "kline.openTime")
+                open_price = _as_decimal(row[1], "kline.open")
+                high_price = _as_decimal(row[2], "kline.high", positive=True)
+                low_price = _as_decimal(row[3], "kline.low", positive=True)
+                close_price = _as_decimal(row[4], "kline.close", positive=True)
+                base_volume = _as_decimal(row[5], "kline.volume")
+                close_time = _as_int(row[6], "kline.closeTime")
+                quote_volume = _as_decimal(row[7], "kline.quoteVolume")
+                trade_count = _as_int(row[8], "kline.numberOfTrades")
+                taker_buy_base = _as_decimal(row[9], "kline.takerBuyBaseVolume")
+                taker_buy_quote = _as_decimal(row[10], "kline.takerBuyQuoteVolume")
+                if (
+                    close_time < open_time or high_price < max(open_price, close_price, low_price)
+                    or low_price > min(open_price, close_price, high_price)
+                    or min(base_volume, quote_volume, taker_buy_base, taker_buy_quote) < 0
+                    or taker_buy_base > base_volume or taker_buy_quote > quote_volume
+                ):
+                    return result(DataStatus.INVALID, candles, forming_count, "INVALID_KLINE_VALUES")
+                if close_time >= as_of_ms:
+                    forming_count += 1
+                    continue
+                candles.append(CompletedCandle(
+                    open_time, close_time, open_price, high_price, low_price, close_price,
+                    base_volume, quote_volume, trade_count, taker_buy_base, taker_buy_quote,
+                ))
+        except MarketDataError as exc:
+            return result(DataStatus.INVALID, candles, forming_count, str(exc))
+        if not candles:
+            return result(DataStatus.UNAVAILABLE, (), forming_count, "NO_COMPLETED_CANDLES")
+        open_times = [item.open_time_ms for item in candles]
+        if open_times != sorted(open_times) or len(set(open_times)) != len(open_times):
+            return result(DataStatus.INVALID, candles, forming_count, "KLINE_ORDER_OR_DUPLICATE")
+        if any(
+            right.open_time_ms - left.open_time_ms != interval_ms[interval]
+            for left, right in zip(candles, candles[1:])
+        ):
+            return result(DataStatus.GAP, candles, forming_count, "KLINE_INTERVAL_GAP")
+        return result(DataStatus.COMPLETE, candles, forming_count)
+
 
 
 @dataclass(frozen=True, slots=True)
