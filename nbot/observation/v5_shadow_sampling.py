@@ -102,6 +102,9 @@ def build_rejected_shadow_sample(
             or any(not isinstance(s, str) or not s or s != s.upper()
                    for s in tracked)):
         raise ValueError("V5_SHADOW_SAMPLE_TRACKED_SYMBOLS_INVALID")
+    if len(tracked) > capacity_symbols:
+        raise ValueError("V5_SHADOW_SAMPLE_COMBINED_CAPACITY_EXCEEDED")
+    shadow_capacity = capacity_symbols - len(tracked)
 
     records = tuple(decision_batch.records)
     batch_payload = {
@@ -154,7 +157,7 @@ def build_rejected_shadow_sample(
         strata.setdefault(stratum, []).append(symbol)
 
     populations = {key: len(values) for key, values in strata.items()}
-    allocations = _allocation(populations, capacity_symbols)
+    allocations = _allocation(populations, shadow_capacity)
     selected: set[str] = set()
     rank_digests: dict[str, str] = {}
     for stratum, symbols in strata.items():
@@ -198,7 +201,7 @@ def build_rejected_shadow_sample(
         ))
 
     selected_symbols = tuple(sorted(selected))
-    if len(selected_symbols) > capacity_symbols:
+    if len(set(selected_symbols) | tracked) > capacity_symbols:
         raise ValueError("V5_SHADOW_SAMPLE_CAPACITY_BREACH")
     stratum_counts = tuple(
         (key, populations[key], allocations[key]) for key in sorted(populations)
