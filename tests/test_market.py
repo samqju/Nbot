@@ -1,0 +1,188 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from nbot.config import MarketConfig
+from nbot.domain import DataStatus
+from nbot.market import BinancePublicMarketAdapter, CoverageStatus, MarketDataError
+
+
+NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
+NOW_MS = int(NOW.timestamp() * 1000)
+
+
+def symbol(name, **overrides):
+    row = {
+        "symbol": name, "baseAsset": name.removesuffix("USDT"),
+        "quoteAsset": "USDT", "marginAsset": "USDT",
+        "contractType": "PERPETUAL", "status": "TRADING",
+        "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+    }
+    row.update(overrides)
+    return row
+
+
+def ticker(name, **overrides):
+    row = {
+        "symbol": name, "lastPrice": "100.25", "quoteVolume": "123456.78",
+        "priceChangePercent": "1.25", "closeTime": NOW_MS - 1000,
+    }
+    row.update(overrides)
+    return row
+
+
+class FakeTransport:
+    def __init__(self, exchange=None, tickers=None, server_time=None, errors=None):
+        self.exchange = exchange if exchange is not None else {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
+        self.tickers = tickers if tickers is not None else [ticker("BTCUSDT"), ticker("ETHUSDT")]
+        self.server_time = server_time if server_time is not None else {"serverTime": NOW_MS}
+        self.errors = errors or {}
+        self.calls = []
+
+    def get_json(self, path):
+        self.calls.append(path)
+        if path in self.errors:
+            error = self.errors[path]
+            if isinstance(error, Exception):
+                raise error
+            raise error.pop(0)
+        return {
+            "/fapi/v1/exchangeInfo": self.exchange,
+            "/fapi/v1/ticker/24hr": self.tickers,
+            "/fapi/v1/time": self.server_time,
+        }[path]
+
+
+def adapter(fake, **config_overrides):
+    return BinancePublicMarketAdapter(
+        MarketConfig(**config_overrides),
+        transport=fake,
+        now_fn=lambda: NOW,
+        sleep_fn=lambda _: None,
+    )
+
+
+def test_complete_snapshot_accounts_for_full_eligible_universe():
+    fake = FakeTransport(exchange={"symbols": [
+        symbol("BTCUSDT"), symbol("ETHUSDT"),
+        symbol("BTCUSD", quoteAsset="USD", marginAsset="BTC"),
+        symbol("ETHUSDT_260101", contractType="CURRENT_QUARTER"),
+        symbol("XRPUSDT", status="BREAK"),
+    ]}, tickers=[ticker("BTCUSDT"), ticker("ETHUSDT")])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.COMPLETE
+    assert snapshot.coverage.expected_count == 2
+    assert snapshot.coverage.received_count == 2
+    assert snapshot.coverage.valid_count == 2
+    assert [x.symbol for x in snapshot.eligible_symbols] == ["BTCUSDT", "ETHUSDT"]
+    assert {x.reason_code for x in snapshot.excluded_symbols} == {
+        "WRONG_QUOTE_ASSET", "NOT_PERPETUAL", "NOT_TRADING"
+    }
+
+
+def test_shortlist_is_not_used_as_universe_coverage():
+    names = [f"COIN{i}USDT" for i in range(27)]
+    fake = FakeTransport(
+        exchange={"symbols": [symbol(name) for name in names]},
+        tickers=[ticker(name) for name in names],
+    )
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.COMPLETE
+    assert snapshot.coverage.expected_count == 27
+    assert len(snapshot.observations) == 27
+
+
+def test_missing_symbol_makes_snapshot_partial_not_complete():
+    fake = FakeTransport(tickers=[ticker("BTCUSDT")])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.missing_symbols == ("ETHUSDT",)
+    assert snapshot.observations[1].status == DataStatus.UNAVAILABLE
+
+
+def test_stale_symbol_is_reported_and_not_counted_valid():
+    fake = FakeTransport(tickers=[
+        ticker("BTCUSDT", closeTime=NOW_MS - 60000),
+        ticker("ETHUSDT"),
+    ])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.stale_count == 1
+    assert snapshot.observations[0].status == DataStatus.STALE
+
+
+def test_duplicate_ticker_symbol_is_invalid():
+    fake = FakeTransport(tickers=[ticker("BTCUSDT"), ticker("BTCUSDT"), ticker("ETHUSDT")])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.duplicate_symbols == ("BTCUSDT",)
+    assert snapshot.observations[0].status == DataStatus.INVALID
+
+
+def test_unexpected_and_malformed_ticker_rows_are_reported():
+    fake = FakeTransport(tickers=[
+        ticker("BTCUSDT"), ticker("ETHUSDT"), ticker("OTHERUSDT"), {"lastPrice": "2"},
+    ])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.unexpected_symbols == ("OTHERUSDT",)
+    assert snapshot.coverage.invalid_ticker_rows == 1
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-1", "0"])
+def test_invalid_last_price_is_unscorable(bad):
+    fake = FakeTransport(tickers=[ticker("BTCUSDT", lastPrice=bad), ticker("ETHUSDT")])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.observations[0].status == DataStatus.INVALID
+
+
+def test_invalid_exchange_metadata_fails_closed():
+    fake = FakeTransport(exchange={"symbols": "not-an-array"})
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+    assert snapshot.error
+
+
+def test_transport_failure_produces_failed_snapshot_and_no_false_coverage():
+    fake = FakeTransport(errors={"/fapi/v1/ticker/24hr": [OSError("offline")]})
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+    assert snapshot.coverage.expected_count == 2
+    assert snapshot.coverage.valid_count == 0
+    assert snapshot.error
+
+
+def test_retry_is_bounded_and_retries_transient_transport_errors():
+    fake = FakeTransport(errors={"/fapi/v1/time": [OSError("temporary")]})
+    snapshot = adapter(fake, max_retries=1).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.COMPLETE
+    assert fake.calls.count("/fapi/v1/time") == 2
+
+
+def test_duplicate_exchange_metadata_is_a_failed_snapshot():
+    fake = FakeTransport(exchange={"symbols": [symbol("BTCUSDT"), symbol("BTCUSDT")]})
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+    assert "duplicate symbol" in snapshot.error
+
+
+def test_no_eligible_symbols_is_failed_not_empty_complete():
+    fake = FakeTransport(exchange={"symbols": [symbol("BTCUSD", quoteAsset="USD", marginAsset="BTC")]}, tickers=[])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+
+
+def test_snapshot_id_and_source_digest_are_deterministic_for_same_inputs():
+    first = adapter(FakeTransport()).capture_snapshot()
+    second = adapter(FakeTransport()).capture_snapshot()
+    assert first.snapshot_id == second.snapshot_id
+    assert first.source_digest == second.source_digest
+
+
+def test_adapter_calls_only_public_market_data_get_endpoints():
+    fake = FakeTransport()
+    adapter(fake).capture_snapshot()
+    assert fake.calls == [
+        "/fapi/v1/exchangeInfo", "/fapi/v1/ticker/24hr", "/fapi/v1/time",
+    ]
