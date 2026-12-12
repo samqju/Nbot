@@ -116,7 +116,7 @@ Tests are organized by observable contract, not by implementation convenience:
 
 For each milestone change, run focused tests, the full relevant suite, and the milestone acceptance suite. Record exact command, commit, counts (passed/failed/skipped), and any environment limitation. Inspection is not a test run. M0 is a document/design gate and does not claim runtime tests; M1 must implement and execute these tests before its gate can pass.
 
-## 5. Canonical record contracts
+## 6. Canonical record contracts
 
 All timestamps are UTC Unix milliseconds. All prices, quantities, rates, and financial values use decimal-safe representations at persistence and execution boundaries. Floating-point values may be used internally for research calculations only when conversion and rounding rules are explicit.
 
@@ -157,7 +157,7 @@ Every persisted record has a schema version, stable identity, creation time, sou
 - training interval, cutoff, code revision, configuration digest
 - dependency/runtime versions and reproducibility metadata
 
-## 5. Data and execution rules
+## 6. Data and execution rules
 
 ### Market observation
 - Evaluate the full eligible universe using broad public REST snapshots; do not limit universe discovery to a watchlist.
@@ -190,7 +190,7 @@ Every persisted record has a schema version, stable identity, creation time, sou
 - Position sizing is based on a bounded risk budget and stop distance. Reject trades that violate symbol, portfolio, exposure, or data-quality limits.
 - Actual paper fills and hypothetical counterfactual paths have separate identifiers and accounting.
 
-## 6. Model science rules
+## 7. Model science rules
 
 - Begin with a transparent, fixed baseline before introducing a complex learner.
 - Keep candidate generation separate from candidate evaluation.
@@ -203,7 +203,7 @@ Every persisted record has a schema version, stable identity, creation time, sou
 - A positive historical result is not proof of future profitability.
 - Preserve rejected candidates and their evaluation reports; never silently relabel a failed candidate as successful.
 
-## 7. Required milestones and exit gates
+## 8. Required milestones and exit gates
 
 ### M0 — Design freeze
 Exit only when package boundaries, record contracts, configuration, risk policy, test strategy, and scope are documented and reviewed. No runtime implementation before this gate.
@@ -231,7 +231,7 @@ Exit only with a complete prospective report and explicit human review. Passing 
 ### M5 — Future authority design
 Only after earlier milestones are complete, design the separately isolated live-authority boundary, human approval, expiry, monitoring, suspension, emergency handling, and replacement procedure. No live order transport is part of M0–M4.
 
-## 8. Regression and release discipline
+## 9. Regression and release discipline
 
 For every change:
 1. State the requirement and the failure it prevents.
@@ -244,7 +244,7 @@ For every change:
 
 A failed test must be fixed or explicitly block the milestone. Do not weaken, delete, skip, or rewrite a test merely to obtain a green result. Never report a test as run when it was only inspected.
 
-## 9. Scope and focus control
+## 10. Scope and focus control
 
 Every proposed task must answer all four questions:
 - Which stated requirement does it implement?
@@ -265,6 +265,6 @@ At the end of each work session, update the progress ledger with:
 
 The next session starts by reading this playbook and the progress ledger, then checking the actual branch state. Never restart from memory or invent a new roadmap.
 
-## 10. Definition of done
+## 11. Definition of done
 
 V6 is not done when it compiles, starts, scans, or produces a model. It is done only when M1–M4 are independently accepted, the complete lifecycle is reproducible and recoverable, all safety invariants hold, and the system can honestly abstain when evidence is insufficient. Future live authority remains a separate explicit decision.
