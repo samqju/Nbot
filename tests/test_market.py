@@ -50,8 +50,10 @@ class FakeTransport:
     def __init__(self, exchange=None, tickers=None, server_time=None, errors=None, book_tickers=None):
         self.exchange = exchange if exchange is not None else {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
         self.tickers = tickers if tickers is not None else [ticker("BTCUSDT"), ticker("ETHUSDT")]
+        exchange_symbols = self.exchange.get("symbols", []) if isinstance(self.exchange, dict) else []
         self.book_tickers = book_tickers if book_tickers is not None else [
-            book_ticker(row["symbol"]) for row in self.exchange["symbols"]
+            book_ticker(row["symbol"]) for row in exchange_symbols
+            if isinstance(row, dict) and isinstance(row.get("symbol"), str)
         ]
         self.server_time = server_time if server_time is not None else {"serverTime": NOW_MS}
         self.errors = errors or {}
