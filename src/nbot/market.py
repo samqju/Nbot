@@ -47,6 +47,11 @@ class MarketSymbol:
     margin_asset: str
     onboard_date_ms: int
     delivery_date_ms: int
+    price_tick_size: Decimal
+    quantity_step_size: Decimal
+    minimum_quantity: Decimal
+    market_quantity_step_size: Decimal
+    market_minimum_quantity: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,11 +64,22 @@ class Ticker24h:
 
 
 @dataclass(frozen=True, slots=True)
+class BookQuote:
+    symbol: str
+    bid_price: Decimal
+    bid_quantity: Decimal
+    ask_price: Decimal
+    ask_quantity: Decimal
+    time_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class SymbolObservation:
     symbol: str
     status: DataStatus
     ticker: Ticker24h | None
     reason_code: str | None = None
+    quote: BookQuote | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +94,12 @@ class CoverageReport:
     duplicate_symbols: tuple[str, ...]
     unexpected_symbols: tuple[str, ...]
     invalid_ticker_rows: int
+    missing_quote_symbols: tuple[str, ...] = ()
+    duplicate_quote_symbols: tuple[str, ...] = ()
+    unexpected_quote_symbols: tuple[str, ...] = ()
+    stale_quote_count: int = 0
+    invalid_quote_count: int = 0
+    invalid_quote_rows: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,8 +232,14 @@ class BinancePublicMarketAdapter:
                 excluded.append(ExcludedSymbol(symbol, reason))
                 continue
             base_asset = row.get("baseAsset")
-            if not isinstance(base_asset, str) or not base_asset:
-                raise MarketDataError(f"eligible symbol {symbol} has invalid baseAsset")
+            filters = row.get("filters")
+            if not isinstance(base_asset, str) or not base_asset or not isinstance(filters, list):
+                raise MarketDataError(f"eligible symbol {symbol} has invalid baseAsset or filters")
+            price_filter = next((item for item in filters if isinstance(item, dict) and item.get("filterType") == "PRICE_FILTER"), None)
+            lot_filter = next((item for item in filters if isinstance(item, dict) and item.get("filterType") == "LOT_SIZE"), None)
+            market_lot_filter = next((item for item in filters if isinstance(item, dict) and item.get("filterType") == "MARKET_LOT_SIZE"), None)
+            if not isinstance(price_filter, dict) or not isinstance(lot_filter, dict) or not isinstance(market_lot_filter, dict):
+                raise MarketDataError(f"eligible symbol {symbol} is missing required exchange precision filters")
             eligible.append(MarketSymbol(
                 symbol=symbol,
                 base_asset=base_asset,
@@ -219,6 +247,11 @@ class BinancePublicMarketAdapter:
                 margin_asset=self._config.quote_asset,
                 onboard_date_ms=_as_int(row.get("onboardDate"), f"{symbol}.onboardDate"),
                 delivery_date_ms=_as_int(row.get("deliveryDate"), f"{symbol}.deliveryDate"),
+                price_tick_size=_as_decimal(price_filter.get("tickSize"), f"{symbol}.tickSize", positive=True),
+                quantity_step_size=_as_decimal(lot_filter.get("stepSize"), f"{symbol}.stepSize", positive=True),
+                minimum_quantity=_as_decimal(lot_filter.get("minQty"), f"{symbol}.minQty", positive=True),
+                market_quantity_step_size=_as_decimal(market_lot_filter.get("stepSize"), f"{symbol}.marketStepSize", positive=True),
+                market_minimum_quantity=_as_decimal(market_lot_filter.get("minQty"), f"{symbol}.marketMinQty", positive=True),
             ))
         return tuple(sorted(eligible, key=lambda item: item.symbol)), tuple(sorted(excluded, key=lambda item: item.symbol))
 
@@ -260,6 +293,10 @@ class BinancePublicMarketAdapter:
             payloads.append(ticker_payload)
             if not isinstance(ticker_payload, list):
                 return self._failed_snapshot("24hr ticker response is not an array", eligible, excluded, tuple(payloads))
+            quote_payload = self._get("/fapi/v1/ticker/bookTicker")
+            payloads.append(quote_payload)
+            if not isinstance(quote_payload, list):
+                return self._failed_snapshot("book ticker response is not an array", eligible, excluded, tuple(payloads))
             time_payload = self._get("/fapi/v1/time")
             payloads.append(time_payload)
             if not isinstance(time_payload, dict):
@@ -269,8 +306,11 @@ class BinancePublicMarketAdapter:
             return self._failed_snapshot(str(exc), locals().get("eligible", ()), locals().get("excluded", ()), tuple(payloads))
 
         grouped: dict[str, list[dict[str, object]]] = defaultdict(list)
+        quote_grouped: dict[str, list[dict[str, object]]] = defaultdict(list)
         unexpected: set[str] = set()
+        unexpected_quotes: set[str] = set()
         invalid_rows = 0
+        invalid_quote_rows = 0
         eligible_names = {item.symbol for item in eligible}
         for row in ticker_payload:
             if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not row["symbol"]:
@@ -281,46 +321,105 @@ class BinancePublicMarketAdapter:
                 unexpected.add(symbol)
             else:
                 grouped[symbol].append(row)
+        for row in quote_payload:
+            if not isinstance(row, dict) or not isinstance(row.get("symbol"), str) or not row["symbol"]:
+                invalid_quote_rows += 1
+                continue
+            symbol = row["symbol"]
+            if symbol not in eligible_names:
+                unexpected_quotes.add(symbol)
+            else:
+                quote_grouped[symbol].append(row)
 
         duplicate_symbols = tuple(sorted(symbol for symbol, rows in grouped.items() if len(rows) > 1))
+        duplicate_quote_symbols = tuple(sorted(symbol for symbol, rows in quote_grouped.items() if len(rows) > 1))
         observations: list[SymbolObservation] = []
         missing: list[str] = []
+        missing_quotes: list[str] = []
         stale_count = 0
         invalid_count = invalid_rows
+        stale_quote_count = 0
+        invalid_quote_count = invalid_quote_rows
         valid_count = 0
         for item in eligible:
+            reasons: list[str] = []
+            status = DataStatus.COMPLETE
+            ticker: Ticker24h | None = None
+            quote: BookQuote | None = None
             rows = grouped.get(item.symbol, [])
             if not rows:
                 missing.append(item.symbol)
-                observations.append(SymbolObservation(item.symbol, DataStatus.UNAVAILABLE, None, "TICKER_MISSING"))
-                continue
-            if len(rows) != 1:
+                status = DataStatus.UNAVAILABLE
+                reasons.append("TICKER_MISSING")
+            elif len(rows) != 1:
                 invalid_count += 1
-                observations.append(SymbolObservation(item.symbol, DataStatus.INVALID, None, "DUPLICATE_TICKER"))
-                continue
-            row = rows[0]
-            try:
-                ticker = Ticker24h(
-                    symbol=item.symbol,
-                    last_price=_as_decimal(row.get("lastPrice"), f"{item.symbol}.lastPrice", positive=True),
-                    quote_volume=_as_decimal(row.get("quoteVolume"), f"{item.symbol}.quoteVolume"),
-                    price_change_percent=_as_decimal(row.get("priceChangePercent"), f"{item.symbol}.priceChangePercent"),
-                    close_time_ms=_as_int(row.get("closeTime"), f"{item.symbol}.closeTime"),
-                )
-                if ticker.quote_volume < 0:
-                    raise MarketDataError(f"{item.symbol}.quoteVolume cannot be negative")
-                age_ms = exchange_time_ms - ticker.close_time_ms
-                if age_ms < -1000:
-                    raise MarketDataError(f"{item.symbol}.closeTime is ahead of exchange time")
-                if age_ms > self._config.freshness_limit_seconds * 1000:
-                    stale_count += 1
-                    observations.append(SymbolObservation(item.symbol, DataStatus.STALE, ticker, "TICKER_STALE"))
-                else:
-                    valid_count += 1
-                    observations.append(SymbolObservation(item.symbol, DataStatus.COMPLETE, ticker))
-            except MarketDataError as exc:
-                invalid_count += 1
-                observations.append(SymbolObservation(item.symbol, DataStatus.INVALID, None, str(exc)))
+                status = DataStatus.INVALID
+                reasons.append("DUPLICATE_TICKER")
+            else:
+                row = rows[0]
+                try:
+                    ticker = Ticker24h(
+                        symbol=item.symbol,
+                        last_price=_as_decimal(row.get("lastPrice"), f"{item.symbol}.lastPrice", positive=True),
+                        quote_volume=_as_decimal(row.get("quoteVolume"), f"{item.symbol}.quoteVolume"),
+                        price_change_percent=_as_decimal(row.get("priceChangePercent"), f"{item.symbol}.priceChangePercent"),
+                        close_time_ms=_as_int(row.get("closeTime"), f"{item.symbol}.closeTime"),
+                    )
+                    if ticker.quote_volume < 0:
+                        raise MarketDataError(f"{item.symbol}.quoteVolume cannot be negative")
+                    age_ms = exchange_time_ms - ticker.close_time_ms
+                    if age_ms < -1000:
+                        raise MarketDataError(f"{item.symbol}.closeTime is ahead of exchange time")
+                    if age_ms > self._config.freshness_limit_seconds * 1000:
+                        stale_count += 1
+                        status = DataStatus.STALE
+                        reasons.append("TICKER_STALE")
+                except MarketDataError as exc:
+                    invalid_count += 1
+                    status = DataStatus.INVALID
+                    reasons.append(str(exc))
+
+            quote_rows = quote_grouped.get(item.symbol, [])
+            if not quote_rows:
+                missing_quotes.append(item.symbol)
+                if status != DataStatus.INVALID:
+                    status = DataStatus.UNAVAILABLE
+                reasons.append("BOOK_QUOTE_MISSING")
+            elif len(quote_rows) != 1:
+                invalid_quote_count += 1
+                status = DataStatus.INVALID
+                reasons.append("DUPLICATE_BOOK_QUOTE")
+            else:
+                row = quote_rows[0]
+                try:
+                    quote = BookQuote(
+                        symbol=item.symbol,
+                        bid_price=_as_decimal(row.get("bidPrice"), f"{item.symbol}.bidPrice", positive=True),
+                        bid_quantity=_as_decimal(row.get("bidQty"), f"{item.symbol}.bidQty", positive=True),
+                        ask_price=_as_decimal(row.get("askPrice"), f"{item.symbol}.askPrice", positive=True),
+                        ask_quantity=_as_decimal(row.get("askQty"), f"{item.symbol}.askQty", positive=True),
+                        time_ms=_as_int(row.get("time"), f"{item.symbol}.bookTime"),
+                    )
+                    if quote.ask_price < quote.bid_price:
+                        raise MarketDataError(f"{item.symbol} book ask is below bid")
+                    age_ms = exchange_time_ms - quote.time_ms
+                    if age_ms < -1000:
+                        raise MarketDataError(f"{item.symbol} book time is ahead of exchange time")
+                    if age_ms > self._config.freshness_limit_seconds * 1000:
+                        stale_quote_count += 1
+                        if status != DataStatus.INVALID:
+                            status = DataStatus.STALE
+                        reasons.append("BOOK_QUOTE_STALE")
+                except MarketDataError as exc:
+                    invalid_quote_count += 1
+                    status = DataStatus.INVALID
+                    reasons.append(str(exc))
+
+            if status == DataStatus.COMPLETE and ticker is not None and quote is not None:
+                valid_count += 1
+            observations.append(SymbolObservation(
+                item.symbol, status, ticker, ";".join(reasons) if reasons else None, quote,
+            ))
 
         received_count = sum(1 for item in eligible if grouped.get(item.symbol))
         complete = (
@@ -330,6 +429,12 @@ class BinancePublicMarketAdapter:
             and not unexpected
             and invalid_rows == 0
             and invalid_count == 0
+            and not missing_quotes
+            and not duplicate_quote_symbols
+            and not unexpected_quotes
+            and invalid_quote_rows == 0
+            and invalid_quote_count == 0
+            and stale_quote_count == 0
         )
         coverage = CoverageReport(
             status=CoverageStatus.COMPLETE if complete else CoverageStatus.PARTIAL,
@@ -342,6 +447,12 @@ class BinancePublicMarketAdapter:
             duplicate_symbols=duplicate_symbols,
             unexpected_symbols=tuple(sorted(unexpected)),
             invalid_ticker_rows=invalid_rows,
+            missing_quote_symbols=tuple(sorted(missing_quotes)),
+            duplicate_quote_symbols=duplicate_quote_symbols,
+            unexpected_quote_symbols=tuple(sorted(unexpected_quotes)),
+            stale_quote_count=stale_quote_count,
+            invalid_quote_count=invalid_quote_count,
+            invalid_quote_rows=invalid_quote_rows,
         )
         received_at = as_utc(self._now_fn())
         source_digest = _digest(tuple(payloads))
