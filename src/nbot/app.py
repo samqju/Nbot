@@ -13,6 +13,7 @@ from .domain import RecordEnvelope
 from .evidence import EvidenceStore
 from .identity import stable_id
 from .market import (
+    AggregateTradeEvent, AggregateTradeHistorySnapshot, AggregateTradeTracker,
     BinanceBookTickerStreamClient, BinanceFundingAdapter, BinancePublicMarketAdapter,
     BookQuote, CandleSnapshot, MarketDataError, MarketSnapshot,
     MarketStreamBook, MarketStreamState, UrllibJsonTransport,
@@ -51,6 +52,10 @@ class V6Application:
         )
         self.context_policy = context_policy
         self.market_stream = MarketStreamBook(
+            config.market.max_active_stream_symbols,
+            config.market.freshness_limit_seconds * 1000,
+        )
+        self.trade_stream = AggregateTradeTracker(
             config.market.max_active_stream_symbols,
             config.market.freshness_limit_seconds * 1000,
         )
@@ -286,6 +291,7 @@ class V6Application:
         """Restrict stream state to the persisted unique shortlist and reconcile via REST."""
         symbols = [item.symbol for item in cycle.decisions.shortlist]
         self.market_stream.set_active_symbols(symbols)
+        self.trade_stream.set_active_symbols(symbols)
         if cycle.snapshot.exchange_time_ms is None:
             return False
         return self.market_stream.reconcile(
@@ -295,35 +301,101 @@ class V6Application:
 
     def mark_market_stream_disconnected(self) -> None:
         self.market_stream.mark_disconnected()
+        self.trade_stream.mark_disconnected()
 
-    def ingest_market_stream_event(self, payload: object, now_ms: int) -> MarketStreamState:
-        event = MarketStreamBook.parse_payload(payload)
-        record = RecordEnvelope(
-            record_id=stable_id(
-                "v6-evidence", "market.stream_event", event.symbol,
+    def ingest_market_stream_event(self, payload: object, now_ms: int):
+        if not isinstance(payload, dict):
+            raise MarketDataError("market stream payload must be an object")
+        if payload.get("e") == "bookTicker":
+            event = MarketStreamBook.parse_payload(payload)
+            record_type = "market.stream_quote"
+            record_id = stable_id(
+                "v6-evidence", record_type, event.symbol,
                 str(event.update_id), str(event.event_time_ms),
-            ),
-            record_type="market.stream_event",
-            schema_version=1,
-            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=event.event_time_ms),
-            payload={
-                "symbol": event.symbol,
-                "update_id": event.update_id,
+            )
+            occurred_ms = event.event_time_ms
+            record_payload = {
+                "symbol": event.symbol, "update_id": event.update_id,
                 "event_time_ms": event.event_time_ms,
                 "transaction_time_ms": event.transaction_time_ms,
-                "bid_price": str(event.bid_price),
-                "bid_quantity": str(event.bid_quantity),
-                "ask_price": str(event.ask_price),
-                "ask_quantity": str(event.ask_quantity),
-            },
+                "bid_price": str(event.bid_price), "bid_quantity": str(event.bid_quantity),
+                "ask_price": str(event.ask_price), "ask_quantity": str(event.ask_quantity),
+            }
+        elif payload.get("e") == "aggTrade":
+            event = AggregateTradeTracker.parse_payload(payload, now_ms)
+            record_type = "market.stream_trade"
+            record_id = stable_id(
+                "v6-evidence", record_type, event.symbol,
+                str(event.aggregate_trade_id), str(event.trade_time_ms),
+            )
+            occurred_ms = event.event_time_ms
+            record_payload = {
+                "symbol": event.symbol,
+                "aggregate_trade_id": event.aggregate_trade_id,
+                "first_trade_id": event.first_trade_id,
+                "last_trade_id": event.last_trade_id,
+                "price": str(event.price),
+                "quantity": str(event.quantity),
+                "trade_time_ms": event.trade_time_ms,
+                "event_time_ms": event.event_time_ms,
+                "receive_time_ms": event.receive_time_ms,
+                "buyer_is_maker": event.buyer_is_maker,
+            }
+        else:
+            raise MarketDataError("unsupported market stream event type")
+        record = RecordEnvelope(
+            record_id=record_id,
+            record_type=record_type,
+            schema_version=1,
+            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=occurred_ms),
+            payload=record_payload,
             config_digest=self.config_digest,
         )
         try:
             self.evidence_store.append(record)
-            return self.market_stream.ingest(event, now_ms)
+            if record_type == "market.stream_quote":
+                return self.market_stream.ingest(event, now_ms)
+            return self.trade_stream.ingest(event, now_ms)
         except Exception:
-            self.market_stream.mark_disconnected()
+            self.mark_market_stream_disconnected()
             raise
+
+    def _aggregate_trade_history_record(self, history: AggregateTradeHistorySnapshot) -> RecordEnvelope:
+        payload = {
+            "symbol": history.symbol,
+            "as_of_ms": history.as_of_ms,
+            "start_time_ms": history.start_time_ms,
+            "from_id": history.from_id,
+            "status": history.status.value,
+            "source_digest": history.source_digest,
+            "error": history.error,
+            "received_at": as_utc(history.received_at).isoformat(),
+            "events": [
+                {
+                    "aggregate_trade_id": item.aggregate_trade_id,
+                    "first_trade_id": item.first_trade_id,
+                    "last_trade_id": item.last_trade_id,
+                    "price": str(item.price),
+                    "quantity": str(item.quantity),
+                    "trade_time_ms": item.trade_time_ms,
+                    "event_time_ms": item.event_time_ms,
+                    "receive_time_ms": item.receive_time_ms,
+                    "buyer_is_maker": item.buyer_is_maker,
+                }
+                for item in history.events
+            ],
+        }
+        return RecordEnvelope(
+            record_id=stable_id(
+                "v6-evidence", "market.aggregate_trade_backfill", history.symbol,
+                str(history.as_of_ms), str(history.from_id), history.source_digest,
+            ),
+            record_type="market.aggregate_trade_backfill",
+            schema_version=1,
+            occurred_at=history.received_at,
+            payload=payload,
+            config_digest=self.config_digest,
+        )
 
     def market_stream_quote(self, symbol: str, now_ms: int) -> BookQuote | None:
         return self.market_stream.quote_for(symbol, now_ms)
@@ -341,6 +413,7 @@ class V6Application:
         if not symbols:
             raise MarketDataError("cannot start a market stream with an empty shortlist")
         self.market_stream.set_active_symbols(symbols)
+        self.trade_stream.set_active_symbols(symbols)
         stream_client = client or BinanceBookTickerStreamClient()
 
         def current_time_ms() -> int:
@@ -356,7 +429,25 @@ class V6Application:
             self.evidence_store.append(self._snapshot_record(snapshot))
             if snapshot.exchange_time_ms is None:
                 return False
-            return self.market_stream.reconcile(snapshot, current_time_ms())
+            if not self.market_stream.reconcile(snapshot, current_time_ms()):
+                return False
+            for symbol in symbols:
+                last_trade_time = self.trade_stream.last_trade_time_ms(symbol)
+                if (
+                    last_trade_time is not None
+                    and snapshot.exchange_time_ms - last_trade_time > 48 * 60 * 60 * 1000
+                ):
+                    return False
+                from_id = self.trade_stream.recovery_from_id(symbol)
+                start_time = None if from_id is not None else max(snapshot.exchange_time_ms - 60_000, 0)
+                history = self.market_adapter.fetch_aggregate_trades(
+                    symbol, snapshot.exchange_time_ms,
+                    start_time_ms=start_time, from_id=from_id,
+                )
+                self.evidence_store.append(self._aggregate_trade_history_record(history))
+                if not self.trade_stream.reconcile(history):
+                    return False
+            return True
 
         def on_event(payload):
             return self.ingest_market_stream_event(payload, current_time_ms())
