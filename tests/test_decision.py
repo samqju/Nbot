@@ -124,9 +124,9 @@ def test_context_from_another_snapshot_is_rejected():
 
 
 def test_zero_change_rejects_both_sides_without_fabricating_direction():
-    snapshot = make_snapshot({"BTCUSDT": "0"})
+    snapshot = make_snapshot({"BTCUSDT": "0", "ETHUSDT": "0"})
     result = build_decision_cycle(snapshot, make_context(snapshot), DecisionConfig())
-    assert len(result.decisions) == 2
+    assert len(result.decisions) == 4
     assert all(item.status == DecisionStatus.REJECTED for item in result.decisions)
     assert all(item.reason_codes == ("NO_DIRECTIONAL_CHANGE",) for item in result.decisions)
 
@@ -141,7 +141,7 @@ def test_zero_shortlist_limit_selects_nothing():
 
 
 def test_decision_ids_repeat_for_identical_inputs_and_change_with_policy_version():
-    snapshot = make_snapshot({"BTCUSDT": "2"})
+    snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "1"})
     context = make_context(snapshot)
     first = build_decision_cycle(snapshot, context, DecisionConfig())
     second = build_decision_cycle(snapshot, context, DecisionConfig())
@@ -153,7 +153,7 @@ def test_decision_ids_repeat_for_identical_inputs_and_change_with_policy_version
 
 
 def test_context_quality_must_be_complete():
-    snapshot = make_snapshot({"BTCUSDT": "2"})
+    snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "1"})
     context = make_context(snapshot)
     incomplete = replace(context, quality=ContextQuality.PARTIAL)
     result = build_decision_cycle(snapshot, incomplete, DecisionConfig())
