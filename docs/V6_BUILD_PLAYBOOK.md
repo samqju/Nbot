@@ -47,7 +47,9 @@ Use one deployable application with internal modules. Do not split into multiple
 
 A module may call the contract of another boundary, but it must not duplicate that boundary's state or decision rules.
 
-## 4.1 Initial package boundaries
+## 4. Package, configuration, risk and verification contracts
+
+### 4.1 Initial package boundaries
 
 Use one installable Python package named `nbot`. These are internal ownership boundaries, not separate services:
 
@@ -116,7 +118,7 @@ Tests are organized by observable contract, not by implementation convenience:
 
 For each milestone change, run focused tests, the full relevant suite, and the milestone acceptance suite. Record exact command, commit, counts (passed/failed/skipped), and any environment limitation. Inspection is not a test run. M0 is a document/design gate and does not claim runtime tests; M1 must implement and execute these tests before its gate can pass.
 
-## 6. Canonical record contracts
+## 5. Canonical record contracts
 
 All timestamps are UTC Unix milliseconds. All prices, quantities, rates, and financial values use decimal-safe representations at persistence and execution boundaries. Floating-point values may be used internally for research calculations only when conversion and rounding rules are explicit.
 
