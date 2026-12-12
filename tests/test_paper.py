@@ -314,3 +314,49 @@ def test_trade_record_contains_cost_and_precision_lineage():
     assert record.payload["price_tick_size"] == "0.01"
     assert record.payload["market_quantity_step_size"] == "0.001"
     assert record.payload["execution_policy_digest"] == book.events[0].payload["execution_policy_digest"]
+
+
+def test_long_protective_stop_triggers_on_bid_not_mid_or_ask():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    closed = book.evaluate_stop(
+        trade.trade_id,
+        quote(bid="94.90", ask="95.00", time_ms=exit_time - 1000),
+        exit_time,
+        funding(end=exit_time),
+    )
+    assert closed.status == TradeStatus.CLOSED
+    assert closed.exit_reason == ExitReason.STOP
+    assert closed.exit_price < Decimal("94.90")
+
+
+def test_short_protective_stop_triggers_on_ask():
+    book = engine()
+    trade = book.open_trade(
+        decision(side=Side.SHORT), rules(), quote(), Decimal("105"), NOW_MS
+    )
+    exit_time = NOW_MS + 60000
+    closed = book.evaluate_stop(
+        trade.trade_id,
+        quote(bid="105.00", ask="105.10", time_ms=exit_time - 1000),
+        exit_time,
+        funding(end=exit_time),
+    )
+    assert closed.status == TradeStatus.CLOSED
+    assert closed.exit_reason == ExitReason.STOP
+    assert closed.exit_price > Decimal("105.10")
+
+
+def test_untriggered_stop_leaves_position_open_without_emitting_close():
+    book = engine()
+    trade = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+    exit_time = NOW_MS + 60000
+    unchanged = book.evaluate_stop(
+        trade.trade_id,
+        quote(bid="99.90", ask="100.00", time_ms=exit_time - 1000),
+        exit_time,
+        funding(end=exit_time),
+    )
+    assert unchanged.status == TradeStatus.OPEN
+    assert len(book.events) == 1
