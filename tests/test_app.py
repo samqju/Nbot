@@ -349,6 +349,12 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
                     "a": "100.30", "A": "10",
                 })
                 assert state.status.value == "LIVE"
+                trade_state = on_event({
+                    "e": "aggTrade", "a": 102, "f": 1002, "l": 1002,
+                    "p": "100.25", "q": "0.2", "T": NOW_MS + 1000,
+                    "E": NOW_MS + 1000, "m": False, "s": name,
+                })
+                assert trade_state.status.value == "LIVE"
             stop_event.set()
 
     try:
@@ -359,6 +365,7 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
             now_ms_fn=lambda: NOW_MS + 1000,
         ))
         assert app.market_stream.ready
+        assert app.trade_stream.ready
         assert len(app.market_stream.active_symbols) == len(cycle.decisions.shortlist)
     finally:
         store.close()
