@@ -43,9 +43,12 @@ class FakeTransport:
         self.calls.append(path)
         if path in self.errors:
             error = self.errors[path]
-            if isinstance(error, Exception):
-                raise error
-            raise error.pop(0)
+            if isinstance(error, list):
+                next_error = error.pop(0)
+                if not error:
+                    del self.errors[path]
+                raise next_error
+            raise error
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
