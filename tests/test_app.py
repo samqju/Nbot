@@ -287,3 +287,22 @@ def test_application_stream_is_limited_to_shortlist_and_reconciles_after_disconn
         assert app.market_stream.ready
     finally:
         store.close()
+
+
+
+def test_application_rejects_stale_rest_snapshot_for_stream_reconciliation(tmp_path):
+    from dataclasses import replace
+
+    app, store, _ = make_app(tmp_path / "stale-stream-app.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        stale_snapshot = replace(
+            cycle.snapshot,
+            exchange_time_ms=NOW_MS - 120000,
+        )
+        stale_cycle = replace(cycle, snapshot=stale_snapshot)
+        assert not app.activate_stream_shortlist(stale_cycle)
+        assert not app.market_stream.ready
+        assert all(state.quote is None for state in app.market_stream.states)
+    finally:
+        store.close()

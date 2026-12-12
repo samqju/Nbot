@@ -235,7 +235,10 @@ class V6Application:
         self.market_stream.set_active_symbols(symbols)
         if cycle.snapshot.exchange_time_ms is None:
             return False
-        return self.market_stream.reconcile(cycle.snapshot, cycle.snapshot.exchange_time_ms)
+        return self.market_stream.reconcile(
+            cycle.snapshot,
+            self.market_adapter.current_time_ms(),
+        )
 
     def mark_market_stream_disconnected(self) -> None:
         self.market_stream.mark_disconnected()
