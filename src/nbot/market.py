@@ -197,6 +197,10 @@ class BinancePublicMarketAdapter:
         self._now_fn = now_fn
         self._sleep_fn = sleep_fn
 
+    def current_time_ms(self) -> int:
+        """Return the adapter's injected UTC clock as Unix milliseconds."""
+        return int(as_utc(self._now_fn()).timestamp() * 1000)
+
     def _get(self, path: str) -> object:
         for attempt in range(self._config.max_retries + 1):
             try:
