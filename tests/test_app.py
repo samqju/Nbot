@@ -43,6 +43,7 @@ def book(name, bid="100.20", ask="100.30", time_ms=NOW_MS - 1000):
 
 class FakeTransport:
     def __init__(self, missing_quote=False):
+        self.calls = []
         self.exchange = {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
         self.tickers = [ticker("BTCUSDT", "2.0"), ticker("ETHUSDT", "-1.5")]
         self.books = [book("BTCUSDT")] if missing_quote else [book("BTCUSDT"), book("ETHUSDT")]
@@ -54,6 +55,7 @@ class FakeTransport:
         ]
 
     def get_json(self, path):
+        self.calls.append(path)
         if path.startswith("/fapi/v1/fundingRate?"):
             query = parse_qs(urlparse(path).query)
             symbol_name = query["symbol"][0]
@@ -210,5 +212,46 @@ def test_app_fetches_and_persists_funding_history_before_paper_close(tmp_path):
         assert closed.funding_source == "binance_usdm_funding_rate_history"
         record_types = [item.record_type for item in store.iter_records()]
         assert record_types[-2:] == ["market.funding_history", "paper.trade.closed"]
+    finally:
+        store.close()
+
+
+def test_complete_m1_vertical_slice_replays_identical_paper_outcome(tmp_path):
+    path = tmp_path / "vertical-slice.sqlite3"
+    app, store, config = make_app(path)
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+        exit_time = NOW_MS + 60000
+        quote_type = type(cycle.snapshot.observations[0].quote)
+        exit_quote = quote_type(
+            symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
+            ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
+        )
+        closed = app.close_paper_trade(
+            trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
+        )
+        assert closed.status.value == "CLOSED"
+        assert [item.record_type for item in store.iter_records()][-2:] == [
+            "market.funding_history", "paper.trade.closed"
+        ]
+        expected_equity = Decimal("10000") + closed.net_pnl
+        restarted = V6Application(config, store).paper_engine(policy())
+        assert restarted.trades[0].trade_id == trade.trade_id
+        assert restarted.trades[0].net_pnl == closed.net_pnl
+        assert restarted.equity == expected_equity
+        assert not restarted.safe_hold
+    finally:
+        store.close()
+
+
+def test_market_adapter_uses_public_get_endpoints_only(tmp_path):
+    app, store, _ = make_app(tmp_path / "public-only.sqlite3")
+    try:
+        app.run_observation_cycle()
+        assert all(path.startswith("/fapi/v1/") for path in app.market_adapter._transport.calls)
+        assert not any("order" in path.lower() or "account" in path.lower() for path in app.market_adapter._transport.calls)
     finally:
         store.close()
