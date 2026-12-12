@@ -17,6 +17,20 @@ def symbol(name, **overrides):
         "quoteAsset": "USDT", "marginAsset": "USDT",
         "contractType": "PERPETUAL", "status": "TRADING",
         "onboardDate": NOW_MS - 100000, "deliveryDate": NOW_MS + 100000000,
+        "filters": [
+            {"filterType": "PRICE_FILTER", "tickSize": "0.01"},
+            {"filterType": "LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+            {"filterType": "MARKET_LOT_SIZE", "minQty": "0.001", "stepSize": "0.001"},
+        ],
+    }
+    row.update(overrides)
+    return row
+
+
+def book_ticker(name, **overrides):
+    row = {
+        "symbol": name, "bidPrice": "100.20", "bidQty": "10",
+        "askPrice": "100.30", "askQty": "10", "time": NOW_MS - 1000,
     }
     row.update(overrides)
     return row
@@ -32,9 +46,12 @@ def ticker(name, **overrides):
 
 
 class FakeTransport:
-    def __init__(self, exchange=None, tickers=None, server_time=None, errors=None):
+    def __init__(self, exchange=None, tickers=None, server_time=None, errors=None, book_tickers=None):
         self.exchange = exchange if exchange is not None else {"symbols": [symbol("BTCUSDT"), symbol("ETHUSDT")]}
         self.tickers = tickers if tickers is not None else [ticker("BTCUSDT"), ticker("ETHUSDT")]
+        self.book_tickers = book_tickers if book_tickers is not None else [
+            book_ticker(row["symbol"]) for row in self.exchange["symbols"]
+        ]
         self.server_time = server_time if server_time is not None else {"serverTime": NOW_MS}
         self.errors = errors or {}
         self.calls = []
@@ -52,6 +69,7 @@ class FakeTransport:
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
+            "/fapi/v1/ticker/bookTicker": self.book_tickers,
             "/fapi/v1/time": self.server_time,
         }[path]
 
@@ -187,7 +205,8 @@ def test_adapter_calls_only_public_market_data_get_endpoints():
     fake = FakeTransport()
     adapter(fake).capture_snapshot()
     assert fake.calls == [
-        "/fapi/v1/exchangeInfo", "/fapi/v1/ticker/24hr", "/fapi/v1/time",
+        "/fapi/v1/exchangeInfo", "/fapi/v1/ticker/24hr",
+        "/fapi/v1/ticker/bookTicker", "/fapi/v1/time",
     ]
 
 
@@ -207,3 +226,51 @@ def test_missing_required_exchange_metadata_fails_closed():
     snapshot = adapter(fake).capture_snapshot()
     assert snapshot.coverage.status == CoverageStatus.FAILED
     assert "status" in snapshot.error
+
+
+def test_market_snapshot_contains_exchange_precision_and_side_correct_quote():
+    snapshot = adapter(FakeTransport()).capture_snapshot()
+    btc = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
+    rules = next(item for item in snapshot.eligible_symbols if item.symbol == "BTCUSDT")
+    assert btc.quote.bid_price == Decimal("100.20")
+    assert btc.quote.ask_price == Decimal("100.30")
+    assert rules.price_tick_size == Decimal("0.01")
+    assert rules.market_quantity_step_size == Decimal("0.001")
+    assert rules.market_minimum_quantity == Decimal("0.001")
+
+
+def test_missing_book_quote_makes_coverage_partial():
+    fake = FakeTransport(book_tickers=[book_ticker("BTCUSDT")])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.missing_quote_symbols == ("ETHUSDT",)
+    assert snapshot.observations[1].status == DataStatus.UNAVAILABLE
+
+
+def test_stale_book_quote_is_not_valid_execution_evidence():
+    fake = FakeTransport(book_tickers=[
+        book_ticker("BTCUSDT", time=NOW_MS - 60000), book_ticker("ETHUSDT"),
+    ])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.stale_quote_count == 1
+    assert snapshot.observations[0].status == DataStatus.STALE
+
+
+def test_crossed_book_quote_is_invalid():
+    fake = FakeTransport(book_tickers=[
+        book_ticker("BTCUSDT", bidPrice="101", askPrice="100"), book_ticker("ETHUSDT"),
+    ])
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.PARTIAL
+    assert snapshot.coverage.invalid_quote_count == 1
+    assert snapshot.observations[0].status == DataStatus.INVALID
+
+
+def test_missing_exchange_precision_filters_fail_closed():
+    malformed = symbol("BTCUSDT")
+    malformed["filters"] = []
+    fake = FakeTransport(exchange={"symbols": [malformed]})
+    snapshot = adapter(fake).capture_snapshot()
+    assert snapshot.coverage.status == CoverageStatus.FAILED
+    assert "precision filters" in snapshot.error
