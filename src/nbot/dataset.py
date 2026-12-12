@@ -22,7 +22,11 @@ _LEAKAGE_FEATURE_KEYS = {
     "entry_fee", "exit_fee", "funding_cost", "gross_pnl", "net_pnl",
     "net_pnl_usdt", "net_return_fraction", "net_r_multiple",
     "profitable_after_costs", "exit_reason", "exit_time_ms",
-    "holding_duration_ms", "trade_duration_ms",
+    "entry_time_ms", "entry_quote_time_ms", "exit_quote_time_ms",
+    "holding_duration_ms", "trade_duration_ms", "feature_as_of_ms",
+    "stop_price", "planned_stop_risk", "gross_notional", "quantity",
+    "risk_amount", "execution_policy_digest", "funding_source_digest",
+    "trade_id", "decision_id", "scan_id", "context_id", "config_digest",
 }
 
 
@@ -129,8 +133,8 @@ class OutcomeRecord:
             _require_digest(self.config_digest, "config_digest")
         if not isinstance(self.reason_codes, tuple) or any(not isinstance(x, str) or not x for x in self.reason_codes):
             raise DatasetContractError("reason_codes must be a tuple of non-empty strings")
-        if len(set(self.reason_codes)) != len(self.reason_codes):
-            raise DatasetContractError("reason_codes must be unique")
+        if len(set(self.reason_codes)) != len(self.reason_codes) or self.reason_codes != tuple(sorted(self.reason_codes)):
+            raise DatasetContractError("reason_codes must be sorted and unique")
 
         labels = (self.net_pnl_usdt, self.net_return_fraction, self.net_r_multiple)
         if self.status == OutcomeStatus.MATURE:
@@ -340,7 +344,13 @@ class DatasetManifest:
             raise DatasetContractError("immature trade count does not match immature_trade_ids")
         if self.excluded_trade_count != len(self.excluded_trade_ids):
             raise DatasetContractError("excluded trade count does not match excluded_trade_ids")
-        if not isinstance(self.execution_policy_digests, tuple) or any(not _HEX_DIGEST.fullmatch(x) for x in self.execution_policy_digests):
+        if not isinstance(self.execution_policy_digests, tuple):
+            raise DatasetContractError("execution_policy_digests must be a tuple")
+        if self.execution_policy_digests != tuple(sorted(set(self.execution_policy_digests))):
+            raise DatasetContractError("execution_policy_digests must be sorted and unique")
+        if self.mature_trade_count and not self.execution_policy_digests:
+            raise DatasetContractError("mature rows require at least one execution policy digest")
+        if any(not isinstance(x, str) or not _HEX_DIGEST.fullmatch(x) for x in self.execution_policy_digests):
             raise DatasetContractError("execution_policy_digests must contain SHA-256 digests")
         for name, values in (
             ("included_sample_ids", self.included_sample_ids),
@@ -352,9 +362,11 @@ class DatasetManifest:
                 raise DatasetContractError(f"{name} must be sorted and unique")
         if any(not isinstance(x, str) or not x for x in self.included_sample_ids + self.immature_trade_ids + self.excluded_trade_ids + self.source_record_ids):
             raise DatasetContractError("manifest identifier lists contain invalid values")
+        if not self.source_record_ids:
+            raise DatasetContractError("manifest source_record_ids cannot be empty")
         if not isinstance(self.exclusion_reason_counts, Mapping):
             raise DatasetContractError("exclusion_reason_counts must be a mapping")
-        if any(not isinstance(k, str) or not k or type(v) is not int or v < 0 for k, v in self.exclusion_reason_counts.items()):
+        if any(not isinstance(k, str) or not k or type(v) is not int or v <= 0 for k, v in self.exclusion_reason_counts.items()):
             raise DatasetContractError("exclusion reason counts are invalid")
         if not isinstance(self.feature_coverage, Mapping):
             raise DatasetContractError("feature_coverage must be a mapping")

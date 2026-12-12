@@ -176,3 +176,16 @@ def test_dataset_manifest_rejects_mature_count_not_equal_to_rows():
 def test_dataset_manifest_rejects_invalid_feature_coverage():
     with pytest.raises(DatasetContractError, match="coverage values"):
         DatasetManifest.build(**manifest_values(feature_coverage={"bad": Decimal("1.1")}))
+
+
+
+def test_dataset_row_rejects_trade_execution_metadata_as_features():
+    with pytest.raises(DatasetContractError, match="cannot be features"):
+        dataset_row(features={"stop_price": Decimal("95")})
+
+
+def test_dataset_manifest_requires_source_lineage_and_sorted_policy_digests():
+    with pytest.raises(DatasetContractError, match="source_record_ids cannot be empty"):
+        DatasetManifest.build(**manifest_values(source_record_ids=()))
+    with pytest.raises(DatasetContractError, match="sorted and unique"):
+        DatasetManifest.build(**manifest_values(execution_policy_digests=(DIGEST, "b" * 64)))
