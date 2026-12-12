@@ -246,7 +246,7 @@ For every change:
 
 A failed test must be fixed or explicitly block the milestone. Do not weaken, delete, skip, or rewrite a test merely to obtain a green result. Never report a test as run when it was only inspected.
 
-## 11. Source reuse admission and deviation control
+## 10. Source reuse admission and deviation control
 
 ### Reuse from existing branches
 
@@ -270,7 +270,7 @@ The charter, architecture decisions, playbook, and progress ledger are the contr
 
 A proposed scope or architecture change must document the problem, supporting evidence, smallest viable change, affected contracts/tests, and rollback/migration impact. Obtain explicit user approval before implementing it. Do not silently add features, skip gates, reorder milestones, or work on future-milestone items early. Each session begins by verifying the actual branch/commit and reading the ledger; each session ends by recording exact work, tests, blockers, and one next action.
 
-## 12. Scope and focus control
+## 11. Scope and focus control
 
 Every proposed task must answer all four questions:
 - Which stated requirement does it implement?
