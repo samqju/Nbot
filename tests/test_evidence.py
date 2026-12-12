@@ -104,3 +104,11 @@ def test_store_rejects_unknown_schema_version(tmp_path):
         pass
     with pytest.raises(Exception):
         EvidenceStore(StorageConfig(sqlite_path=str(path), schema_version=2))
+
+
+def test_default_storage_directory_is_created(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with EvidenceStore(StorageConfig()) as store:
+        result = store.append(make_record())
+        assert result.inserted
+    assert (tmp_path / "data" / "nbot.sqlite3").exists()
