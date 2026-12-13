@@ -2,7 +2,7 @@
 
 ## Scope and safety
 
-The installed service runs the public-market observation and evidence-capture loop. It does not automatically open paper positions, does not send exchange orders, and must not be given exchange API credentials. A VPS deployment is a runtime smoke/soak test, not evidence of profitability or model qualification.
+The installed service continuously scans the public market, runs a bounded WebSocket market-data stream between scans, automatically opens eligible simulated paper positions, and monitors their protective stops using fresh live book quotes. It never sends exchange orders and must not be given exchange API credentials. Only completed candle history, decision evidence, trade lifecycle events, funding evidence, and reset events are persisted. Raw WSS quote/trade updates remain in bounded in-memory state and are discarded as they are superseded. A VPS soak is a runtime reliability test, not evidence of profitability or model qualification.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ sudo ./deploy/install.sh /opt/nbot
 
 The installer creates the unprivileged `nbot` account and virtual environment, installs the package, preserves any existing `/etc/nbot/config.toml`, installs service/timer units, performs one real public-data observation and verifies the SQLite database before enabling services. It requires root and uses `runuser`; it does not require exchange credentials.
 
-Review `/etc/nbot/config.toml` before the first run. The example configuration is validated by automated tests. SQLite must remain on persistent local storage. Do not place the database on a network filesystem.
+Review `/etc/nbot/config.toml` before the first run. The example starts the simulated paper account at 10,000 USDT and enables a drawdown reset at 70% of starting equity (7,000 USDT). When the threshold is reached, new entries stop; existing positions remain monitored until closed. The account then resets to 10,000 USDT. Every trade and reset remains permanently in the evidence history, and resets never erase losses from model evaluation. Fee and adverse-slippage assumptions are explicit configuration values. SQLite must remain on persistent local storage. Do not place the database on a network filesystem.
 
 ## Service status and logs
 
@@ -44,7 +44,7 @@ sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml -
 systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 ```
 
-The heartbeat advances after each successful scan. The health file is not a substitute for external monitoring.
+The heartbeat advances after each successful scan/supervision window and reports simulated equity, open positions, reset count, and safe-hold status. The health file is not a substitute for external monitoring.
 
 ## Backups
 
@@ -68,4 +68,4 @@ Before updates, stop the service and create a verified backup. Deploy only a rev
 5. Backup restores and passes integrity verification.
 6. 24–72 hour soak with no unexplained data gaps, crash loops, disk exhaustion or evidence integrity errors.
 
-The service captures observations only. It does not yet run an unattended paper-trade open/close strategy loop.
+The runtime automatically opens selected paper opportunities only when a fresh live WSS quote is available and the existing structural stop/risk rules pass. It continuously monitors protective stops while subscribed. If a stop cannot be safely reconciled—including unavailable funding evidence or stale quotes—the account enters safe hold rather than inventing an exit. The current automated exit policy is protective-stop based; no take-profit or time-based exit policy is enabled. Raw WSS ticks are not written to SQLite.
