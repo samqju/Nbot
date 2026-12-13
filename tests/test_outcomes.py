@@ -67,7 +67,7 @@ def append_sources(store, item, include_funding=True, snapshot_received_at_ms=NO
         "snapshot-record", "market.snapshot", 1, datetime.fromtimestamp(snapshot_received_at_ms / 1000, timezone.utc),
         {
             "snapshot_id": "scan-1", "source_digest": SOURCE_DIGEST,
-            "exchange_time_ms": NOW_MS, "eligible_symbols": ["BTCUSDT"], "coverage": {"status": "COMPLETE"},
+            "exchange_time_ms": NOW_MS, "eligible_symbols": [{"symbol": "BTCUSDT"}], "coverage": {"status": "COMPLETE"},
             "observations": [{
                 "symbol": "BTCUSDT", "status": "COMPLETE",
                 "ticker": {"close_time_ms": NOW_MS - 1, "last_price": "100", "quote_volume": "100000"},
@@ -167,7 +167,7 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
             datetime.fromtimestamp((NOW_MS + 59000) / 1000, timezone.utc),
             {
                 "snapshot_id": "exit-scan", "source_digest": "e" * 64,
-                "exchange_time_ms": NOW_MS + 59000, "eligible_symbols": ["BTCUSDT"],
+                "exchange_time_ms": NOW_MS + 59000, "eligible_symbols": [{"symbol": "BTCUSDT"}],
                 "coverage": {"status": "COMPLETE"},
                 "observations": [{
                     "symbol": "BTCUSDT", "status": "COMPLETE",
