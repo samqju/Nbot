@@ -63,3 +63,16 @@ def test_one_command_installers_cover_system_and_user_modes():
     assert "Keeping existing" in user_installer
     assert "/var/lib/nbot/nbot.sqlite3" in user_installer
     assert "$STATE/nbot.sqlite3" in user_installer
+
+def test_one_command_bootstrap_is_non_destructive_and_fails_on_dependency_errors():
+    repo_root = Path(__file__).resolve().parents[1]
+    bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
+    user_installer = (repo_root / "deploy" / "install-user.sh").read_text(encoding="utf-8")
+    assert "apt-get update" in bootstrap
+    assert "apt-get install -y" in bootstrap
+    assert "|| true" not in bootstrap
+    assert "find \"$ROOT\" -mindepth 1 -maxdepth 1 -exec rm -rf" not in bootstrap
+    assert 'trap \'rm -rf "$TMP"\' EXIT' in bootstrap
+    assert "python3.12 python3.11 python3" in user_installer
+    assert "Do not run user installation as root" in user_installer
+    assert "Keeping existing" in user_installer
