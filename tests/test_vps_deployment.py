@@ -48,4 +48,4 @@ def test_installer_selects_python_311_or_newer_and_fails_clearly():
     installer = (repo_root / "deploy" / "install.sh").read_text(encoding="utf-8")
     assert "python3.12 python3.11 python3" in installer
     assert "Python 3.11+ is required" in installer
-    assert 'PYTHON_BIN="${PYTHON_SELECTED}"' in installer
+    assert 'PYTHON_BIN="$PYTHON_SELECTED"' in installer
