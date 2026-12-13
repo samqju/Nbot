@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Nbot V6 observation heartbeat
+After=nbot.service
+OnFailure=nbot-alert@%n.service
+
+[Service]
+Type=oneshot
+User=nbot
+Group=nbot
+WorkingDirectory=/opt/nbot
+ExecStart=/opt/nbot/.venv/bin/python -m nbot --check --health-file /var/lib/nbot/health.json

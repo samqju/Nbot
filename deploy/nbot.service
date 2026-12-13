@@ -2,6 +2,7 @@
 Description=Nbot V6 public-data observation and evidence service
 Wants=network-online.target
 After=network-online.target
+OnFailure=nbot-alert@%n.service
 StartLimitIntervalSec=300
 StartLimitBurst=5
 

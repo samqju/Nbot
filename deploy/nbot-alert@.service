@@ -1,0 +1,6 @@
+[Unit]
+Description=Record Nbot V6 service failure alert for %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p daemon.err -t nbot-alert "Nbot unit failure: %i. Inspect with journalctl -u %i and verify the health heartbeat."

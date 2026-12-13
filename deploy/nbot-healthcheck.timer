@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Nbot V6 heartbeat check regularly
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=nbot-healthcheck.service
+
+[Install]
+WantedBy=timers.target
