@@ -319,3 +319,29 @@ def test_websocket_client_rejects_duplicate_or_oversized_shortlists(symbols):
         asyncio.run(BinanceBookTickerStreamClient(
             connector=FakeConnector([]),
         ).run(symbols, lambda _item: None, lambda: True, lambda _error: None, asyncio.Event()))
+
+
+
+def test_websocket_client_stops_promptly_when_connection_is_idle():
+    class IdleSocket(FakeSocket):
+        async def __anext__(self):
+            await asyncio.Future()
+
+    async def scenario():
+        stop = asyncio.Event()
+        disconnected = []
+        client = BinanceBookTickerStreamClient(
+            connector=FakeConnector([IdleSocket()]),
+            initial_backoff_seconds=0.001,
+            maximum_backoff_seconds=0.001,
+        )
+        task = asyncio.create_task(client.run(
+            ["BTCUSDT"], lambda _item: None, lambda: True,
+            lambda error: disconnected.append(error), stop,
+        ))
+        await asyncio.sleep(0)
+        stop.set()
+        await asyncio.wait_for(task, timeout=0.2)
+        assert disconnected == [None]
+
+    asyncio.run(scenario())
