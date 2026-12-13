@@ -1433,8 +1433,23 @@ class BinanceBookTickerStreamClient:
                     ready = await self._call(on_reconnect)
                     if not ready:
                         raise MarketDataError("REST reconciliation failed; stream remains paused")
-                    async for raw_message in websocket:
-                        if stop_event.is_set():
+                    iterator = websocket.__aiter__()
+                    while not stop_event.is_set():
+                        message_task = asyncio.create_task(anext(iterator))
+                        stop_task = asyncio.create_task(stop_event.wait())
+                        done, pending = await asyncio.wait(
+                            {message_task, stop_task},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if stop_task in done:
+                            message_task.cancel()
+                            await asyncio.gather(message_task, return_exceptions=True)
+                            break
+                        stop_task.cancel()
+                        await asyncio.gather(stop_task, return_exceptions=True)
+                        try:
+                            raw_message = message_task.result()
+                        except StopAsyncIteration:
                             break
                         if isinstance(raw_message, bytes):
                             raw_message = raw_message.decode("utf-8")
