@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nbot.config import StorageConfig
 from nbot.evidence import EvidenceStore
-from nbot.runtime import backup_database, check_health, load_config, verify_database, write_health
+from nbot.runtime import backup_database, check_health, load_config, verify_database, write_health, _wait_without_stream
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -57,3 +57,33 @@ def test_invalid_health_file_fails_closed(tmp_path: Path):
     ok, message = check_health(tmp_path / "missing.json")
     assert not ok
     assert "unavailable" in message
+
+
+
+def test_empty_scan_wait_is_bounded_and_checks_shutdown(monkeypatch):
+    import nbot.runtime as runtime
+
+    clock = {"now": 0.0}
+    sleeps = []
+
+    def monotonic():
+        return clock["now"]
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += seconds
+
+    monkeypatch.setattr(runtime.time, "monotonic", monotonic)
+    monkeypatch.setattr(runtime.time, "sleep", sleep)
+    _wait_without_stream(1, lambda: False)
+    assert sum(sleeps) == 1
+    assert all(0 < item <= 0.25 for item in sleeps)
+
+    calls = {"count": 0}
+
+    def stop_after_one_sleep(seconds):
+        calls["count"] += 1
+
+    monkeypatch.setattr(runtime.time, "sleep", stop_after_one_sleep)
+    _wait_without_stream(60, lambda: calls["count"] > 0)
+    assert calls["count"] == 1
