@@ -446,6 +446,35 @@ def test_drawdown_reset_waits_for_closed_positions_and_replays_permanently(tmp_p
         assert len(restored.trades) == 2
 
 
+def test_restart_recovers_reset_if_process_stopped_after_final_close(tmp_path):
+    config = PaperConfig(reset_threshold_fraction=Decimal("0.9999"))
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "paper-reset-crash.sqlite3"))) as store:
+        def fail_only_reset(record):
+            if record.record_type == "paper.account.reset":
+                raise RuntimeError("simulated process interruption")
+            store.append(record)
+
+        original = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=fail_only_reset)
+        opened = original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        exit_time = NOW_MS + 60000
+        with pytest.raises(RuntimeError, match="simulated process interruption"):
+            original.close_trade(
+                opened.trade_id,
+                quote(bid="99.00", ask="99.10", time_ms=exit_time - 1000),
+                exit_time, funding(end=exit_time), ExitReason.TIME,
+            )
+        assert original.safe_hold
+        assert [item.record_type for item in store.iter_records()][-1] == "paper.trade.closed"
+        recovered = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not recovered.safe_hold
+        assert recovered.equity == config.starting_equity_usdt
+        assert recovered.reset_count == 1
+        assert [item.record_type for item in store.iter_records()][-1] == "paper.account.reset"
+
+
 def test_open_position_with_changed_execution_policy_restores_to_safe_hold(tmp_path):
     config = PaperConfig()
     original_policy = PaperExecutionPolicy(
