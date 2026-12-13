@@ -506,7 +506,8 @@ def test_m2_structural_dataset_flows_into_m3_wait_gate(tmp_path):
     try:
         cycle = app.run_observation_cycle()
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
-        trade = app.open_selected_paper_trade(cycle, selected.decision_id, None, policy())
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
         exit_time = NOW_MS + 60000
         quote_type = type(cycle.snapshot.observations[0].quote)
         exit_quote = quote_type(
