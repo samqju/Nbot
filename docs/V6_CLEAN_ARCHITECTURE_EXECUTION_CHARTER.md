@@ -112,7 +112,13 @@ Build mature outcome verification, point-in-time features, exclusion audit, immu
 
 ### Milestone 3 — Candidate generation and evaluation
 
-Do not start candidate training until the full-universe structural scanner and pre-decision feature capture have passed acceptance: price/market structure, chart patterns, liquidity, volatility, BTC/broad regime, and independent LONG/SHORT evidence. The 24-hour-change score is only a pipeline baseline. Then add a transparent baseline and reproducible candidate models. Evaluate chronologically on unseen data with purge gaps, cost stress, uncertainty, and clear PASS/FAIL/WAIT outcomes.
+Do not start candidate training until the full-universe structural scanner and pre-decision feature capture have passed acceptance: price/market structure, chart patterns, liquidity, volatility, BTC/broad regime, and independent LONG/SHORT evidence. The 24-hour-change score is only a pipeline baseline.
+
+M3 accepts only frozen, manifest-verified `decision-structure-v1` rows from the declared actual-paper-trades-only population. It uses a fixed non-ML baseline (take all selected paper trades), a no-trade baseline, and one reproducible ridge candidate family. The latest 20% of rows form a chronological holdout; overlapping or near-boundary training labels are purged by a 24-hour gap. Training-only normalization and fixed hyperparameters prevent holdout tuning.
+
+Report after-cost returns, drawdown, tail loss, trade count, selected-sample coverage, prediction error, side/regime stability, and deterministic block-bootstrap uncertainty. Apply a separate +5 bps incremental execution-cost shock to entry notional as a sensitivity check. PASS requires all predefined performance, uncertainty, coverage, stability, and stress gates. Insufficient sample quality produces WAIT.
+
+The first candidate's scope is limited to reranking or abstaining on opportunities already selected by the scanner. Rejected opportunities are not negative labels. M3 PASS is offline research evidence only and cannot authorize deployment, forward paper promotion, or live trading.
 
 ### Milestone 4 — Forward paper probation
 

@@ -118,3 +118,20 @@ No task may be started solely because it is interesting, easy, or already exists
 ## Session handoff rule
 
 The final update of every session must name the current milestone, last verified commit, tests actually executed, blockers, and exactly one next action. At the start of the next session, verify the branch and commit before doing anything else.
+
+
+## Decision 15 — Frozen M3 candidate and evaluation design
+
+M3 is implemented in `src/nbot/m3.py` and is intentionally one small, deterministic research path rather than a strategy factory.
+
+- Admissible input: the exact manifest-verified `decision-structure-v1` dataset and its `actual-paper-trades-only-v1` population. Every included sample ID and row-lineage digest must match the manifest.
+- Research limitation: the M2 dataset contains actual trades selected by the existing scanner. The candidate may rerank or abstain on that selected population only. It cannot learn that rejected opportunities are losses, estimate performance over the entire unselected universe, or introduce new opportunity types.
+- Baselines: (1) take every selected paper-trade sample from the existing fixed scanner policy, and (2) take no trades.
+- Candidate family: one ridge regression model predicts after-cost net R. Feature allowlist, normalization, regularization, decision threshold (predicted R > 0), and feature schema are frozen and included in the artifact digest. No model search or holdout-driven tuning is allowed.
+- Split: latest 20% by decision time is the holdout. Training rows must exit before the holdout boundary less a 24-hour purge. Minimums: 250 total mature rows, 150 purged training rows, 50 holdout rows, 25 candidate holdout trades, 15 per side, and 10 per populated broad-market regime.
+- Evaluation: after-cost total/mean R, win rate, max drawdown, worst trade, CVaR 5%, selected-sample coverage, MAE/RMSE, side/regime stability, and deterministic five-trade block bootstrap with a 95% interval.
+- Stress: apply an additional 5 bps cost shock to entry notional and recompute R. This is a sensitivity scenario layered on already net-of-cost outcomes; it is not presented as measured exchange cost.
+- PASS: positive after-cost and stressed mean R; positive bootstrap lower bound; total and mean R better than the fixed baseline; drawdown no worse; minimum sample/coverage and side/regime stability gates met. Otherwise FAIL or WAIT with reason codes.
+- Artifacts and reports are immutable, digest-bound, idempotently persisted, and integrity-checked. A PASS does not authorize M4 probation or live trading.
+
+M3 implementation acceptance and empirical candidate qualification are separate. If live-collected mature structural data is insufficient, M3 is software-complete while the empirical candidate status correctly remains WAIT.

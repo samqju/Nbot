@@ -221,9 +221,21 @@ Add complete lifecycle accounting, funding reconciliation, maturity, point-in-ti
 Exit only when replay produces identical dataset digests and every included label has verified lineage and complete after-cost accounting.
 
 ### M3 — Candidate generation and independent evaluation
-Add a baseline and reproducible candidate training. Evaluate chronologically on unseen data with purging, stress tests, and uncertainty reporting.
+Add a transparent non-ML baseline, a reproducible candidate family, immutable model artifacts, chronological holdout evaluation, purge controls, after-cost and incremental-cost stress, uncertainty, and explicit PASS/FAIL/WAIT reporting.
 
-Exit only when evaluation is repeatable from frozen inputs and the report can correctly return PASS, FAIL, or WAIT.
+Exit only when:
+- Only a frozen `decision-structure-v1` dataset manifest with a verified `actual-paper-trades-only-v1` population and exact row/lineage digest match is accepted.
+- At least 250 mature rows exist; the chronological split reserves the latest 20% as holdout, with at least 150 purged training rows and 50 holdout rows. Training rows whose exit is not earlier than the holdout boundary minus the 24-hour purge are removed.
+- One fixed ridge model family is trained with a frozen feature allowlist, training-only normalization, fixed regularization, feature coverage gate, source digest, feature schema, code revision, configuration, policy digest, and training sample identities.
+- The model artifact is reproducible from identical inputs. No repeated tuning or feature selection against the holdout is permitted.
+- The fixed non-ML baseline (take every selected paper-trade opportunity) and a no-trade baseline are reported alongside candidate results.
+- Holdout reporting includes after-cost net R, total R, mean R, win rate, max drawdown, worst trade, CVaR 5%, selected-sample coverage, prediction error, side stability, broad-regime stability, and deterministic block-bootstrap uncertainty.
+- Candidate results are tested with an additional 5 bps execution-cost shock applied to entry notional. This is a fixed sensitivity scenario, not a claim about observed market costs.
+- PASS requires positive after-cost and stressed mean R, a positive 95% block-bootstrap lower bound, improvement over the fixed baseline in total and mean R, no worse drawdown, minimum side/regime samples, and minimum candidate coverage. Otherwise return FAIL or WAIT with explicit reasons.
+- Model and evaluation records persist idempotently in the evidence store and integrity is rechecked.
+- The model scope is restricted to reranking/abstaining on opportunities already selected by the current scanner. Rejected opportunities are not mislabeled as losses. PASS does not authorize deployment or paper promotion.
+
+M3 software completion does not require a PASS candidate. If the actual mature dataset is below the stated sufficiency gates, the correct empirical result is WAIT and no candidate artifact is generated.
 
 ### M4 — Forward paper probation
 Run frozen candidates prospectively with separate paper books, fixed policies, minimum duration/sample/coverage, and risk gates.
