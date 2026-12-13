@@ -203,6 +203,31 @@ def test_incomplete_quote_coverage_persists_unscorable_decisions_and_empty_short
         store.close()
 
 
+def test_paper_entry_derives_protective_stop_from_confirmed_structure(tmp_path):
+    app, store, _ = make_app(tmp_path / "automatic-structural-stop.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, None, policy())
+        if trade.side.value == "LONG":
+            assert trade.stop_price < trade.entry_price
+            assert any(
+                isinstance(item.features.get("last_swing_low_1h"), Decimal)
+                or isinstance(item.features.get("last_swing_low_4h"), Decimal)
+                for item in cycle.structure_evidence if item.symbol == trade.symbol
+            )
+        else:
+            assert trade.stop_price > trade.entry_price
+            assert any(
+                isinstance(item.features.get("last_swing_high_1h"), Decimal)
+                or isinstance(item.features.get("last_swing_high_4h"), Decimal)
+                for item in cycle.structure_evidence if item.symbol == trade.symbol
+            )
+        assert trade.stop_price % trade.price_tick_size == 0
+    finally:
+        store.close()
+
+
 def test_selected_decision_opens_durable_paper_trade_and_restart_recovers_it(tmp_path):
     path = tmp_path / "app.sqlite3"
     app, store, config = make_app(path)
