@@ -524,9 +524,17 @@ class V6Application:
         now_ms_fn=None,
     ) -> None:
         """Run shortlist bookTicker streams; every reconnect first captures and reconciles a REST snapshot."""
-        symbols = [item.symbol for item in cycle.decisions.shortlist]
+        # Keep every open paper position subscribed even when it drops out of
+        # the latest shortlist. Open risk takes priority; remaining slots go to
+        # the current ranked shortlist, with a hard exchange-stream cap of 20.
+        open_symbols = (
+            [trade.symbol for trade in self._paper_engine.open_trades]
+            if self._paper_engine is not None else []
+        )
+        shortlist_symbols = [item.symbol for item in cycle.decisions.shortlist]
+        symbols = list(dict.fromkeys(open_symbols + shortlist_symbols))[:20]
         if not symbols:
-            raise MarketDataError("cannot start a market stream with an empty shortlist")
+            raise MarketDataError("cannot start a market stream without shortlisted symbols or open paper positions")
         self.market_stream.set_active_symbols(symbols)
         self.trade_stream.set_active_symbols(symbols)
         stream_client = client or BinanceBookTickerStreamClient()
@@ -591,6 +599,7 @@ class V6Application:
         decision_id: str,
         stop_price: Decimal | None,
         policy: PaperExecutionPolicy,
+        require_live_stream: bool = False,
     ) -> PaperTrade:
         decision = next(
             (item for item in cycle.decisions.decisions if item.decision_id == decision_id),
@@ -612,6 +621,8 @@ class V6Application:
             raise ValueError("snapshot has no trustworthy exchange time")
         reference_time_ms = self.market_adapter.current_time_ms()
         stream_quote = self.market_stream.quote_for(decision.symbol, reference_time_ms)
+        if require_live_stream and stream_quote is None:
+            raise PaperTradeRejected("LIVE_STREAM_QUOTE_REQUIRED")
         executable_quote = stream_quote or observation.quote
         if stop_price is None:
             evidence = next(
