@@ -1,4 +1,5 @@
 import pytest
+from dataclasses import replace
 from datetime import datetime, timezone
 import asyncio
 from decimal import Decimal
@@ -436,6 +437,39 @@ def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_ti
         stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
         with pytest.raises(PaperTradeRejected, match="QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT"):
             app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+    finally:
+        store.close()
+
+
+def test_deep_confirmation_pool_is_bounded_and_direction_neutral(tmp_path):
+    app, store, config = make_app(tmp_path / "deep-pool.sqlite3")
+    try:
+        snapshot = app.market_adapter.capture_snapshot()
+        original = app._deep_candidate_symbols(snapshot)
+        assert len(original) == 2
+
+        market = replace(config.market, deep_candidate_limit=1)
+        bounded_config = replace(config, market=market)
+        bounded_app = V6Application(
+            bounded_config, store,
+            BinancePublicMarketAdapter(market, transport=FakeTransport(), now_fn=lambda: NOW),
+        )
+        bounded = bounded_app._deep_candidate_symbols(snapshot)
+        assert len(bounded) == 1
+
+        reversed_observations = tuple(
+            replace(
+                item,
+                ticker=replace(
+                    item.ticker,
+                    price_change_percent=-item.ticker.price_change_percent,
+                ),
+            )
+            if item.ticker is not None else item
+            for item in snapshot.observations
+        )
+        direction_reversed = replace(snapshot, observations=reversed_observations)
+        assert bounded_app._deep_candidate_symbols(direction_reversed) == bounded
     finally:
         store.close()
 
