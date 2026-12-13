@@ -40,3 +40,12 @@ def test_vps_shell_scripts_pass_syntax_check():
             check=False,
         )
         assert result.returncode == 0, f"{script}: {result.stderr}"
+
+
+
+def test_installer_selects_python_311_or_newer_and_fails_clearly():
+    repo_root = Path(__file__).resolve().parents[1]
+    installer = (repo_root / "deploy" / "install.sh").read_text(encoding="utf-8")
+    assert "python3.12 python3.11 python3" in installer
+    assert "Python 3.11+ is required" in installer
+    assert 'PYTHON_BIN="${PYTHON_SELECTED}"' in installer
