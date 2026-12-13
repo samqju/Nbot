@@ -589,7 +589,7 @@ class V6Application:
         self,
         cycle: ObservationCycle,
         decision_id: str,
-        stop_price: Decimal,
+        stop_price: Decimal | None,
         policy: PaperExecutionPolicy,
     ) -> PaperTrade:
         decision = next(
@@ -613,6 +613,24 @@ class V6Application:
         reference_time_ms = self.market_adapter.current_time_ms()
         stream_quote = self.market_stream.quote_for(decision.symbol, reference_time_ms)
         executable_quote = stream_quote or observation.quote
+        if stop_price is None:
+            evidence = next(
+                (item for item in cycle.structure_evidence if item.symbol == decision.symbol),
+                None,
+            )
+            if evidence is None:
+                raise PaperTradeRejected("STRUCTURE_STOP_EVIDENCE_MISSING")
+            reference_entry = (
+                executable_quote.ask_price * (Decimal("1") + policy.adverse_slippage_fraction)
+                if decision.side.value == "LONG"
+                else executable_quote.bid_price * (Decimal("1") - policy.adverse_slippage_fraction)
+            )
+            try:
+                stop_price = self.structure_scanner.derive_protective_stop(
+                    evidence, decision.side, reference_entry, market_symbol.price_tick_size,
+                )
+            except ValueError as exc:
+                raise PaperTradeRejected("STRUCTURAL_STOP_UNAVAILABLE") from exc
         return self.paper_engine(policy).open_trade(
             decision, market_symbol, executable_quote, stop_price, reference_time_ms
         )

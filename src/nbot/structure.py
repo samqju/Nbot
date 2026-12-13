@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 from types import MappingProxyType
 
 from .dataset import _digest, _jsonable
-from .domain import DataStatus, RecordEnvelope
+from .domain import DataStatus, RecordEnvelope, Side
 from .identity import stable_id
 from .market import CandleSnapshot, CompletedCandle
 
@@ -148,6 +148,55 @@ class StructureScanner:
 
     def __init__(self, policy: StructurePolicy | None = None) -> None:
         self.policy = policy or StructurePolicy()
+
+    def derive_protective_stop(
+        self,
+        evidence: StructureEvidence,
+        side: Side,
+        reference_entry_price: Decimal,
+        tick_size: Decimal,
+    ) -> Decimal:
+        """Derive a conservative stop from a confirmed 1h/4h swing and ATR buffer."""
+        if evidence.status != DataStatus.COMPLETE:
+            raise StructureError("structural stop requires complete evidence")
+        if not isinstance(side, Side):
+            raise StructureError("structural stop side is invalid")
+        if (
+            not isinstance(reference_entry_price, Decimal)
+            or not reference_entry_price.is_finite()
+            or reference_entry_price <= 0
+            or not isinstance(tick_size, Decimal)
+            or not tick_size.is_finite()
+            or tick_size <= 0
+        ):
+            raise StructureError("structural stop reference price and tick must be positive")
+        candidates: list[Decimal] = []
+        for interval in self.policy.required_intervals:
+            if interval not in {"1h", "4h"}:
+                continue
+            if side == Side.LONG:
+                swing = evidence.features.get(f"last_swing_low_{interval}")
+                atr = evidence.features.get(f"atr_{interval}")
+                if not isinstance(swing, Decimal) or not isinstance(atr, Decimal):
+                    continue
+                raw_stop = swing - atr * Decimal("0.25")
+                if raw_stop > 0 and raw_stop < reference_entry_price:
+                    rounded = (raw_stop / tick_size).to_integral_value(rounding=ROUND_DOWN) * tick_size
+                    if rounded > 0 and rounded < reference_entry_price:
+                        candidates.append(rounded)
+            else:
+                swing = evidence.features.get(f"last_swing_high_{interval}")
+                atr = evidence.features.get(f"atr_{interval}")
+                if not isinstance(swing, Decimal) or not isinstance(atr, Decimal):
+                    continue
+                raw_stop = swing + atr * Decimal("0.25")
+                if raw_stop > reference_entry_price:
+                    rounded = (raw_stop / tick_size).to_integral_value(rounding=ROUND_UP) * tick_size
+                    if rounded > reference_entry_price:
+                        candidates.append(rounded)
+        if not candidates:
+            raise StructureError("no valid confirmed swing and ATR combination for protective stop")
+        return max(candidates) if side == Side.LONG else min(candidates)
 
     def analyze(
         self,
