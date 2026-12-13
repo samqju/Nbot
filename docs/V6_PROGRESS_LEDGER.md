@@ -1,84 +1,77 @@
 # NBOT V6 — Progress Ledger
 
-**Last updated:** 2026-12-12  
+**Last updated:** 2026-12-13  
 **Working branch:** `work/v6-clean-architecture`  
-**Last verified implementation commit:** `96f074ec8936b6cc5242dee7436b560254e6f149`  
-**Latest verified branch commit:** `a646e017c90463848fc5020626db911d297e28b3`  
-**Latest verified CI:** workflow run #140; compile succeeded; **219 tests passed, 0 failed**.
+**Verified implementation commit:** `69c56500fa003a543049d818a8f3d6e70771e1c1`  
+**Latest verified CI:** GitHub Actions run #168 — compile succeeded; **232 tests passed, 0 failed**.
 
 ## Current position
 
-- **M0 — PASS.**
-- **M1 — PASS at the contract and automated-test gate.**
-- **M2 — PASS for the initial decision-context dataset pipeline.**
+- **M0 — PASS.** The governing design, scope, ownership, contracts, safety rules, and milestone gates are frozen.
+- **M1 — PASS.** The integrated public-observation-to-paper path and structural scanner are implemented and covered by contract/integration tests.
+- **M2 — PASS.** Mature outcomes, point-in-time decision-context and structural feature schemas, exclusion accounting, immutable manifests, and deterministic rebuilds are implemented and tested end to end.
+- **M3 — NOT STARTED.** Candidate generation and independent evaluation have not begun.
+- **M4 — NOT STARTED.** Forward paper probation has not begun.
+- **M5 — DEFERRED.** Future live-authority design remains separate; no live order capability is present.
 
-The governing V6 documents remain the scope authority. The current branch is a clean V6 application with only its own package, tests, workflow, and governing documents.
+These PASS results mean the specified software contracts and automated acceptance tests pass. They do not mean the system has demonstrated profitable trading or been validated against a live exchange session.
 
 ## Source-selection rule
 
-A comparative review examined representative patterns in market-data adapters, stream reliability, decision/outcome ledgers, chronological replay, candidate training, paper contests, execution safety/recovery, and model governance. This was a pattern-level review, not a complete file-by-file audit of every available branch.
+Existing repository branches are reference libraries only. No code, package, dependency, feature, configuration, workflow, file, or architecture is imported merely because it exists or previously worked. Any future reuse requires an admission review of the exact source, behavior, tests, dependencies, limitations, and V6-native acceptance tests. The default for unreviewed material is DO NOT COPY.
 
-**Binding decision:** build from V6 contracts. Existing repository material is reference-only. No code, package, dependency, feature, configuration, workflow, file, or architecture may be imported merely because it exists or previously worked. The default for unreviewed material is DO NOT COPY. Any future reuse requires a specific admission review of its exact source, behavior, tests, dependencies, limitations, and V6-native acceptance tests. No bulk merges or directory copies.
+## M0 — Design and scope freeze
 
-## Milestone status
+- One Python application and one canonical SQLite evidence store.
+- Explicit owners for market observation, context/decision, evidence, paper execution, dataset construction, and later research/governance responsibilities.
+- Typed configuration, UTC timestamps, stable identities, versioned records, append-only evidence, source digests, and fail-closed recovery.
+- Public market observation has no exchange credentials, signed account endpoints, or order authority.
+- Frozen simulation-only risk baseline: 10,000 USDT virtual equity, maximum five concurrent positions, 0.25% per-position initial-stop risk, 1.00% aggregate open initial-stop risk, and 1.0× gross-notional cap.
+- Milestone order and acceptance strategy are documented in the charter and build playbook.
 
-| Milestone | Status | Evidence / remaining work |
-|---|---|---|
-| M0 — Design and scope freeze | PASS | Architecture boundaries, canonical records, configuration, safety rules, source admission, change control, and acceptance plan are documented. |
-| M1 — Observation-to-paper | PASS | Full-universe REST coverage, market context, two-sided decisions, bounded shortlist, completed candles, public WebSocket feed and reconnect state, durable evidence, conservative paper lifecycle, funding, and restart replay are connected and tested. |
-| M2 — Evidence-to-dataset | PASS | Typed outcome/row/manifest contracts, `OutcomeProjector`, and `DatasetBuilder` are implemented. Mature actual paper trades become point-in-time rows; rejected and unscorable decisions remain in population counts; exclusions have reason codes; rows and manifests are persisted idempotently with row/source digests. CI: 219 passed. |
-| M3 — Candidate generation/evaluation | NOT STARTED | Transparent baseline, reproducible candidates, purged chronological evaluation, cost stress, and uncertainty. |
-| M4 — Forward paper probation | NOT STARTED | Prospective separate paper books, minimum duration/sample/coverage, risk gates, and explicit review. |
-| M5 — Future authority design | DEFERRED | Separate future design only. No live-order capability in the research runtime. |
+## M1 — Observation-to-paper
 
-## M1 implementation notes
-
-- `nbot.config`, `nbot.domain`, `nbot.identity`, and `nbot.clock` provide strict settings, canonical statuses/records, stable IDs, and UTC handling.
-- `nbot.evidence` provides append-only SQLite records, idempotent writes, integrity verification, replay, and safe hold.
-- `nbot.market` captures the full eligible USDT perpetual universe, 24-hour tickers, best bid/ask quotes, exchange precision, funding history, and completed candles for the current shortlist.
-- Candle capture records source digests and point-in-time cutoffs; still-forming candles are excluded and continuity/invalidity are tested.
-- `nbot.context` provides a versioned BTC and broad-market baseline. Insufficient coverage is UNSCORABLE, not neutral evidence.
-- `nbot.decision` evaluates LONG and SHORT independently and selects at most 20 unique symbols.
-- The initial decision score uses 24-hour price change as a transparent pipeline baseline. It is **not** the final structure/pattern-based market scanner and is not a validated trading strategy. M3 cannot begin until pre-decision structural, pattern, liquidity, volatility, and regime evidence is captured across the eligible universe.
-- The public WebSocket client subscribes only to the bounded shortlist for book-ticker and aggregate-trade evidence. Duplicate, out-of-order, stale, gap, disconnect, and reconnect/reconciliation states are handled. Stream records preserve exchange event time separately from local receive time. Stream events are persisted before state mutation. Stopping the feed invalidates its quotes.
-- Paper entries use a fresh stream quote when available, otherwise the REST quote only if it remains aligned and fresh. LONG/SHORT fills use the correct executable side, visible top-of-book quantity, fees, slippage, funding, risk limits, and durable lifecycle events.
-- The paper entry path still requires a structural stop price from its caller. A market-structure stop generator has not yet been built.
+- Captures the eligible Binance USDⓈ-M USDT perpetual universe, exchange precision, 24-hour ticker data, top-of-book quotes, timestamps, exclusions, and exact coverage status.
+- Captures BTC and broad-market context with explicit quality status.
+- Captures required 1-hour/4-hour completed candles for every eligible symbol before decisions. A bounded deep pool receives 15-minute/5-minute confirmation based only on non-directional quote volume, spread, and book depth.
+- Structural analysis includes multi-timeframe trend, confirmed swings, break-of-structure, range breakouts, double tops/bottoms, triangle candidates, engulfing candles, ATR/ATR percentage, relative volume, and support/resistance distances.
+- LONG and SHORT evidence is computed separately. Every eligible symbol receives side-specific selected, rejected, or unscorable decision records. The shortlist is bounded at twenty unique symbols with no quota.
+- Candle and structure records are persisted before decisions. Decision records bind the exact structure and candle source identities/digests.
+- Public stream state handles stale/out-of-order/duplicate/gap/disconnect/reconnect conditions. Stream receive time is preserved separately from exchange event time.
+- Paper execution uses executable bid/ask sides, conservative slippage, explicit fees, funding treatment, exchange precision, stop validation, per-trade and aggregate risk limits, gross exposure limits, durable lifecycle events, and restart replay.
 - No exchange credentials, signed account endpoints, or live-order client are present.
-- CI tests use controlled fake REST/WebSocket transports. A live exchange connection has **not** been smoke-tested in this work. Passing tests do not prove profitability.
 
-## M2 implementation notes
+## M2 — Evidence-to-dataset
 
-- `V6_M2_OUTCOME_DATASET_CONTRACT.md` freezes the maturity, point-in-time, label, lineage, population, and deterministic-manifest rules.
-- `nbot.dataset` provides typed immutable `OutcomeRecord`, `DatasetRow`, and `DatasetManifest` contracts with decimal-safe canonical serialization, stable identities, feature/label separation, row-content digests, and manifest count reconciliation.
-- `nbot.outcomes.OutcomeProjector` reads verified paper lifecycle evidence and persists stable, source-digest-bound outcome records. Open trades remain IMMATURE; unresolved, incomplete, conflicting, unlinked, or unaccounted trades are EXCLUDED. Rejected decisions do not become losses.
-- MATURE requires matching decision/snapshot/context, entry and exit quote-source records received before fills, complete funding coverage, conservative side-correct fills, and exact after-cost accounting reconciliation.
-- `nbot.dataset_builder.DatasetBuilder` creates point-in-time rows, counts the complete decision/trade populations, persists immutable `dataset.row` and `dataset.manifest` records, and reproduces the same dataset identity from the same inputs.
-- The initial `decision-context-v1` feature schema uses only decision-time snapshot/context data. Candle history is currently fetched after decisions and is prohibited from the corresponding feature set.
+- Outcome projection verifies the actual paper lifecycle, originating selected decision, snapshot/context, structural evidence and candle lineage, quote source records, funding coverage, execution policy, source/config digests, and exact after-cost accounting.
+- OPEN trades remain IMMATURE. Unresolved, conflicting, incomplete, stale, missing-source, or unaccounted trades are EXCLUDED with reason codes.
+- REJECTED and UNSCORABLE decisions remain in manifest population accounting; neither becomes a losing label. Selected decisions without actual paper entries are not fabricated into trades.
+- The context feature schema is retained for pipeline validation. The structural feature schema requires the exact pre-decision structure record and its source candle records; it verifies status, symbol, decision time, receive time, cutoff, source IDs, and lineage before admitting interval-qualified features.
+- Labels remain separate from features. Mature labels include net PnL, net return, R multiple, and after-cost profitability.
+- Dataset rows and manifests are immutable, source-bound, deterministic, idempotently persisted, and rebuilt from the same source population/cutoff/schema/rules with the same identity and digest.
+- A new end-to-end test exercises a real application observation cycle, structural decision, paper open/close, outcome verification, and structural dataset row. This exposed and fixed a real schema mismatch in universe membership verification: persisted eligible symbols are objects containing a `symbol` field, not bare strings.
 
-## Verification performed
+## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified latest branch commit: `a646e017c90463848fc5020626db911d297e28b3`.
-- GitHub Actions workflow run #140 ran `python -m compileall -q src tests` successfully.
-- GitHub Actions workflow run #140 ran `python -m pytest -q`: **219 passed, 0 failed**.
-- The current working tree contains 35 text/source/test/workflow files. A scan of all of them found no prohibited historical labels or references to prior architecture names.
-- `main` remains at `d497e961e2891c43669d64f2a16d210011d703a4`; it was not changed by this work. PR #52 remains closed and unmerged.
-- Tests cover full-universe coverage, partial/stale data, BTC/broad context, two-sided decisions, shortlist uniqueness, completed-candle finality and continuity, stream state/reconnect/receive time, evidence persistence, conservative paper execution, quote-source lineage, funding, after-cost accounting, outcomes, dataset row/manifest persistence, and deterministic rebuild.
-- This is an infrastructure and evidence-pipeline acceptance result. It is not evidence of a profitable strategy.
+- Verified implementation commit: `69c56500fa003a543049d818a8f3d6e70771e1c1`.
+- GitHub Actions run #168: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49062553165).
+- `python -m compileall -q src tests`: passed.
+- `python -m pytest -q`: **232 passed, 0 failed**.
+- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/stop behavior, restart replay, outcome maturity/exclusion, structural feature admission, and deterministic dataset persistence.
+- The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
+- Passing tests prove implementation contracts, not predictive value, trading expectancy, or profitability.
+- `main` remains untouched; all work is on the V6 working branch.
 
-## Non-negotiable next action
+## Next controlled step
 
-**M2 is complete for the initial pipeline-validation feature schema.** The next task is to build the full-universe structural evidence scanner and move required candle/market-structure capture before each decision. It must evaluate structure, chart patterns, liquidity, volatility, BTC/broad regime, and LONG/SHORT independently; persist selected, rejected, and unscorable evidence; and keep the shortlist at no more than twenty unique symbols.
-
-**M3 remains blocked** until this scanner and its point-in-time feature capture pass their own acceptance tests. The 24-hour-change score is only a pipeline baseline, not a model-training population.
-
-Do not train models or tune for returns before this gate passes.
+M0–M2 are complete at their software acceptance gates. M3 may now be designed and implemented as its own milestone: establish a transparent baseline, freeze dataset sufficiency and sample-quality gates, create reproducible candidates only from mature structural-schema rows, and evaluate chronologically on unseen data with purge gaps, after-cost metrics, cost stress, uncertainty, and explicit PASS/FAIL/WAIT outcomes. Do not start training merely because a dataset exists. Do not enable live trading.
 
 ## Session handoff
 
-At the start of every session:
-1. Read this ledger, the build playbook, and the architecture decisions.
+At the start of each session:
+1. Read this ledger, the build playbook, architecture decisions, scanner specification, and M2 dataset contract.
 2. Verify the current branch and commit.
-3. Check the tree for unplanned files.
-4. Continue only the single next action recorded above.
-5. Update this ledger with exact commit and tests actually executed before ending the session.
+3. Inspect the tree for unplanned files and prohibited historical references.
+4. Continue only the next milestone task.
+5. Update this ledger with exact commit and test evidence before ending the session.

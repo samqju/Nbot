@@ -1,6 +1,6 @@
 # NBOT V6 — Full-Universe Structural Scanner Specification
 
-**Status:** Binding design for the next implementation stage  
+**Status:** Implemented and regression-tested on the V6 working branch  
 **Purpose:** Replace the temporary 24-hour-change ranking baseline with point-in-time, explainable market-structure evidence.  
 **Authority:** This specification is a hard prerequisite for candidate-model training.
 
@@ -161,9 +161,13 @@ Candidate-model training is prohibited until all of the following are true:
 8. The dataset builder emits the exact structural feature schema and proves point-in-time cutoffs.
 9. The complete regression and end-to-end suite passes.
 
-Until then, the current decision-context dataset is useful only for pipeline validation. It is not approved for candidate training.
+The scanner and structural feature path now have implementation and automated acceptance evidence on the working branch. This is an infrastructure gate only: it does not establish predictive value or profitability. Candidate training remains a separate M3 activity and must still pass its own dataset sufficiency, reproducibility, chronological holdout, purge-gap, cost-stress, and uncertainty gates.
 
-## 8. Implementation sequence
+## 8. Implementation record
+
+The required path is implemented in `src/nbot/market.py`, `src/nbot/structure.py`, `src/nbot/app.py`, `src/nbot/decision.py`, `src/nbot/outcomes.py`, and `src/nbot/dataset_builder.py`. Automated coverage includes deterministic two-sided structure, bearish SHORT evidence, missing/gapped/late candle handling, forming-candle exclusion, persisted pre-decision evidence ordering, bounded direction-neutral deep-pool selection, verified structure/candle source lineage, and an end-to-end mature structural dataset row. See `docs/V6_PROGRESS_LEDGER.md` for the exact verified commit and CI run.
+
+## 9. Implementation sequence (historical design order)
 
 1. Add missing 24-hour ticker range fields and explicit spread/depth calculations.
 2. Implement pure structural calculations and synthetic fixture tests.

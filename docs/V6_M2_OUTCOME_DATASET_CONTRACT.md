@@ -91,11 +91,18 @@ A paper fill is trainable only when its entry and exit quotes can be linked to p
 
 The quote source is execution lineage, not a model feature if it was received after the originating decision.
 
-## 5.2 Current candle-data limitation
+## 5.2 Pre-decision candle and structural evidence
 
-The current observation cycle fetches completed candle history after the decision and shortlist have been created. Those candle records are therefore not admissible as features for that same decision, even when the candle close time is earlier. M2 must exclude them from the feature map until candle data is captured and received before the decision timestamp. The initial dataset may use the decision-time snapshot and context fields only.
+The integrated observation cycle now captures and persists completed candle history and per-symbol structural evidence before it creates either side's decision. The full-universe layer requires the configured 1-hour and 4-hour intervals. A bounded, non-directional quality pool may also receive 15-minute and 5-minute confirmation. Forming candles are counted for audit but excluded from all calculations.
 
-The 24-hour-change decision score is a pipeline baseline, not the final market scanner. Candidate-model training in M3 is blocked until the opportunity process has point-in-time structure, pattern, liquidity, volatility, and regime evidence, evaluates LONG and SHORT independently across the eligible universe, and records those features before each decision.
+Two explicit feature schemas are supported:
+
+- `decision-context-v1`: the original pipeline-validation schema using the decision-time market snapshot and BTC/broad-market context.
+- `decision-structure-v1`: the structural schema. It additionally requires the exact `market.structure` record referenced by the decision, verifies its source candle record IDs and source digest against the mature outcome lineage, and admits only COMPLETE evidence whose candle cutoff and receive time are no later than the decision timestamp.
+
+The structural schema includes the scanner's interval-qualified trend, confirmed swing, break-of-structure, breakout, chart-pattern, ATR/volatility, volume-ratio, support/resistance-distance, deep-confirmation, and independent LONG/SHORT evidence fields. Missing or unscorable structural evidence cannot be converted into numeric zero or silently omitted from a structural-schema row.
+
+The integrated application uses the structural decision path. The 24-hour-change ranking path remains a transparent baseline for isolated pipeline tests only; it is not a substitute for structural evidence and is not approval to train a candidate model.
 
 ## 6. Dataset row contract
 
@@ -162,6 +169,7 @@ M2 cannot pass until tests prove:
 11. A changed feature schema, label rule, execution policy, source population, or cutoff produces a distinct dataset identity.
 12. Feature values and labels remain separate in the serialized dataset.
 13. Every included row and its manifest are persisted idempotently in the evidence store, and the manifest binds the exact row digests.
+14. The structural feature schema requires the exact decision-linked structure record and its source candle records, verifies their digest/identity/time lineage, and persists interval-qualified structure features in a mature row.
 
 ## 10. Explicit non-goals
 
