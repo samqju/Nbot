@@ -88,7 +88,9 @@ class FakeTransport:
             base_as_of = NOW_MS - (NOW_MS % duration)
             rows = []
             direction_up = symbol_name == "BTCUSDT"
-            for index in range(60):
+            # Binance returns the currently-forming interval as the final row.
+            # A 60-row response therefore contains 59 closed candles plus this row.
+            for index in range(59):
                 base = 100 + index * 0.3 if direction_up else 200 - index * 0.3
                 phase = index % 6
                 if phase == 2:
@@ -99,18 +101,25 @@ class FakeTransport:
                     high, low, close = base + 1, base - 1, base + 0.1
                 open_price = base
                 quote_volume = 100000
-                if index == 59:
+                if index == 58:
                     if direction_up:
                         close, high, low = base + 5, base + 6, base - 1
                     else:
                         close, high, low = base - 5, base + 1, base - 6
                     quote_volume = 300000
-                open_time = base_as_of - (60 - index) * duration
+                open_time = base_as_of - (59 - index) * duration
                 rows.append([
                     open_time, str(open_price), str(high), str(low), str(close), "1000",
                     open_time + duration - 1, str(quote_volume), 10, "500", "50000", "0",
                 ])
-            return rows
+            forming_open = base_as_of
+            forming_price = 100 if direction_up else 200
+            rows.append([
+                forming_open, str(forming_price), str(forming_price + 1),
+                str(forming_price - 1), str(forming_price), "0",
+                forming_open + duration - 1, "0", 0, "0", "0", "0",
+            ])
+            return rows[:int(query.get("limit", ["60"])[0])]
         return {
             "/fapi/v1/exchangeInfo": self.exchange,
             "/fapi/v1/ticker/24hr": self.tickers,
