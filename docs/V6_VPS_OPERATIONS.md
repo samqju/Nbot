@@ -2,19 +2,13 @@
 
 ## Scope and safety
 
-The service installed by this guide runs the public-market observation and evidence-capture loop. It does not automatically open paper positions, does not send exchange orders, and must not be given exchange API credentials. The paper-trading engine remains available as a tested application component, but unattended position management is not activated by this service. A VPS deployment is a runtime smoke/soak test, not evidence of profitability or model qualification.
+The installed service runs the public-market observation and evidence-capture loop. It does not automatically open paper positions, does not send exchange orders, and must not be given exchange API credentials. A VPS deployment is a runtime smoke/soak test, not evidence of profitability or model qualification.
 
 ## Requirements
 
-- Ubuntu Server 22.04/24.04 or another systemd Linux distribution.
-- Python 3.11 or newer.
-- Outbound HTTPS and WebSocket access to Binance public market-data endpoints.
-- A persistent disk with space and backup capacity.
-- A dedicated unprivileged account named `nbot`.
+Ubuntu Server 22.04/24.04 or another systemd Linux distribution, Python 3.11+, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity.
 
 ## Install
-
-Run as an administrator, adjusting the repository URL if the deployment source changes:
 
 ```bash
 sudo apt-get update
@@ -30,7 +24,7 @@ sudo install -d -o root -g nbot -m 0750 /etc/nbot
 sudo install -o root -g nbot -m 0640 /opt/nbot/config/nbot.example.toml /etc/nbot/config.toml
 ```
 
-Review the configuration and ensure `sqlite_path` points to persistent storage. No credentials are required or accepted by this observation service.
+Review the config. SQLite must remain on persistent local storage. No credentials are needed.
 
 ## Preflight
 
@@ -39,32 +33,37 @@ sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml -
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
 ```
 
-The first command makes one real public-data observation and writes evidence. Do not proceed if it fails or the database verification fails.
+Do not proceed if either command fails.
 
-## Install and operate systemd service
+## Install service and health monitoring
 
 ```bash
 sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot.service /etc/systemd/system/nbot.service
+sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.service /etc/systemd/system/nbot-healthcheck.service
+sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.timer /etc/systemd/system/nbot-healthcheck.timer
+sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-alert@.service /etc/systemd/system/nbot-alert@.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now nbot
+sudo systemctl enable --now nbot-healthcheck.timer
 sudo systemctl status nbot --no-pager
 sudo journalctl -u nbot -f
 ```
 
-The service restarts after non-zero exit and after machine reboot. Five consecutive observation failures cause a controlled process exit so systemd can restart it. Startup refuses an evidence database already in safe-hold.
+The service restarts after non-zero exit and reboot. Five consecutive observation failures cause a controlled exit. A two-minute timer checks the heartbeat; failures are recorded as systemd unit failures and in the system journal by the alert unit. Connect journal alerts to the VPS provider's monitoring/notification service for out-of-band notifications.
 
 ## Health and database checks
 
 ```bash
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --check --health-file /var/lib/nbot/health.json
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
+systemctl list-timers nbot-healthcheck.timer
 ```
 
-The heartbeat is updated after each successful observation cycle. Configure external monitoring to alert when the health command fails or the systemd unit is not active. The health file is not a substitute for external monitoring.
+The heartbeat advances after each successful scan. The health file is not a substitute for external monitoring.
 
 ## Backups
 
-Install a scheduled backup using the included `deploy/backup.sh` from a root-owned cron/systemd timer. Keep backups off the VPS as well; a local backup does not protect against disk or host loss. Test restoration into a separate database and run `--verify-db` before trusting a backup. Retention in the sample script is 14 days; adjust to the operator's needs.
+Schedule `/opt/nbot/deploy/backup.sh` using a root-owned cron/systemd timer. Keep copies off the VPS too. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required.
 
 ## Stop and update
 
@@ -73,15 +72,15 @@ sudo systemctl stop nbot
 sudo systemctl disable nbot
 ```
 
-Before updating, stop the service and create a verified database backup. Deploy only a reviewed commit, reinstall the package in the existing virtual environment, run the one-shot preflight, then start the service. Do not update a running process in place.
+Before updates, stop service and create a verified backup. Deploy only a reviewed commit, reinstall package, run one-shot preflight, then start the service.
 
-## What the VPS test must prove
+## VPS acceptance / soak checklist
 
-1. Clean installation succeeds on the target Linux image.
-2. One-shot public-data capture succeeds and evidence is persisted.
-3. systemd starts the service and recovers after reboot/process termination.
-4. The heartbeat advances and external alerting detects a stale heartbeat.
-5. SQLite backup restores successfully and passes integrity verification.
-6. A 24–72 hour soak has no unexplained data gaps, repeated crash loops, disk exhaustion, or evidence integrity failures.
+1. Clean installation on target Linux image.
+2. One-shot public-data capture and evidence persistence.
+3. systemd start, process recovery and reboot recovery.
+4. Heartbeat advances; stale heartbeat causes healthcheck failure and journal alert.
+5. Backup restores and passes integrity verification.
+6. 24–72 hour soak with no unexplained data gaps, crash loops, disk exhaustion or evidence integrity errors.
 
-Until those tests pass on the actual VPS, deployment readiness remains unverified. The service currently captures observations; it does not run an unattended paper-trade open/close strategy loop.
+The service captures observations only. It does not yet run an unattended paper-trade open/close strategy loop.
