@@ -170,6 +170,9 @@ def test_m3_evaluation_artifact_records_after_cost_baseline_and_stability():
     assert report.candidate_metrics["trade_count"] == report.candidate_trade_count
     assert report.candidate_coverage == Decimal(report.candidate_trade_count) / Decimal(report.holdout_row_count)
     assert report.no_trade_metrics["trade_count"] == 0
+    assert report.holdout_duration_ms > 0
+    assert report.baseline_trades_per_30d > 0
+    assert report.candidate_trades_per_30d > 0
     assert report.candidate_stress_metrics["mean_r"] < report.candidate_metrics["mean_r"]
     assert report.baseline_stress_metrics["mean_r"] < report.baseline_metrics["mean_r"]
     assert report.prediction_metrics["mae_r"] >= 0
