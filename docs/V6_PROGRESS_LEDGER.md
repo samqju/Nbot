@@ -3,8 +3,8 @@
 **Last updated:** 2026-12-13  
 **Latest governing-document commit:** `e6573cf140617b19ea9825e85c6293a7288507d7`  
 **Working branch:** `work/v6-clean-architecture`  
-**Verified implementation commit:** `69c56500fa003a543049d818a8f3d6e70771e1c1`  
-**Latest verified CI:** GitHub Actions run #170 on the governing-document commit — compile succeeded; **232 tests passed, 0 failed**.
+**Verified implementation commit:** `eaa4b5c259fc87b6bb03346e94371678923886e3`  
+**Latest verified CI:** GitHub Actions run #175 — compile succeeded; **233 tests passed, 0 failed**.
 
 ## Current position
 
@@ -39,7 +39,7 @@ Existing repository branches are reference libraries only. No code, package, dep
 - LONG and SHORT evidence is computed separately. Every eligible symbol receives side-specific selected, rejected, or unscorable decision records. The shortlist is bounded at twenty unique symbols with no quota.
 - Candle and structure records are persisted before decisions. Decision records bind the exact structure and candle source identities/digests.
 - Public stream state handles stale/out-of-order/duplicate/gap/disconnect/reconnect conditions. Stream receive time is preserved separately from exchange event time.
-- Paper execution uses executable bid/ask sides, conservative slippage, explicit fees, funding treatment, exchange precision, stop validation, per-trade and aggregate risk limits, gross exposure limits, durable lifecycle events, and restart replay.
+- Paper execution uses executable bid/ask sides, conservative slippage, explicit fees, funding treatment, exchange precision, and automatic protective stops derived from confirmed 1-hour/4-hour swing levels with a 0.25 ATR buffer and outward tick rounding. Missing valid structure fails closed. Per-trade and aggregate risk limits, gross exposure limits, durable lifecycle events, and restart replay are enforced.
 - No exchange credentials, signed account endpoints, or live-order client are present.
 
 ## M2 — Evidence-to-dataset
@@ -55,11 +55,11 @@ Existing repository branches are reference libraries only. No code, package, dep
 ## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified implementation commit: `69c56500fa003a543049d818a8f3d6e70771e1c1`.
-- GitHub Actions run #170: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49062711393).
+- Verified implementation commit: `eaa4b5c259fc87b6bb03346e94371678923886e3`.
+- GitHub Actions run #175: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49063086362).
 - `python -m compileall -q src tests`: passed.
 - `python -m pytest -q`: **232 passed, 0 failed**.
-- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/stop behavior, restart replay, outcome maturity/exclusion, structural feature admission, and deterministic dataset persistence.
+- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, and deterministic dataset persistence.
 - The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
 - Passing tests prove implementation contracts, not predictive value, trading expectancy, or profitability.
 - `main` remains untouched; all work is on the V6 working branch.

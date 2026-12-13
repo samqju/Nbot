@@ -93,7 +93,7 @@ Build the smallest complete path from public market observation through two-side
 - Completed candles, trend/swing/breakout/pattern/volatility/volume/support-resistance features, and source lineage are validated before decisions. Forming, late, stale, invalid, or gapped evidence is not scored.
 - LONG and SHORT are evaluated independently; selected, rejected, and unscorable records are persisted; the shortlist contains zero to twenty unique symbols.
 - Public stream state, receive-time lineage, gaps, disconnect/reconnect, and REST reconciliation fail safely.
-- Paper entries/exits use executable bid/ask sides, explicit fees/slippage/funding, valid stops, precision-aware sizing, risk/exposure limits, durable events, and deterministic restart recovery.
+- Paper entries/exits use executable bid/ask sides, explicit fees/slippage/funding, automatically derived protective stops from confirmed 1-hour/4-hour swing levels with an ATR buffer and exchange-tick rounding, precision-aware sizing, risk/exposure limits, durable events, and deterministic restart recovery. If no valid structural stop exists, entry fails closed.
 - Automated unit and end-to-end tests pass, and the research runtime contains no credentials, signed account endpoints, or live-order client.
 
 ### Milestone 2 — Evidence-to-dataset
