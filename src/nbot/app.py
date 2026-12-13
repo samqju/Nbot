@@ -434,6 +434,7 @@ class V6Application:
             raise
 
     def _aggregate_trade_history_record(self, history: AggregateTradeHistorySnapshot) -> RecordEnvelope:
+        """Persist backfill coverage/lineage only, never the raw aggregate-trade tape."""
         payload = {
             "symbol": history.symbol,
             "as_of_ms": history.as_of_ms,
@@ -443,20 +444,19 @@ class V6Application:
             "source_digest": history.source_digest,
             "error": history.error,
             "received_at": as_utc(history.received_at).isoformat(),
-            "events": [
-                {
-                    "aggregate_trade_id": item.aggregate_trade_id,
-                    "first_trade_id": item.first_trade_id,
-                    "last_trade_id": item.last_trade_id,
-                    "price": str(item.price),
-                    "quantity": str(item.quantity),
-                    "trade_time_ms": item.trade_time_ms,
-                    "event_time_ms": item.event_time_ms,
-                    "receive_time_ms": item.receive_time_ms,
-                    "buyer_is_maker": item.buyer_is_maker,
-                }
-                for item in history.events
-            ],
+            "event_count": len(history.events),
+            "first_aggregate_trade_id": (
+                history.events[0].aggregate_trade_id if history.events else None
+            ),
+            "last_aggregate_trade_id": (
+                history.events[-1].aggregate_trade_id if history.events else None
+            ),
+            "first_trade_time_ms": (
+                history.events[0].trade_time_ms if history.events else None
+            ),
+            "last_trade_time_ms": (
+                history.events[-1].trade_time_ms if history.events else None
+            ),
         }
         return RecordEnvelope(
             record_id=stable_id(
