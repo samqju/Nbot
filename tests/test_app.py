@@ -456,6 +456,21 @@ def test_paper_entry_uses_live_stream_quote_when_available(tmp_path):
         store.close()
 
 
+def test_automatic_paper_entry_requires_a_live_stream_quote(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-required.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        with pytest.raises(PaperTradeRejected, match="LIVE_STREAM_QUOTE_REQUIRED"):
+            app.open_selected_paper_trade(
+                cycle, selected.decision_id, stop, policy(), require_live_stream=True
+            )
+        assert not app.paper_engine(policy()).trades
+    finally:
+        store.close()
+
+
 def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_time(tmp_path, monkeypatch):
     app, store, _ = make_app(tmp_path / "stale-entry.sqlite3")
     try:
