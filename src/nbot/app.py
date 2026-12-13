@@ -480,6 +480,7 @@ class V6Application:
         client: BinanceBookTickerStreamClient | None = None,
         max_reconnects: int | None = None,
         now_ms_fn=None,
+        on_quote=None,
     ) -> None:
         """Run shortlist bookTicker streams; every reconnect first captures and reconciles a REST snapshot."""
         # Keep every open paper position subscribed even when it drops out of
@@ -531,7 +532,11 @@ class V6Application:
             return True
 
         def on_event(payload):
-            return self.ingest_market_stream_event(payload, current_time_ms())
+            received_at_ms = current_time_ms()
+            state = self.ingest_market_stream_event(payload, received_at_ms)
+            if payload.get("e") == "bookTicker" and on_quote is not None:
+                on_quote(state.quote, received_at_ms)
+            return state
 
         await stream_client.run(
             symbols, on_event, on_reconnect, on_disconnect, stop_event,
