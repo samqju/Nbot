@@ -410,22 +410,30 @@ def test_drawdown_reset_waits_for_closed_positions_and_replays_permanently(tmp_p
     path = tmp_path / "paper-reset.sqlite3"
     with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
         original = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
-        opened = original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
-        # Simulate an account already below its configured drawdown threshold.
-        original._equity = Decimal("9990")
+        first = original.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        second = original.open_trade(
+            decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
+            Decimal("95"), NOW_MS,
+        )
+        first_exit = NOW_MS + 60000
+        original.close_trade(
+            first.trade_id,
+            quote(bid="99.00", ask="99.10", time_ms=first_exit - 1000),
+            first_exit, funding(end=first_exit), ExitReason.TIME,
+        )
         assert original.reset_pending
+        assert original.reset_count == 0
         with pytest.raises(PaperTradeRejected, match="PAPER_ACCOUNT_RESET_PENDING"):
             original.open_trade(
-                decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
-                Decimal("95"), NOW_MS + 1,
+                decision(name="SOLUSDT"), rules("SOLUSDT"), quote("SOLUSDT"),
+                Decimal("95"), first_exit + 1,
             )
-        exit_time = NOW_MS + 60000
-        closed = original.close_trade(
-            opened.trade_id,
-            quote(bid="99.00", ask="99.10", time_ms=exit_time - 1000),
-            exit_time, funding(end=exit_time), ExitReason.TIME,
+        second_exit = NOW_MS + 120000
+        original.close_trade(
+            second.trade_id,
+            quote("ETHUSDT", bid="99.00", ask="99.10", time_ms=second_exit - 1000),
+            second_exit, funding("ETHUSDT", end=second_exit), ExitReason.TIME,
         )
-        assert closed.status == TradeStatus.CLOSED
         assert original.open_trades == ()
         assert original.equity == config.starting_equity_usdt
         assert original.reset_count == 1
@@ -435,7 +443,7 @@ def test_drawdown_reset_waits_for_closed_positions_and_replays_permanently(tmp_p
         assert not restored.safe_hold
         assert restored.equity == config.starting_equity_usdt
         assert restored.reset_count == 1
-        assert restored.trades[0].net_pnl == closed.net_pnl
+        assert len(restored.trades) == 2
 
 
 def test_open_position_with_changed_execution_policy_restores_to_safe_hold(tmp_path):
