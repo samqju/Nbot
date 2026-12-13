@@ -8,22 +8,27 @@ The installed service continuously scans the public market, runs a bounded WebSo
 
 Ubuntu Server 24.04 LTS (recommended) or another systemd Linux distribution with Python 3.11+ installed, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity. Install `git`, `python3-venv`, and `python3-pip` before cloning.
 
-## Checkout and install
+## One-command installation
 
-Use the reviewed V6 branch and pin the exact commit used for the deployment record:
+For a normal unattended VPS, use the system installation. It needs administrator permission because it creates a dedicated service account, writes protected system folders, and enables services at boot. Copy and run this single command:
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y git python3 python3-venv python3-pip
-sudo git clone --branch work/v6-clean-architecture https://github.com/samqju/Nbot.git /opt/nbot
-cd /opt/nbot
-git rev-parse HEAD
-sudo ./deploy/install.sh /opt/nbot
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
 ```
 
-The installer automatically selects an available Python 3.12 or 3.11 interpreter (or a `python3` that meets the minimum); it fails with a clear message if none is installed. Set `PYTHON_BIN=/path/to/python3.11` when a non-default interpreter must be selected. It creates the unprivileged `nbot` account and virtual environment, installs the package, preserves any existing `/etc/nbot/config.toml`, installs service/timer units, performs one real public-data observation and verifies the SQLite database before enabling services. It requires root and uses `runuser`; it does not require exchange credentials.
+It downloads the reviewed branch, installs the required Python virtual-environment packages on apt-based Linux, performs the preflight, and enables the service, heartbeat check, and daily backup. The Nbot process itself runs as the unprivileged `nbot` account. It preserves an existing `/etc/nbot/config.toml` and all evidence data. Review that config before relying on the service.
 
-Review `/etc/nbot/config.toml` before the first run. The example starts the simulated paper account at 10,000 USDT and enables a drawdown reset at 70% of starting equity (7,000 USDT). When the threshold is reached, new entries stop; existing positions remain monitored until closed. The account then resets to 10,000 USDT. Every trade and reset remains permanently in the evidence history, and resets never erase losses from model evaluation. Fee and adverse-slippage assumptions are explicit configuration values. SQLite must remain on persistent local storage. Do not place the database on a network filesystem.
+A no-sudo user installation is also available:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | bash
+```
+
+This installs into your home directory and uses systemd user services. It does not modify system files or create a system account. Important: unattended operation after logout/reboot requires the VPS administrator to enable systemd lingering for your account. If you cannot confirm lingering is enabled, use the system installation above for a VPS that must run continuously.
+
+The user installation keeps its config at `~/.config/nbot/config.toml`, database and health file under `~/.local/state/nbot/`, and backups under `~/.local/state/nbot/backups/`. The system installation keeps config at `/etc/nbot/config.toml`, database at `/var/lib/nbot/nbot.sqlite3`, and backups at `/var/backups/nbot/`.
+
+Both modes require Python 3.11+ and outbound HTTPS/WebSocket access to Binance public market-data endpoints. The sample paper account starts at 10,000 USDT and resets at 70% of starting equity (7,000 USDT); this is a configurable simulation setting, not a performance claim. No exchange credentials are needed or accepted for live order execution.
 
 ## Service status and logs
 
