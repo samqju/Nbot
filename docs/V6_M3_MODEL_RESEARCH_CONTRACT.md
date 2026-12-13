@@ -1,6 +1,6 @@
 # NBOT V6 — M3 Model Research Contract
 
-**Status:** Implemented on the V6 working branch; acceptance depends on the M3 regression suite.  
+**Status:** M3 software acceptance passed on GitHub Actions run #193 (244 tests passed); empirical candidate qualification remains WAIT until real mature data meets the frozen gates.  
 **Owner:** `src/nbot/m3.py`.  
 **Inputs:** A frozen M2 dataset manifest and rows.  
 **Outputs:** Immutable `model.candidate` and `model.evaluation` evidence records.

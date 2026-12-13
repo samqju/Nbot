@@ -3,15 +3,15 @@
 **Last updated:** 2026-12-13  
 **Latest governing-document commit:** `e6573cf140617b19ea9825e85c6293a7288507d7`  
 **Working branch:** `work/v6-clean-architecture`  
-**Verified implementation commit:** `eaa4b5c259fc87b6bb03346e94371678923886e3`  
-**Latest verified CI:** GitHub Actions run #175 — compile succeeded; **233 tests passed, 0 failed**.
+**Verified implementation commit:** `4b6021059169c5951f34e4b3c3055c64bf9501bb`  
+**Latest verified CI:** GitHub Actions run #193 — compile succeeded; **244 tests passed, 0 failed**.
 
 ## Current position
 
 - **M0 — PASS.** The governing design, scope, ownership, contracts, safety rules, and milestone gates are frozen.
 - **M1 — PASS.** The integrated public-observation-to-paper path and structural scanner are implemented and covered by contract/integration tests.
 - **M2 — PASS.** Mature outcomes, point-in-time decision-context and structural feature schemas, exclusion accounting, immutable manifests, and deterministic rebuilds are implemented and tested end to end.
-- **M3 — NOT STARTED.** Candidate generation and independent evaluation have not begun.
+- **M3 — PASS (software acceptance).** A reproducible candidate-generation and chronological evaluation engine is implemented and regression-tested. **Empirical candidate qualification: WAIT** until real mature structural data meets the frozen sample gates; no candidate is currently qualified.
 - **M4 — NOT STARTED.** Forward paper probation has not begun.
 - **M5 — DEFERRED.** Future live-authority design remains separate; no live order capability is present.
 
@@ -52,21 +52,38 @@ Existing repository branches are reference libraries only. No code, package, dep
 - Dataset rows and manifests are immutable, source-bound, deterministic, idempotently persisted, and rebuilt from the same source population/cutoff/schema/rules with the same identity and digest.
 - A new end-to-end test exercises a real application observation cycle, structural decision, paper open/close, outcome verification, and structural dataset row. This exposed and fixed a real schema mismatch in universe membership verification: persisted eligible symbols are objects containing a `symbol` field, not bare strings.
 
+## M3 — Candidate generation and independent evaluation
+
+- Accepts only manifest-verified `decision-structure-v1` rows from `actual-paper-trades-only-v1`; exact sample IDs and row-lineage digests must match the frozen manifest.
+- Frozen baselines: take every selected paper trade under the existing scanner policy, and take no trades.
+- One deterministic ridge-regression candidate predicts after-cost net R and may only rerank or abstain on opportunities already selected by the scanner. It cannot claim performance on rejected or unselected opportunities.
+- Training-only feature normalization; only complete-coverage numeric features are admitted. Model artifact binds ordered features, means/scales, coefficients, dataset ID/digest, training sample IDs and interval, holdout boundary, code revision, Python runtime, config digest, and policy digest.
+- Latest 20% of decision-time-ordered rows is the holdout. Training labels are purged unless their exit is strictly earlier than holdout start minus 24 hours.
+- Frozen minimums: 250 total mature rows, 150 purged training rows, 50 holdout rows, 30 candidate-selected holdout trades, 15 per side, 10 per populated broad-market regime, and 25% selected-sample coverage.
+- Reports after-cost total/mean R, win rate, drawdown, worst trade, CVaR 5%, prediction MAE/RMSE, positive-prediction precision, selected-sample coverage, side/regime stability, and deterministic moving-block bootstrap uncertainty.
+- Incremental cost stress subtracts another 5 bps of entry notional from both baseline and candidate holdout results. This is a defined sensitivity scenario layered on verified net outcomes, not a claim about observed market costs.
+- PASS requires positive after-cost and stressed mean R, positive bootstrap lower bound, better total and mean R than the fixed baseline, no worse drawdown, and all coverage/sample/stability gates. FAIL and WAIT retain explicit reason codes.
+- Candidate and evaluation records persist idempotently; evidence integrity is checked before and after persistence.
+- Automated synthetic tests exercise PASS, FAIL under a holdout relationship reversal, WAIT under insufficient sample, chronological purging, schema/manifest rejection, deterministic artifacts, stress metrics, and persistence.
+- An application-to-dataset-to-M3 integration test confirms insufficient real-style data correctly produces WAIT rather than a model.
+
+**Empirical qualification remains WAIT.** CI uses controlled synthetic fixtures and a single small application fixture; no production-collected dataset with at least 250 mature structural rows has been evaluated. No candidate has been shown profitable on real unseen market data. M3 PASS means the research machinery is implemented and tested, not that a candidate is approved.
+
 ## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified implementation commit: `eaa4b5c259fc87b6bb03346e94371678923886e3`.
-- GitHub Actions run #175: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49063086362).
+- Verified implementation commit: `4b6021059169c5951f34e4b3c3055c64bf9501bb`.
+- GitHub Actions run #193: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49064521933).
 - `python -m compileall -q src tests`: passed.
-- `python -m pytest -q`: **232 passed, 0 failed**.
-- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, and deterministic dataset persistence.
+- `python -m pytest -q`: **244 passed, 0 failed**.
+- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, deterministic dataset persistence, and M3 PASS/FAIL/WAIT, purged holdout, stress, uncertainty, and persistence contracts.
 - The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
 - Passing tests prove implementation contracts, not predictive value, trading expectancy, or profitability.
 - `main` remains untouched; all work is on the V6 working branch.
 
 ## Next controlled step
 
-M0–M2 are complete at their software acceptance gates. M3 may now be designed and implemented as its own milestone: establish a transparent baseline, freeze dataset sufficiency and sample-quality gates, create reproducible candidates only from mature structural-schema rows, and evaluate chronologically on unseen data with purge gaps, after-cost metrics, cost stress, uncertainty, and explicit PASS/FAIL/WAIT outcomes. Do not start training merely because a dataset exists. Do not enable live trading.
+M0–M3 are complete at their software acceptance gates. M3's empirical candidate status remains WAIT until controlled paper operation yields at least 250 mature structural rows and the frozen training/holdout/side/regime gates pass. Rebuild the frozen M2 dataset and rerun M3 only after those gates are met. Do not start M4 probation unless a candidate returns PASS on real unseen data and receives the separate required review. Do not enable live trading.
 
 ## Session handoff
 
