@@ -1,0 +1,50 @@
+# Copy to /etc/nbot/config.toml and review every value before starting.
+# This configuration uses public market data only. Do not add exchange credentials.
+
+[market]
+exchange = "binance"
+contract_type = "USD_M_PERPETUAL"
+quote_asset = "USDT"
+request_timeout_seconds = 10
+max_retries = 3
+candle_intervals = ["1m", "5m", "15m", "1h", "4h"]
+full_structure_intervals = ["1h", "4h"]
+deep_structure_intervals = ["5m", "15m"]
+deep_candidate_limit = 100
+candle_history_limit = 100
+freshness_limit_seconds = 30
+max_active_stream_symbols = 20
+
+[scan]
+interval_seconds = 60
+minimum_coverage_fraction = "1.0"
+
+[decision]
+max_shortlist_symbols = 20
+minimum_quote_volume_usdt = "0"
+tie_break_policy = "symbol_ascending"
+minimum_structure_score = "2"
+minimum_directional_margin = "0.5"
+scoring_policy_version = "structure-evidence-v1"
+
+[paper]
+starting_equity_usdt = "10000"
+max_concurrent_positions = 5
+per_trade_risk_fraction = "0.0025"
+aggregate_open_risk_fraction = "0.01"
+max_gross_leverage = "1.0"
+
+[storage]
+sqlite_path = "/var/lib/nbot/nbot.sqlite3"
+schema_version = 1
+transaction_timeout_seconds = 5
+
+[research]
+label_horizon_seconds = 3600
+purge_interval_seconds = 3600
+baseline_policy_version = "baseline-v1"
+
+[operations]
+log_level = "INFO"
+shutdown_grace_seconds = 20
+health_interval_seconds = 30

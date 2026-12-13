@@ -1,0 +1,41 @@
+[Unit]
+Description=Nbot V6 public-data observation and evidence service
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=nbot
+Group=nbot
+WorkingDirectory=/opt/nbot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --health-file /var/lib/nbot/health.json
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+KillSignal=SIGTERM
+UMask=0027
+
+StateDirectory=nbot
+StateDirectoryMode=0750
+RuntimeDirectory=nbot
+RuntimeDirectoryMode=0750
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nbot /run/nbot
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

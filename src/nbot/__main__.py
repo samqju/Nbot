@@ -1,0 +1,41 @@
+"""Command-line entry point for the V6 observation service."""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from .runtime import check_health, load_config, run_service, verify_database
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="nbot", description="Nbot V6 public-data observation service")
+    parser.add_argument("--config", default="/etc/nbot/config.toml", help="TOML or JSON configuration path")
+    parser.add_argument("--health-file", default="/var/lib/nbot/health.json")
+    parser.add_argument("--once", action="store_true", help="run one observation cycle and exit")
+    parser.add_argument("--check", action="store_true", help="check the latest service heartbeat")
+    parser.add_argument("--verify-db", action="store_true", help="verify the configured SQLite database")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.check:
+        ok, message = check_health(args.health_file)
+        print(message)
+        return 0 if ok else 1
+    if args.verify_db:
+        try:
+            config = load_config(args.config)
+        except Exception as exc:
+            print(f"configuration error: {exc}", file=sys.stderr)
+            return 2
+        ok, message = verify_database(config.storage.sqlite_path)
+        print(message)
+        return 0 if ok else 1
+    try:
+        return run_service(args.config, args.health_file, once=args.once)
+    except Exception:
+        logging.exception("Nbot startup failed")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
