@@ -86,9 +86,29 @@ A responsibility has one canonical owner. Avoid duplicate scanners, feeds, sched
 
 Build the smallest complete path from public market observation through two-sided decisions and conservative paper execution. Include coverage, evidence, recovery, and regression tests.
 
+**Exit gate**
+- The eligible USDⓈ-M USDT perpetual universe, exclusions, timestamps, and COMPLETE/PARTIAL/FAILED coverage are persisted truthfully.
+- BTC and broad-market context is point-in-time and quality-gated.
+- Every eligible symbol receives pre-decision 1-hour/4-hour structure evidence or an explicit unscorable status. The bounded 15-minute/5-minute deep pool is selected only by non-directional market quality.
+- Completed candles, trend/swing/breakout/pattern/volatility/volume/support-resistance features, and source lineage are validated before decisions. Forming, late, stale, invalid, or gapped evidence is not scored.
+- LONG and SHORT are evaluated independently; selected, rejected, and unscorable records are persisted; the shortlist contains zero to twenty unique symbols.
+- Public stream state, receive-time lineage, gaps, disconnect/reconnect, and REST reconciliation fail safely.
+- Paper entries/exits use executable bid/ask sides, explicit fees/slippage/funding, valid stops, precision-aware sizing, risk/exposure limits, durable events, and deterministic restart recovery.
+- Automated unit and end-to-end tests pass, and the research runtime contains no credentials, signed account endpoints, or live-order client.
+
 ### Milestone 2 — Evidence-to-dataset
 
 Build mature outcome verification, point-in-time features, exclusion audit, immutable dataset manifests, and deterministic rebuilds.
+
+**Exit gate**
+- Only actual paper trades with a complete, verified, closed lifecycle and exact after-cost accounting can become MATURE.
+- Quote-source records, funding coverage, decision/snapshot/context, structure/candle lineage, configuration, and execution-policy identities are verified.
+- OPEN trades remain IMMATURE; unresolved, conflicting, missing, stale, or incomplete evidence is EXCLUDED with stable reason codes.
+- REJECTED and UNSCORABLE decisions remain in population counts and never become losing labels; selected decisions without actual paper entries are not fabricated into trades.
+- Context and structural feature schemas are explicit. Structural rows require the exact decision-linked structure and candle sources and enforce decision-time cutoffs; labels and audit fields remain outside the feature map.
+- Rows and manifests include source identities/digests, population counts, exclusions, schema/rule versions, and deterministic content identities.
+- Rebuilding from identical evidence and parameters is idempotent and produces identical rows and manifest digests.
+- Automated tests cover maturity, exclusions, after-cost reconciliation, point-in-time leakage, structural lineage, population accounting, integrity failure, and deterministic rebuild.
 
 ### Milestone 3 — Candidate generation and evaluation
 
