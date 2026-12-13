@@ -1,10 +1,9 @@
 # NBOT V6 — Progress Ledger
 
 **Last updated:** 2026-12-13  
-**Latest governing-document commit:** `e6573cf140617b19ea9825e85c6293a7288507d7`  
 **Working branch:** `work/v6-clean-architecture`  
-**Verified implementation commit:** `4b6021059169c5951f34e4b3c3055c64bf9501bb`  
-**Latest verified CI:** GitHub Actions run #193 — compile succeeded; **244 tests passed, 0 failed**.
+**Verified implementation commit:** `100cfaba3efdad23cb0bc98a03f23a69de5ad29e`  
+**Latest verified CI:** GitHub Actions run #200 — compile succeeded; **244 tests passed, 0 failed**.
 
 ## Current position
 
@@ -65,15 +64,15 @@ Existing repository branches are reference libraries only. No code, package, dep
 - PASS requires positive after-cost and stressed mean R, positive bootstrap lower bound, better total and mean R than the fixed baseline, no worse drawdown, and all coverage/sample/stability gates. FAIL and WAIT retain explicit reason codes.
 - Candidate and evaluation records persist idempotently; evidence integrity is checked before and after persistence.
 - Automated synthetic tests exercise PASS, FAIL under a holdout relationship reversal, WAIT under insufficient sample, chronological purging, schema/manifest rejection, deterministic artifacts, stress metrics, and persistence.
-- An application-to-dataset-to-M3 integration test confirms insufficient real-style data correctly produces WAIT rather than a model.
+- An application-to-dataset-to-M3 integration test creates one fully verified mature structural row, verifies the manifest lineage, then confirms M3 correctly returns WAIT without a candidate because the real sample is far below the 250-row gate.
 
 **Empirical qualification remains WAIT.** CI uses controlled synthetic fixtures and a single small application fixture; no production-collected dataset with at least 250 mature structural rows has been evaluated. No candidate has been shown profitable on real unseen market data. M3 PASS means the research machinery is implemented and tested, not that a candidate is approved.
 
 ## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified implementation commit: `4b6021059169c5951f34e4b3c3055c64bf9501bb`.
-- GitHub Actions run #193: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49064521933).
+- Verified implementation commit: `100cfaba3efdad23cb0bc98a03f23a69de5ad29e`.
+- GitHub Actions run #200: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49064981958).
 - `python -m compileall -q src tests`: passed.
 - `python -m pytest -q`: **244 passed, 0 failed**.
 - Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, deterministic dataset persistence, and M3 PASS/FAIL/WAIT, purged holdout, stress, uncertainty, and persistence contracts.
