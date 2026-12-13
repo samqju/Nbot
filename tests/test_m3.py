@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from nbot.config import StorageConfig
 from nbot.context import Regime
+from nbot.evidence import EvidenceStore
 from nbot.dataset import DatasetRow
 from nbot.domain import EvaluationStatus, OutcomeStatus, Side
 from nbot.identity import stable_id
@@ -171,4 +173,19 @@ def test_m3_evaluation_artifact_records_after_cost_baseline_and_stability():
     assert report.prediction_metrics["mae_r"] >= 0
     assert set(report.side_metrics) == {"LONG", "SHORT"}
     assert set(report.regime_metrics) == {"BULLISH", "BEARISH", "SIDEWAYS", "NEUTRAL"}
-    assert report.status in {EvaluationStatus.PASS, EvaluationStatus.FAIL, EvaluationStatus.WAIT}
+    assert report.status == EvaluationStatus.PASS
+
+
+
+def test_m3_persists_candidate_and_evaluation_idempotently(tmp_path):
+    rows = [make_row(i) for i in range(160)]
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "m3.sqlite3"))) as store:
+        engine = M3Engine(policy(), evidence_store=store)
+        first = engine.run(dataset(rows), 1_900_000_000_000)
+        second = engine.run(dataset(rows), 1_900_000_000_000)
+        assert first.model is not None
+        assert first.model.model_id == second.model.model_id
+        records = tuple(store.iter_records())
+        assert len([item for item in records if item.record_type == "model.candidate"]) == 1
+        assert len([item for item in records if item.record_type == "model.evaluation"]) == 1
+        assert store.verify_integrity().ok
