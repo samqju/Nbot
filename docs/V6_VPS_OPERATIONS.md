@@ -6,7 +6,7 @@ The installed service continuously scans the public market, runs a bounded WebSo
 
 ## Requirements
 
-Ubuntu Server 22.04/24.04 or another systemd Linux distribution, Python 3.11+, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity. Install `git`, `python3-venv`, and `python3-pip` before cloning.
+Ubuntu Server 24.04 LTS (recommended) or another systemd Linux distribution with Python 3.11+ installed, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity. Install `git`, `python3-venv`, and `python3-pip` before cloning.
 
 ## Checkout and install
 
@@ -21,7 +21,7 @@ git rev-parse HEAD
 sudo ./deploy/install.sh /opt/nbot
 ```
 
-The installer creates the unprivileged `nbot` account and virtual environment, installs the package, preserves any existing `/etc/nbot/config.toml`, installs service/timer units, performs one real public-data observation and verifies the SQLite database before enabling services. It requires root and uses `runuser`; it does not require exchange credentials.
+The installer automatically selects an available Python 3.12 or 3.11 interpreter (or a `python3` that meets the minimum); it fails with a clear message if none is installed. Set `PYTHON_BIN=/path/to/python3.11` when a non-default interpreter must be selected. It creates the unprivileged `nbot` account and virtual environment, installs the package, preserves any existing `/etc/nbot/config.toml`, installs service/timer units, performs one real public-data observation and verifies the SQLite database before enabling services. It requires root and uses `runuser`; it does not require exchange credentials.
 
 Review `/etc/nbot/config.toml` before the first run. The example starts the simulated paper account at 10,000 USDT and enables a drawdown reset at 70% of starting equity (7,000 USDT). When the threshold is reached, new entries stop; existing positions remain monitored until closed. The account then resets to 10,000 USDT. Every trade and reset remains permanently in the evidence history, and resets never erase losses from model evaluation. Fee and adverse-slippage assumptions are explicit configuration values. SQLite must remain on persistent local storage. Do not place the database on a network filesystem.
 
@@ -44,7 +44,7 @@ sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml -
 systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 ```
 
-The heartbeat advances after each successful scan/supervision window and reports simulated equity, open positions, reset count, and safe-hold status. The health file is not a substitute for external monitoring.
+When no opportunities are shortlisted and no positions are open, the service still waits for the configured scan interval before starting another scan. The wait checks shutdown signals frequently. The WebSocket receiver also waits on incoming data and shutdown concurrently, so an idle connection cannot hold graceful shutdown open. The heartbeat advances after each successful scan/supervision window and reports simulated equity, open positions, reset count, and safe-hold status. The health file is not a substitute for external monitoring.
 
 ## Backups
 
