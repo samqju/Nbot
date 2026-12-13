@@ -534,7 +534,12 @@ class V6Application:
         def on_event(payload):
             received_at_ms = current_time_ms()
             state = self.ingest_market_stream_event(payload, received_at_ms)
-            if payload.get("e") == "bookTicker" and on_quote is not None:
+            if (
+                payload.get("e") == "bookTicker"
+                and on_quote is not None
+                and getattr(state.status, "value", None) == "LIVE"
+                and state.quote is not None
+            ):
                 on_quote(state.quote, received_at_ms)
             return state
 
