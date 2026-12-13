@@ -16,7 +16,13 @@ tar -C "$SOURCE_DIR" --exclude=.git --exclude=.venv -cf - . | tar -C "$BASE" -xf
 if [[ ! -x "$BASE/.venv/bin/python" ]]; then "$PYTHON_BIN" -m venv "$BASE/.venv"; fi
 "$BASE/.venv/bin/python" -m pip install --upgrade pip
 "$BASE/.venv/bin/python" -m pip install "$BASE"
-if [[ ! -f "$CONFIG/config.toml" ]]; then cp "$BASE/config/nbot.example.toml" "$CONFIG/config.toml"; chmod 600 "$CONFIG/config.toml"; else echo "Keeping existing $CONFIG/config.toml"; fi
+if [[ ! -f "$CONFIG/config.toml" ]]; then
+  cp "$BASE/config/nbot.example.toml" "$CONFIG/config.toml"
+  sed -i "s|/var/lib/nbot/nbot.sqlite3|$STATE/nbot.sqlite3|" "$CONFIG/config.toml"
+  chmod 600 "$CONFIG/config.toml"
+else
+  echo "Keeping existing $CONFIG/config.toml"
+fi
 cat > "$UNITS/nbot.service" <<EOF
 [Unit]
 Description=Nbot public-data paper research service
