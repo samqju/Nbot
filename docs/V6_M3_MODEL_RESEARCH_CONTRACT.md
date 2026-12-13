@@ -31,7 +31,7 @@ Frozen defaults:
 - At least 150 training rows after purge.
 - At least 50 holdout rows.
 - Purge training rows unless their exit timestamp is strictly earlier than holdout start minus 24 hours.
-- At least 25 candidate-selected holdout trades, at least 15 per side, and at least 10 in each populated broad-market regime.
+- At least 30 candidate-selected holdout trades, at least 15 per side, and at least 10 in each populated broad-market regime.
 - Candidate coverage of the selected-trade holdout must be at least 25%.
 
 A failed sufficiency gate returns WAIT and does not create a candidate. A mature outcome beyond the dataset cutoff, duplicate sample, non-mature row, feature leakage, or manifest mismatch fails closed.

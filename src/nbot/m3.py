@@ -54,7 +54,7 @@ class M3Policy:
     minimum_total_rows: int = 250
     minimum_training_rows: int = 150
     minimum_holdout_rows: int = 50
-    minimum_candidate_rows: int = 25
+    minimum_candidate_rows: int = 30
     minimum_side_holdout_rows: int = 15
     minimum_regime_holdout_rows: int = 10
     holdout_fraction: Decimal = Decimal("0.20")
@@ -79,6 +79,12 @@ class M3Policy:
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
+        if self.minimum_total_rows < self.minimum_training_rows + self.minimum_holdout_rows:
+            raise ValueError("minimum_total_rows must cover minimum training and holdout rows")
+        if self.minimum_candidate_rows > self.minimum_holdout_rows:
+            raise ValueError("minimum_candidate_rows cannot exceed minimum_holdout_rows")
+        if self.bootstrap_samples < 100:
+            raise ValueError("bootstrap_samples must be at least 100 for uncertainty reporting")
         if not isinstance(self.holdout_fraction, Decimal) or not Decimal("0.10") <= self.holdout_fraction <= Decimal("0.40"):
             raise ValueError("holdout_fraction must be a Decimal between 0.10 and 0.40")
         for name in ("minimum_feature_coverage", "minimum_candidate_coverage"):
