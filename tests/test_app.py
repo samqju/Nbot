@@ -456,6 +456,50 @@ def test_paper_entry_uses_live_stream_quote_when_available(tmp_path):
         store.close()
 
 
+def test_market_stream_keeps_open_paper_position_when_it_leaves_shortlist(tmp_path):
+    app, store, _ = make_app(tmp_path / "open-position-stream.sqlite3")
+    class CapturingStreamClient:
+        async def run(self, symbols, on_event, on_reconnect, on_disconnect, stop_event, max_reconnects=None):
+            self.symbols = tuple(symbols)
+            assert await on_reconnect()
+            for index, name in enumerate(symbols):
+                on_event({
+                    "e": "bookTicker", "u": 900 + index,
+                    "E": NOW_MS + 1000, "T": NOW_MS + 1000,
+                    "s": name, "b": "100.20", "B": "10",
+                    "a": "100.30", "A": "10",
+                })
+                on_event({
+                    "e": "aggTrade", "a": 902 + index, "f": 1002 + index,
+                    "l": 1002 + index, "p": "100.25", "q": "0.2",
+                    "T": NOW_MS + 1000, "E": NOW_MS + 1000,
+                    "m": False, "s": name,
+                })
+            stop_event.set()
+
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+        reduced = replace(
+            cycle,
+            decisions=replace(
+                cycle.decisions,
+                shortlist=tuple(item for item in cycle.decisions.shortlist if item.symbol != selected.symbol),
+            ),
+        )
+        client = CapturingStreamClient()
+        asyncio.run(app.run_market_stream(
+            reduced, asyncio.Event(), client=client,
+            now_ms_fn=lambda: NOW_MS + 1000,
+        ))
+        assert selected.symbol in client.symbols
+        assert selected.symbol in app.market_stream.active_symbols
+    finally:
+        store.close()
+
+
 def test_automatic_paper_entry_requires_a_live_stream_quote(tmp_path):
     app, store, _ = make_app(tmp_path / "stream-required.sqlite3")
     try:
