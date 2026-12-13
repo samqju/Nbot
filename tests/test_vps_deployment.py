@@ -32,7 +32,7 @@ def test_vps_units_have_restart_and_safety_boundaries():
 
 def test_vps_shell_scripts_pass_syntax_check():
     repo_root = Path(__file__).resolve().parents[1]
-    for script in ("install.sh", "backup.sh"):
+    for script in ("install.sh", "install-user.sh", "quick-install.sh", "backup.sh"):
         result = subprocess.run(
             ["bash", "-n", str(repo_root / "deploy" / script)],
             capture_output=True,
@@ -49,3 +49,17 @@ def test_installer_selects_python_311_or_newer_and_fails_clearly():
     assert "python3.12 python3.11 python3" in installer
     assert "Python 3.11+ is required" in installer
     assert 'PYTHON_BIN="$PYTHON_SELECTED"' in installer
+
+
+def test_one_command_installers_cover_system_and_user_modes():
+    repo_root = Path(__file__).resolve().parents[1]
+    bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
+    user_installer = (repo_root / "deploy" / "install-user.sh").read_text(encoding="utf-8")
+    assert "codeload.github.com" in bootstrap
+    assert "deploy/install.sh" in bootstrap
+    assert "deploy/install-user.sh" in bootstrap
+    assert "system|user" in bootstrap
+    assert "systemctl --user enable --now" in user_installer
+    assert "Keeping existing" in user_installer
+    assert "/var/lib/nbot/nbot.sqlite3" in user_installer
+    assert "$STATE/nbot.sqlite3" in user_installer
