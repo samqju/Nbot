@@ -191,3 +191,27 @@ def test_m3_persists_candidate_and_evaluation_idempotently(tmp_path):
         assert len([item for item in records if item.record_type == "model.candidate"]) == 1
         assert len([item for item in records if item.record_type == "model.evaluation"]) == 1
         assert store.verify_integrity().ok
+
+
+
+def test_m3_returns_fail_when_later_holdout_reverses_training_relationship():
+    rows = []
+    for index in range(160):
+        if index >= 128:
+            realized = Decimal("-1") if index % 2 == 0 else Decimal("1.5")
+            rows.append(make_row(index, net_r=realized))
+        else:
+            rows.append(make_row(index))
+    result = M3Engine(policy()).run(dataset(rows), 1_900_000_000_000)
+    assert result.model is not None
+    assert result.report.status == EvaluationStatus.FAIL
+    assert any("DID_NOT_BEAT_BASELINE" in reason or "NOT_POSITIVE" in reason
+               for reason in result.report.reasons)
+
+
+def test_m3_rejects_manifest_lineage_digest_mismatch():
+    rows = [make_row(i) for i in range(120)]
+    item = dataset(rows)
+    item.manifest.included_row_digests = tuple("f" * 64 for _ in rows)
+    with pytest.raises(M3Error, match="lineage digests"):
+        M3Engine(policy()).run(item, 1_900_000_000_000)
