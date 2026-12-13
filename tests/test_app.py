@@ -296,26 +296,6 @@ def test_app_fetches_and_persists_funding_history_before_paper_close(tmp_path):
             symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
             ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
         )
-        store.append(RecordEnvelope(
-            "m2-to-m3-exit-quote", "market.snapshot", 1,
-            datetime.fromtimestamp((exit_time - 1000) / 1000, timezone.utc),
-            {
-                "snapshot_id": "m2-to-m3-exit-quote",
-                "source_digest": "e" * 64,
-                "exchange_time_ms": exit_time - 1000,
-                "observations": [{
-                    "symbol": trade.symbol,
-                    "quote": {
-                        "bid_price": str(exit_quote.bid_price),
-                        "bid_quantity": str(exit_quote.bid_quantity),
-                        "ask_price": str(exit_quote.ask_price),
-                        "ask_quantity": str(exit_quote.ask_quantity),
-                        "time_ms": exit_quote.time_ms,
-                    },
-                }],
-            },
-            config.digest(),
-        ))
         closed = app.close_paper_trade(
             trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
         )
@@ -535,6 +515,26 @@ def test_m2_structural_dataset_flows_into_m3_wait_gate(tmp_path):
             symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
             ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
         )
+        store.append(RecordEnvelope(
+            "m2-to-m3-exit-quote", "market.snapshot", 1,
+            datetime.fromtimestamp((exit_time - 1000) / 1000, timezone.utc),
+            {
+                "snapshot_id": "m2-to-m3-exit-quote",
+                "source_digest": "e" * 64,
+                "exchange_time_ms": exit_time - 1000,
+                "observations": [{
+                    "symbol": trade.symbol,
+                    "quote": {
+                        "bid_price": str(exit_quote.bid_price),
+                        "bid_quantity": str(exit_quote.bid_quantity),
+                        "ask_price": str(exit_quote.ask_price),
+                        "ask_quantity": str(exit_quote.ask_quantity),
+                        "time_ms": exit_quote.time_ms,
+                    },
+                }],
+            },
+            config.digest(),
+        ))
         closed = app.close_paper_trade(
             trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
         )
