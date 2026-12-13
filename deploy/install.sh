@@ -26,7 +26,7 @@ if [[ ! -x "$SOURCE_DIR/.venv/bin/python" ]]; then
   runuser -u nbot -- "$PYTHON_BIN" -m venv "$SOURCE_DIR/.venv"
 fi
 runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
-sudo -u nbot "$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
+runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
 
 if [[ ! -f /etc/nbot/config.toml ]]; then
   install -o root -g nbot -m 0640 "$SOURCE_DIR/config/nbot.example.toml" /etc/nbot/config.toml
