@@ -69,7 +69,7 @@ class M3Policy:
     def __post_init__(self) -> None:
         for name in (
             "minimum_total_rows", "minimum_training_rows", "minimum_holdout_rows",
-            "minimum_side_holdout_rows", "minimum_regime_holdout_rows",
+            "minimum_candidate_rows", "minimum_side_holdout_rows", "minimum_regime_holdout_rows",
             "purge_gap_ms", "bootstrap_samples", "bootstrap_block_size",
             "maximum_numeric_features",
         ):
@@ -94,6 +94,7 @@ class M3Policy:
             "minimum_total_rows": self.minimum_total_rows,
             "minimum_training_rows": self.minimum_training_rows,
             "minimum_holdout_rows": self.minimum_holdout_rows,
+            "minimum_candidate_rows": self.minimum_candidate_rows,
             "minimum_side_holdout_rows": self.minimum_side_holdout_rows,
             "minimum_regime_holdout_rows": self.minimum_regime_holdout_rows,
             "holdout_fraction": self.holdout_fraction,
@@ -117,6 +118,7 @@ class M3Policy:
 class ModelArtifact:
     model_id: str
     family: str
+    research_scope: str
     feature_schema_id: str
     feature_names: tuple[str, ...]
     means: tuple[Decimal, ...]
@@ -153,6 +155,7 @@ class ModelArtifact:
     def content_payload(self) -> dict[str, object]:
         return {
             "family": self.family,
+            "research_scope": self.research_scope,
             "feature_schema_id": self.feature_schema_id,
             "feature_names": self.feature_names,
             "means": self.means,
@@ -196,6 +199,8 @@ class EvaluationReport:
     model_id: str | None
     dataset_id: str
     dataset_digest: str
+    population_definition: str
+    research_scope: str
     policy_digest: str
     split_cutoff_ms: int | None
     holdout_start_ms: int | None
@@ -217,6 +222,7 @@ class EvaluationReport:
         return {
             "status": self.status.value, "reasons": self.reasons, "model_id": self.model_id,
             "dataset_id": self.dataset_id, "dataset_digest": self.dataset_digest,
+            "population_definition": self.population_definition, "research_scope": self.research_scope,
             "policy_digest": self.policy_digest, "split_cutoff_ms": self.split_cutoff_ms,
             "holdout_start_ms": self.holdout_start_ms, "training_row_count": self.training_row_count,
             "purged_row_count": self.purged_row_count, "holdout_row_count": self.holdout_row_count,
@@ -343,6 +349,15 @@ class M3Engine:
             raise M3Error("build_as_of_ms must be a non-negative integer")
         if dataset.manifest.feature_schema_id != self.FEATURE_SCHEMA_ID:
             raise M3Error("M3 accepts only the verified structural feature schema")
+        if dataset.manifest.population_definition != "actual-paper-trades-only-v1":
+            raise M3Error("M3 requires the declared actual-paper-trades-only population")
+        if len(dataset.rows) != dataset.manifest.mature_trade_count:
+            raise M3Error("M3 rows do not reconcile to the dataset mature-trade count")
+        if tuple(sorted(row.sample_id for row in dataset.rows)) != dataset.manifest.included_sample_ids:
+            raise M3Error("M3 rows do not match the manifest sample population")
+        row_digests = {row.sample_id: row.row_lineage_digest for row in dataset.rows}
+        if tuple(row_digests[item] for item in dataset.manifest.included_sample_ids) != dataset.manifest.included_row_digests:
+            raise M3Error("M3 rows do not match the manifest lineage digests")
         if self._store is not None:
             integrity = self._store.verify_integrity()
             if not integrity.ok or self._store.safe_hold:
@@ -380,7 +395,8 @@ class M3Engine:
         except M3Error as exc:
             return self._wait(dataset, build_as_of_ms, ["CANDIDATE_FIT_UNAVAILABLE", str(exc)], len(training), purged, len(holdout), cutoff, holdout)
         artifact_values = {
-            "family": self.MODEL_FAMILY, "feature_schema_id": self.FEATURE_SCHEMA_ID,
+            "family": self.MODEL_FAMILY, "research_scope": "rerank-existing-selected-paper-trades-only",
+            "feature_schema_id": self.FEATURE_SCHEMA_ID,
             "feature_names": feature_names, "means": means, "scales": scales,
             "coefficients": coefficients, "dataset_id": dataset.manifest.dataset_id,
             "dataset_digest": dataset.manifest.content_digest,
@@ -407,7 +423,7 @@ class M3Engine:
         }
         lower, upper = self._bootstrap(candidate, dataset.manifest.content_digest)
         wait_reasons = []
-        if len(candidate) < self.policy.minimum_holdout_rows:
+        if len(candidate) < self.policy.minimum_candidate_rows:
             wait_reasons.append("INSUFFICIENT_CANDIDATE_HOLDOUT_TRADES")
         for side, metrics in side_metrics.items():
             if metrics["trade_count"] < self.policy.minimum_side_holdout_rows:
@@ -445,6 +461,8 @@ class M3Engine:
         report_values = {
             "status": status, "reasons": final_reasons, "model_id": model.model_id,
             "dataset_id": dataset.manifest.dataset_id, "dataset_digest": dataset.manifest.content_digest,
+            "population_definition": dataset.manifest.population_definition,
+            "research_scope": "rerank-existing-selected-paper-trades-only",
             "policy_digest": self.policy.digest, "split_cutoff_ms": cutoff, "holdout_start_ms": cutoff,
             "training_row_count": len(training), "purged_row_count": purged, "holdout_row_count": len(holdout),
             "candidate_trade_count": len(candidate), "candidate_coverage": coverage,
@@ -468,8 +486,9 @@ class M3Engine:
             if coverage >= self.policy.minimum_feature_coverage and len({Decimal(value) for value in valid}) > 1:
                 available.append(key)
         available = available[:self.policy.maximum_numeric_features]
-        if "structure_long_score" not in available or "structure_short_score" not in available:
-            raise M3Error("STRUCTURAL_DIRECTIONAL_SCORES_UNAVAILABLE")
+        if ("structure_long_score" not in available or "structure_short_score" not in available
+                or "price_change_24h_pct" not in available):
+            raise M3Error("STRUCTURAL_DIRECTIONAL_OR_PRICE_FEATURES_UNAVAILABLE")
         numeric_names = ["numeric:" + key for key in available]
         names = tuple(numeric_names + ["side_is_short"] +
                       [f"btc_regime_{value}" for value in ("BEARISH", "SIDEWAYS", "NEUTRAL")] +
@@ -517,6 +536,8 @@ class M3Engine:
         values = {
             "status": EvaluationStatus.WAIT, "reasons": reasons, "model_id": None,
             "dataset_id": dataset.manifest.dataset_id, "dataset_digest": dataset.manifest.content_digest,
+            "population_definition": dataset.manifest.population_definition,
+            "research_scope": "rerank-existing-selected-paper-trades-only",
             "policy_digest": self.policy.digest, "split_cutoff_ms": cutoff, "holdout_start_ms": cutoff,
             "training_row_count": train_count, "purged_row_count": purged, "holdout_row_count": holdout_count,
             "candidate_trade_count": 0, "candidate_coverage": Decimal("0"),

@@ -84,13 +84,17 @@ def dataset(rows):
     manifest = SimpleNamespace(
         feature_schema_id=SCHEMA, dataset_id="dataset-test",
         content_digest="a" * 64, code_revision="test-revision", config_digest=CONFIG,
+        population_definition="actual-paper-trades-only-v1", mature_trade_count=len(rows),
+        included_sample_ids=tuple(sorted(row.sample_id for row in rows)),
+        included_row_digests=tuple(next(row.row_lineage_digest for row in rows if row.sample_id == sid)
+                                   for sid in sorted(row.sample_id for row in rows)),
     )
     return SimpleNamespace(rows=tuple(rows), manifest=manifest)
 
 
 def policy(**overrides):
     return M3Policy(
-        minimum_total_rows=100, minimum_training_rows=60, minimum_holdout_rows=25,
+        minimum_total_rows=100, minimum_training_rows=60, minimum_holdout_rows=25, minimum_candidate_rows=10,
         minimum_side_holdout_rows=5, minimum_regime_holdout_rows=4,
         purge_gap_ms=1, bootstrap_samples=120, bootstrap_block_size=3,
         **overrides,
@@ -121,6 +125,8 @@ def test_m3_generates_reproducible_candidate_and_evaluates_later_holdout():
     assert first.model.artifact_digest == second.model.artifact_digest
     assert first.report.report_digest == second.report.report_digest
     assert first.model.training_end_ms < first.report.holdout_start_ms
+    assert first.model.research_scope == "rerank-existing-selected-paper-trades-only"
+    assert first.report.population_definition == "actual-paper-trades-only-v1"
     assert first.report.training_row_count >= 60
     assert first.report.holdout_row_count >= 25
     assert first.report.purged_row_count >= 0
