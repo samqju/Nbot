@@ -1,6 +1,7 @@
 [Unit]
 Description=Create and verify Nbot V6 evidence database backup
 After=nbot.service
+OnFailure=nbot-alert@%n.service
 
 [Service]
 Type=oneshot

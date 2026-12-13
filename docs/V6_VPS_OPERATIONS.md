@@ -6,50 +6,32 @@ The installed service runs the public-market observation and evidence-capture lo
 
 ## Requirements
 
-Ubuntu Server 22.04/24.04 or another systemd Linux distribution, Python 3.11+, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity.
+Ubuntu Server 22.04/24.04 or another systemd Linux distribution, Python 3.11+, outbound HTTPS/WebSocket access to Binance public market-data endpoints, persistent disk and backup capacity. Install `git`, `python3-venv`, and `python3-pip` before cloning.
 
-## Install
+## Checkout and install
+
+Use the reviewed V6 branch and pin the exact commit used for the deployment record:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip git
-sudo useradd --system --home /var/lib/nbot --shell /usr/sbin/nologin nbot || true
-sudo install -d -o nbot -g nbot -m 0750 /opt/nbot /var/lib/nbot
+sudo apt-get install -y git python3 python3-venv python3-pip
 sudo git clone --branch work/v6-clean-architecture https://github.com/samqju/Nbot.git /opt/nbot
-sudo chown -R nbot:nbot /opt/nbot
-sudo -u nbot python3 -m venv /opt/nbot/.venv
-sudo -u nbot /opt/nbot/.venv/bin/pip install --upgrade pip
-sudo -u nbot /opt/nbot/.venv/bin/pip install /opt/nbot
-sudo install -d -o root -g nbot -m 0750 /etc/nbot
-sudo install -o root -g nbot -m 0640 /opt/nbot/config/nbot.example.toml /etc/nbot/config.toml
+cd /opt/nbot
+git rev-parse HEAD
+sudo ./deploy/install.sh /opt/nbot
 ```
 
-Review the config. SQLite must remain on persistent local storage. No credentials are needed.
+The installer creates the unprivileged `nbot` account and virtual environment, installs the package, preserves any existing `/etc/nbot/config.toml`, installs service/timer units, performs one real public-data observation and verifies the SQLite database before enabling services. It requires root and uses `runuser`; it does not require exchange credentials.
 
-## Preflight
+Review `/etc/nbot/config.toml` before the first run. The example configuration is validated by automated tests. SQLite must remain on persistent local storage. Do not place the database on a network filesystem.
 
-```bash
-sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --once
-sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
-```
-
-Do not proceed if either command fails.
-
-## Install service and health monitoring
+## Service status and logs
 
 ```bash
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot.service /etc/systemd/system/nbot.service
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.service /etc/systemd/system/nbot-healthcheck.service
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.timer /etc/systemd/system/nbot-healthcheck.timer
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-alert@.service /etc/systemd/system/nbot-alert@.service
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-backup.service /etc/systemd/system/nbot-backup.service
-sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-backup.timer /etc/systemd/system/nbot-backup.timer
-sudo systemctl daemon-reload
-sudo systemctl enable --now nbot
-sudo systemctl enable --now nbot-healthcheck.timer
-sudo systemctl enable --now nbot-backup.timer
 sudo systemctl status nbot --no-pager
-sudo journalctl -u nbot -f
+sudo systemctl status nbot-healthcheck.timer nbot-backup.timer --no-pager
+sudo journalctl -u nbot -n 100 --no-pager
+sudo journalctl -t nbot-alert -n 50 --no-pager
 ```
 
 The service restarts after non-zero exit and reboot. Five consecutive observation failures cause a controlled exit. A two-minute timer checks the heartbeat; failures are recorded as systemd unit failures and in the system journal by the alert unit. Connect journal alerts to the VPS provider's monitoring/notification service for out-of-band notifications.
@@ -59,14 +41,14 @@ The service restarts after non-zero exit and reboot. Five consecutive observatio
 ```bash
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --check --health-file /var/lib/nbot/health.json
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
-systemctl list-timers nbot-healthcheck.timer
+systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 ```
 
 The heartbeat advances after each successful scan. The health file is not a substitute for external monitoring.
 
 ## Backups
 
-The included systemd timer runs the verified backup daily. Keep copies off the VPS too. Enable it during service installation as shown above. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required.
+The included systemd timer runs the verified backup daily. Keep copies off the VPS too. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required. A local backup does not protect against disk or host loss.
 
 ## Stop and update
 
@@ -75,7 +57,7 @@ sudo systemctl stop nbot
 sudo systemctl disable nbot
 ```
 
-Before updates, stop service and create a verified backup. Deploy only a reviewed commit, reinstall package, run one-shot preflight, then start the service.
+Before updates, stop the service and create a verified backup. Deploy only a reviewed commit, reinstall package, run one-shot preflight, then start the service. Do not update a running process in place. Record the deployed Git commit.
 
 ## VPS acceptance / soak checklist
 
