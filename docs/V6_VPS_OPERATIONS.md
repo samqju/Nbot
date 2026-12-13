@@ -42,9 +42,12 @@ sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot.service /etc/systemd/
 sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.service /etc/systemd/system/nbot-healthcheck.service
 sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-healthcheck.timer /etc/systemd/system/nbot-healthcheck.timer
 sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-alert@.service /etc/systemd/system/nbot-alert@.service
+sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-backup.service /etc/systemd/system/nbot-backup.service
+sudo install -o root -g root -m 0644 /opt/nbot/deploy/nbot-backup.timer /etc/systemd/system/nbot-backup.timer
 sudo systemctl daemon-reload
 sudo systemctl enable --now nbot
 sudo systemctl enable --now nbot-healthcheck.timer
+sudo systemctl enable --now nbot-backup.timer
 sudo systemctl status nbot --no-pager
 sudo journalctl -u nbot -f
 ```
@@ -63,7 +66,7 @@ The heartbeat advances after each successful scan. The health file is not a subs
 
 ## Backups
 
-Schedule `/opt/nbot/deploy/backup.sh` using a root-owned cron/systemd timer. Keep copies off the VPS too. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required.
+The included systemd timer runs the verified backup daily. Keep copies off the VPS too. Enable it during service installation as shown above. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required.
 
 ## Stop and update
 
