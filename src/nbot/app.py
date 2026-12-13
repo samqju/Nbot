@@ -418,59 +418,17 @@ class V6Application:
         self.trade_stream.mark_disconnected()
 
     def ingest_market_stream_event(self, payload: object, now_ms: int):
+        """Update bounded in-memory stream state; raw WSS ticks are intentionally not persisted."""
         if not isinstance(payload, dict):
             raise MarketDataError("market stream payload must be an object")
-        if payload.get("e") == "bookTicker":
-            event = MarketStreamBook.parse_payload(payload)
-            record_type = "market.stream_quote"
-            record_id = stable_id(
-                "v6-evidence", record_type, event.symbol,
-                str(event.update_id), str(event.event_time_ms), str(now_ms),
-            )
-            occurred_ms = now_ms
-            record_payload = {
-                "symbol": event.symbol, "update_id": event.update_id,
-                "event_time_ms": event.event_time_ms,
-                "transaction_time_ms": event.transaction_time_ms,
-                "receive_time_ms": now_ms,
-                "bid_price": str(event.bid_price), "bid_quantity": str(event.bid_quantity),
-                "ask_price": str(event.ask_price), "ask_quantity": str(event.ask_quantity),
-            }
-        elif payload.get("e") == "aggTrade":
-            event = AggregateTradeTracker.parse_payload(payload, now_ms)
-            record_type = "market.stream_trade"
-            record_id = stable_id(
-                "v6-evidence", record_type, event.symbol,
-                str(event.aggregate_trade_id), str(event.trade_time_ms), str(event.receive_time_ms),
-            )
-            occurred_ms = event.receive_time_ms
-            record_payload = {
-                "symbol": event.symbol,
-                "aggregate_trade_id": event.aggregate_trade_id,
-                "first_trade_id": event.first_trade_id,
-                "last_trade_id": event.last_trade_id,
-                "price": str(event.price),
-                "quantity": str(event.quantity),
-                "trade_time_ms": event.trade_time_ms,
-                "event_time_ms": event.event_time_ms,
-                "receive_time_ms": event.receive_time_ms,
-                "buyer_is_maker": event.buyer_is_maker,
-            }
-        else:
-            raise MarketDataError("unsupported market stream event type")
-        record = RecordEnvelope(
-            record_id=record_id,
-            record_type=record_type,
-            schema_version=1,
-            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=occurred_ms),
-            payload=record_payload,
-            config_digest=self.config_digest,
-        )
         try:
-            self.evidence_store.append(record)
-            if record_type == "market.stream_quote":
+            if payload.get("e") == "bookTicker":
+                event = MarketStreamBook.parse_payload(payload)
                 return self.market_stream.ingest(event, now_ms)
-            return self.trade_stream.ingest(event, now_ms)
+            if payload.get("e") == "aggTrade":
+                event = AggregateTradeTracker.parse_payload(payload, now_ms)
+                return self.trade_stream.ingest(event, now_ms)
+            raise MarketDataError("unsupported market stream event type")
         except Exception:
             self.mark_market_stream_disconnected()
             raise
