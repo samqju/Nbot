@@ -6,6 +6,8 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
 from nbot.app import V6Application
+from nbot.dataset_builder import DatasetBuilder
+from nbot.m3 import M3Engine
 from nbot.config import AppConfig, StorageConfig
 from nbot.evidence import EvidenceStore
 from nbot.market import BinanceFundingAdapter, BinancePublicMarketAdapter
@@ -495,6 +497,35 @@ def test_deep_confirmation_pool_is_bounded_and_direction_neutral(tmp_path):
         )
         direction_reversed = replace(snapshot, observations=reversed_observations)
         assert bounded_app._deep_candidate_symbols(direction_reversed) == bounded
+    finally:
+        store.close()
+
+
+def test_m2_structural_dataset_flows_into_m3_wait_gate(tmp_path):
+    app, store, config = make_app(tmp_path / "m2-to-m3.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(cycle, selected.decision_id, None, policy())
+        exit_time = NOW_MS + 60000
+        quote_type = type(cycle.snapshot.observations[0].quote)
+        exit_quote = quote_type(
+            symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
+            ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
+        )
+        closed = app.close_paper_trade(
+            trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
+        )
+        assert closed.status.value == "CLOSED"
+        dataset = DatasetBuilder(
+            store, code_revision="m2-to-m3-test", config_digest=config.digest(),
+            feature_schema_id=DatasetBuilder.STRUCTURE_FEATURE_SCHEMA_ID,
+        ).build(exit_time)
+        assert dataset.manifest.mature_trade_count == 1
+        research = M3Engine().run(dataset, exit_time)
+        assert research.model is None
+        assert research.report.status.value == "WAIT"
+        assert "INSUFFICIENT_MATURE_STRUCTURAL_ROWS" in research.report.reasons
     finally:
         store.close()
 
