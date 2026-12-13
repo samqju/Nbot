@@ -191,7 +191,7 @@ class ModelArtifact:
         return RecordEnvelope(
             stable_id("v6-model-artifact-record", self.model_id),
             "model.candidate", 1, _utc(self.training_end_ms),
-            {**self.content_payload(), "model_id": self.model_id, "artifact_digest": self.artifact_digest},
+            _canonical({**self.content_payload(), "model_id": self.model_id, "artifact_digest": self.artifact_digest}),
             self.config_digest,
         )
 
@@ -253,7 +253,7 @@ class EvaluationReport:
         return RecordEnvelope(
             stable_id("v6-model-evaluation-record", self.evaluation_id),
             "model.evaluation", 1, _utc(occurred_at_ms),
-            {**self.content_payload(), "evaluation_id": self.evaluation_id, "report_digest": self.report_digest},
+            _canonical({**self.content_payload(), "evaluation_id": self.evaluation_id, "report_digest": self.report_digest}),
             config_digest,
         )
 
