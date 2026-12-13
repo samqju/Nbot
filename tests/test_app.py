@@ -424,13 +424,17 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
     try:
         cycle = app.run_observation_cycle()
         stop = asyncio.Event()
+        received_quotes = []
         asyncio.run(app.run_market_stream(
             cycle, stop, client=FakeStreamClient(),
             now_ms_fn=lambda: NOW_MS + 1000,
+            on_quote=lambda quote, received_at: received_quotes.append((quote, received_at)),
         ))
         assert app.market_stream.ready
         assert app.trade_stream.ready
         assert len(app.market_stream.active_symbols) == len(cycle.decisions.shortlist)
+        assert len(received_quotes) == len(cycle.decisions.shortlist)
+        assert all(received_at == NOW_MS + 1000 for _, received_at in received_quotes)
     finally:
         store.close()
 
