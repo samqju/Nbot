@@ -1,6 +1,6 @@
 # Nbot V6
 
-Nbot V6 is an evidence-first USDT-margined futures market research and paper-trading foundation. Its current Linux service runs public-market observation and persists point-in-time evidence. It does not place exchange orders and does not automatically open paper positions.
+Nbot V6 is an evidence-first USDT-margined futures market research and paper-trading system. Its Linux service continuously scans the market, uses bounded in-memory WSS updates, automatically opens simulated paper positions from selected opportunities, and monitors protective stops. It never places exchange orders. Raw ticks are not permanently stored; completed candles and meaningful decision/trade evidence are.
 
 ## Requirements
 
