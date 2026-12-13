@@ -1,0 +1,8 @@
+[Unit]
+Description=Create and verify Nbot V6 evidence database backup
+After=nbot.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/nbot/deploy/backup.sh

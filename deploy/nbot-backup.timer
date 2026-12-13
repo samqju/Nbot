@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Nbot V6 evidence database backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15m
+Unit=nbot-backup.service
+
+[Install]
+WantedBy=timers.target
