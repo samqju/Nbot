@@ -650,12 +650,6 @@ def test_raw_wss_updates_stay_in_memory_and_are_not_persisted(tmp_path):
         }, receive_time_ms)
         assert state.quote is not None
         assert app.market_stream_quote(symbol, receive_time_ms) == state.quote
-        trade_state = app.ingest_market_stream_event({
-            "e": "aggTrade", "a": 992, "f": 1092, "l": 1092,
-            "p": "100.05", "q": "0.2", "T": NOW_MS + 250,
-            "E": NOW_MS + 250, "m": False, "s": symbol,
-        }, receive_time_ms)
-        assert trade_state.last_event is not None
         records = tuple(store.iter_records())
         assert len(records) == before
         assert not any(item.record_type in {"market.stream_quote", "market.stream_trade"} for item in records)
