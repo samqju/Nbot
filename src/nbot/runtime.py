@@ -109,6 +109,16 @@ def _paper_policy(config: AppConfig) -> PaperExecutionPolicy:
     )
 
 
+def _wait_without_stream(duration: int, stopping) -> None:
+    """Keep empty-shortlist scans on their configured cadence and remain signal-responsive."""
+    deadline = time.monotonic() + duration
+    while not stopping():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.25, remaining))
+
+
 def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, duration: int, stopping) -> None:
     """Keep WSS live for one scan interval while supervising simulated entries and stops."""
     engine = app.paper_engine(policy)
@@ -241,6 +251,8 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                 engine = app.paper_engine(policy)
                 if not once and (cycle.decisions.shortlist or engine.open_trades):
                     _run_stream_window(app, cycle, policy, interval, lambda: stopping)
+                elif not once:
+                    _wait_without_stream(interval, lambda: stopping)
                 failures = 0
                 cycle_number += 1
                 payload = {
