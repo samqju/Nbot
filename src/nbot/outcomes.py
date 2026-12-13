@@ -397,18 +397,18 @@ class OutcomeProjector:
             reasons.append("DECISION_MARKET_OBSERVATION_INVALID")
 
         structure_id = decision_payload.get("structure_evidence_id")
-        decision_source_ids = decision_payload.get("source_record_ids", [])
-        if not isinstance(decision_source_ids, list):
+        decision_source_ids = decision_payload.get("source_record_ids", ())
+        if not isinstance(decision_source_ids, (list, tuple)):
             reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
-            decision_source_ids = []
+            decision_source_ids = ()
         if structure_id is None:
             if decision_source_ids:
                 reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
         else:
             if (
-                not isinstance(decision_source_ids, list)
+                not isinstance(decision_source_ids, (list, tuple))
                 or any(not isinstance(item, str) or not item for item in decision_source_ids)
-                or decision_source_ids != sorted(set(decision_source_ids))
+                or tuple(decision_source_ids) != tuple(sorted(set(decision_source_ids)))
             ):
                 reasons.append("DECISION_SOURCE_LINEAGE_INVALID")
             else:
@@ -419,16 +419,16 @@ class OutcomeProjector:
                     reasons.append("STRUCTURE_EVIDENCE_RECORD_MISSING")
                 else:
                     structure_payload = structure_record.payload
-                    candle_ids = structure_payload.get("source_record_ids", [])
+                    candle_ids = structure_payload.get("source_record_ids", ())
                     if (
-                        not isinstance(candle_ids, list)
+                        not isinstance(candle_ids, (list, tuple))
                         or any(not isinstance(item, str) or not item for item in candle_ids)
-                        or candle_ids != sorted(set(candle_ids))
+                        or tuple(candle_ids) != tuple(sorted(set(candle_ids)))
                     ):
                         reasons.append("STRUCTURE_CANDLE_LINEAGE_INVALID")
-                        candle_ids = []
+                        candle_ids = ()
                     expected_ids = sorted({snapshot_id, context_id, structure_id, *candle_ids})
-                    if decision_source_ids != expected_ids:
+                    if tuple(decision_source_ids) != tuple(expected_ids):
                         reasons.append("DECISION_SOURCE_LINEAGE_MISMATCH")
                     candle_records = []
                     interval_digests = {}
@@ -451,7 +451,7 @@ class OutcomeProjector:
                             reasons.append("STRUCTURE_CANDLE_NOT_POINT_IN_TIME_COMPLETE")
                             continue
                         candles = candle_payload.get("candles", [])
-                        if not isinstance(candles, list) or any(
+                        if not isinstance(candles, (list, tuple)) or any(
                             not isinstance(item, Mapping)
                             or item.get("close_time_ms", decision_time + 1) >= candle_payload.get("as_of_ms", -1)
                             or item.get("close_time_ms", decision_time + 1) >= decision_time

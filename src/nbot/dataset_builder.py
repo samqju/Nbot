@@ -357,8 +357,8 @@ class DatasetBuilder:
                 or structure.get("decision_time_ms") != decision_time
                 or structure.get("received_at_ms", decision_time + 1) > decision_time
                 or structure.get("as_of_ms", decision_time + 1) > decision_time
-                or not isinstance(structure_source_ids, list)
-                or structure_source_ids != sorted(set(structure_source_ids))
+                or not isinstance(structure_source_ids, (list, tuple))
+                or tuple(structure_source_ids) != tuple(sorted(set(structure_source_ids)))
                 or not set(structure_source_ids).issubset(set(outcome.source_record_ids))
             ):
                 raise DatasetBuildError("DATASET_STRUCTURE_SOURCE_INVALID")
