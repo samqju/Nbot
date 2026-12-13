@@ -34,7 +34,7 @@ Frozen defaults:
 - At least 30 candidate-selected holdout trades, at least 15 per side, and at least 10 in each populated broad-market regime.
 - Candidate coverage of the selected-trade holdout must be at least 25%.
 
-A failed sufficiency gate returns WAIT and does not create a candidate. A mature outcome beyond the dataset cutoff, duplicate sample, non-mature row, feature leakage, or manifest mismatch fails closed.
+Insufficient total/training/holdout rows or unavailable fit inputs return WAIT without a model artifact. If a model can be fitted but its selected holdout subset lacks candidate/side/regime sample or coverage, the artifact is retained with a WAIT report and is not qualified. A mature outcome beyond the dataset cutoff, duplicate sample, non-mature row, feature leakage, or manifest mismatch fails closed.
 
 ## 4. Frozen model identity
 
@@ -52,7 +52,7 @@ Identical inputs and policy produce identical artifact and evaluation identities
 ## 5. Evaluation report
 
 For the fixed baseline, no-trade baseline, and candidate, report:
-- Trade count, selected-sample coverage, total net R, mean net R, win rate.
+- Trade count, selected-sample coverage, trades per 30 days, total net R, mean net R, win rate.
 - Maximum drawdown in R, worst trade, and CVaR 5%.
 - Prediction MAE/RMSE and positive-prediction precision.
 - LONG/SHORT and broad-market-regime breakdowns.

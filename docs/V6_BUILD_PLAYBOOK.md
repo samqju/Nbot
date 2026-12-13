@@ -229,7 +229,7 @@ Exit only when:
 - One fixed ridge model family is trained with a frozen feature allowlist, training-only normalization, fixed regularization, feature coverage gate, source digest, feature schema, code revision, configuration, policy digest, and training sample identities.
 - The model artifact is reproducible from identical inputs. No repeated tuning or feature selection against the holdout is permitted.
 - The fixed non-ML baseline (take every selected paper-trade opportunity) and a no-trade baseline are reported alongside candidate results.
-- Holdout reporting includes after-cost net R, total R, mean R, win rate, max drawdown, worst trade, CVaR 5%, selected-sample coverage, prediction error, side stability, broad-regime stability, and deterministic block-bootstrap uncertainty.
+- Holdout reporting includes after-cost net R, total R, mean R, win rate, max drawdown, worst trade, CVaR 5%, selected-sample coverage, trades per 30 days, prediction error/calibration, side stability, broad-regime stability, and deterministic block-bootstrap uncertainty.
 - Candidate results are tested with an additional 5 bps execution-cost shock applied to entry notional. This is a fixed sensitivity scenario, not a claim about observed market costs.
 - PASS requires positive after-cost and stressed mean R, a positive 95% block-bootstrap lower bound, improvement over the fixed baseline in total and mean R, no worse drawdown, minimum side/regime samples, and minimum candidate coverage. Otherwise return FAIL or WAIT with explicit reasons.
 - Model and evaluation records persist idempotently in the evidence store and integrity is rechecked.

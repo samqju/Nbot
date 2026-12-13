@@ -223,6 +223,9 @@ class EvaluationReport:
     holdout_row_count: int
     candidate_trade_count: int
     candidate_coverage: Decimal
+    holdout_duration_ms: int
+    baseline_trades_per_30d: Decimal
+    candidate_trades_per_30d: Decimal
     baseline_metrics: Mapping[str, object]
     candidate_metrics: Mapping[str, object]
     no_trade_metrics: Mapping[str, object]
@@ -246,6 +249,9 @@ class EvaluationReport:
             "holdout_start_ms": self.holdout_start_ms, "training_row_count": self.training_row_count,
             "purged_row_count": self.purged_row_count, "holdout_row_count": self.holdout_row_count,
             "candidate_trade_count": self.candidate_trade_count, "candidate_coverage": self.candidate_coverage,
+            "holdout_duration_ms": self.holdout_duration_ms,
+            "baseline_trades_per_30d": self.baseline_trades_per_30d,
+            "candidate_trades_per_30d": self.candidate_trades_per_30d,
             "baseline_metrics": self.baseline_metrics, "candidate_metrics": self.candidate_metrics,
             "no_trade_metrics": self.no_trade_metrics,
             "baseline_stress_metrics": self.baseline_stress_metrics,
@@ -455,6 +461,10 @@ class M3Engine:
             "positive_prediction_precision": candidate_metrics["win_rate"],
         }
         coverage = Decimal(len(candidate)) / Decimal(len(holdout))
+        holdout_duration_ms = max(1, holdout[-1].decision_time_ms - holdout[0].decision_time_ms)
+        thirty_days_ms = Decimal(30 * 86_400_000)
+        baseline_trades_per_30d = Decimal(len(holdout)) * thirty_days_ms / Decimal(holdout_duration_ms)
+        candidate_trades_per_30d = Decimal(len(candidate)) * thirty_days_ms / Decimal(holdout_duration_ms)
         side_metrics = {
             side: _metrics(tuple(row for row in candidate if row.side.value == side))
             for side in ("LONG", "SHORT")
@@ -517,6 +527,9 @@ class M3Engine:
             "policy_digest": self.policy.digest, "split_cutoff_ms": cutoff, "holdout_start_ms": cutoff,
             "training_row_count": len(training), "purged_row_count": purged, "holdout_row_count": len(holdout),
             "candidate_trade_count": len(candidate), "candidate_coverage": coverage,
+            "holdout_duration_ms": holdout_duration_ms,
+            "baseline_trades_per_30d": baseline_trades_per_30d,
+            "candidate_trades_per_30d": candidate_trades_per_30d,
             "baseline_metrics": baseline_metrics, "candidate_metrics": candidate_metrics,
             "no_trade_metrics": no_trade_metrics,
             "baseline_stress_metrics": baseline_stress_metrics,
@@ -597,6 +610,8 @@ class M3Engine:
             "policy_digest": self.policy.digest, "split_cutoff_ms": cutoff, "holdout_start_ms": cutoff,
             "training_row_count": train_count, "purged_row_count": purged, "holdout_row_count": holdout_count,
             "candidate_trade_count": 0, "candidate_coverage": Decimal("0"),
+            "holdout_duration_ms": 0, "baseline_trades_per_30d": Decimal("0"),
+            "candidate_trades_per_30d": Decimal("0"),
             "baseline_metrics": {}, "candidate_metrics": {}, "no_trade_metrics": {},
             "baseline_stress_metrics": {}, "candidate_stress_metrics": {}, "prediction_metrics": {},
             "additional_cost_stress_bps": self.policy.additional_cost_stress_bps,
