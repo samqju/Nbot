@@ -8,6 +8,10 @@ from nbot.config import AppConfig, ConfigurationError, DecisionConfig, PaperConf
 def test_defaults_match_frozen_research_baseline():
     config = AppConfig()
     assert config.paper.starting_equity_usdt == Decimal("10000")
+    assert config.paper.reset_enabled is True
+    assert config.paper.reset_threshold_fraction == Decimal("0.70")
+    assert config.paper.taker_fee_fraction == Decimal("0.0005")
+    assert config.paper.adverse_slippage_fraction == Decimal("0.0002")
     assert config.paper.per_trade_risk_fraction == Decimal("0.0025")
     assert config.paper.aggregate_open_risk_fraction == Decimal("0.01")
     assert config.paper.max_gross_leverage == Decimal("1.0")
