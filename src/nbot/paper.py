@@ -775,6 +775,10 @@ class PaperEngine:
         for trade in engine.open_trades:
             if trade.config_digest != config_digest or trade.execution_policy_digest != policy.digest:
                 engine._safe_hold = True
+        # Recover a crash between the final close event and its reset event.
+        if not engine._safe_hold and engine.reset_pending and not engine.open_trades:
+            recovery_time_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+            engine._maybe_reset_account(recovery_time_ms)
         return engine
 
     def evaluate_stop(
