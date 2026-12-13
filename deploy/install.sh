@@ -18,13 +18,14 @@ if ! id nbot >/dev/null 2>&1; then
   useradd --system --home /var/lib/nbot --shell /usr/sbin/nologin nbot
 fi
 install -d -o nbot -g nbot -m 0750 /var/lib/nbot
+chown -R nbot:nbot "$SOURCE_DIR"
 install -d -o root -g nbot -m 0750 /etc/nbot
 install -d -o root -g root -m 0750 /var/backups/nbot
 
 if [[ ! -x "$SOURCE_DIR/.venv/bin/python" ]]; then
-  sudo -u nbot "$PYTHON_BIN" -m venv "$SOURCE_DIR/.venv"
+  runuser -u nbot -- "$PYTHON_BIN" -m venv "$SOURCE_DIR/.venv"
 fi
-sudo -u nbot "$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
+runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
 sudo -u nbot "$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
 
 if [[ ! -f /etc/nbot/config.toml ]]; then
@@ -36,12 +37,11 @@ fi
 for unit in nbot.service nbot-healthcheck.service nbot-healthcheck.timer nbot-alert@.service nbot-backup.service nbot-backup.timer; do
   install -o root -g root -m 0644 "$SOURCE_DIR/deploy/$unit" "/etc/systemd/system/$unit"
 done
-install -o root -g root -m 0755 "$SOURCE_DIR/deploy/backup.sh" "$SOURCE_DIR/deploy/backup.sh"
 
 systemctl daemon-reload
 echo "Running one observation cycle and database integrity preflight..."
-sudo -u nbot "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --health-file /var/lib/nbot/health.json --once
-sudo -u nbot "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --verify-db
+runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --health-file /var/lib/nbot/health.json --once
+runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --verify-db
 
 systemctl enable --now nbot.service
 systemctl enable --now nbot-healthcheck.timer
