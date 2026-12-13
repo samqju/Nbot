@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Install Nbot V6 from an already checked-out source tree.
+# Prefer an installed modern interpreter over an older distro default.
 set -euo pipefail
 SOURCE_DIR="${1:-/opt/nbot}"
 if [[ -n "${PYTHON_BIN:-}" ]]; then
