@@ -127,6 +127,8 @@ def test_m3_generates_reproducible_candidate_and_evaluates_later_holdout():
     assert first.model.artifact_digest == second.model.artifact_digest
     assert first.report.report_digest == second.report.report_digest
     assert first.model.training_end_ms < first.report.holdout_start_ms
+    assert set(first.model.training_sample_ids).isdisjoint(first.report.holdout_sample_ids)
+    assert first.model.runtime_version
     assert first.model.research_scope == "rerank-existing-selected-paper-trades-only"
     assert first.report.population_definition == "actual-paper-trades-only-v1"
     assert first.report.training_row_count >= 60

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, localcontext
 import hashlib
 import json
+import platform
 import random
 from typing import Mapping, Sequence
 
@@ -58,7 +59,7 @@ class M3Policy:
     minimum_regime_holdout_rows: int = 10
     holdout_fraction: Decimal = Decimal("0.20")
     purge_gap_ms: int = 86_400_000
-    minimum_feature_coverage: Decimal = Decimal("0.90")
+    minimum_feature_coverage: Decimal = Decimal("1.0")
     minimum_candidate_coverage: Decimal = Decimal("0.25")
     minimum_bootstrap_lower_r: Decimal = Decimal("0")
     additional_cost_stress_bps: Decimal = Decimal("5")
@@ -136,6 +137,7 @@ class ModelArtifact:
     training_end_ms: int
     holdout_start_ms: int
     code_revision: str
+    runtime_version: str
     config_digest: str
     policy_digest: str
     artifact_digest: str
@@ -173,6 +175,7 @@ class ModelArtifact:
             "training_end_ms": self.training_end_ms,
             "holdout_start_ms": self.holdout_start_ms,
             "code_revision": self.code_revision,
+            "runtime_version": self.runtime_version,
             "config_digest": self.config_digest,
             "policy_digest": self.policy_digest,
         }
@@ -418,7 +421,7 @@ class M3Engine:
             "training_sample_ids": tuple(sorted(row.sample_id for row in training)),
             "training_start_ms": training[0].decision_time_ms,
             "training_end_ms": training[-1].decision_time_ms, "holdout_start_ms": cutoff,
-            "code_revision": dataset.manifest.code_revision,
+            "code_revision": dataset.manifest.code_revision, "runtime_version": platform.python_version(),
             "config_digest": dataset.manifest.config_digest, "policy_digest": self.policy.digest,
         }
         artifact_digest = _digest(artifact_values)
@@ -530,7 +533,7 @@ class M3Engine:
             values = [row.features.get(key) for row in rows]
             valid = [value for value in values if isinstance(value, (Decimal, int)) and not isinstance(value, bool)]
             coverage = Decimal(len(valid)) / Decimal(len(rows))
-            if coverage >= self.policy.minimum_feature_coverage and (len({Decimal(value) for value in valid}) > 1 or key in {"structure_long_score", "structure_short_score"}):
+            if coverage == Decimal("1") and coverage >= self.policy.minimum_feature_coverage and (len({Decimal(value) for value in valid}) > 1 or key in {"structure_long_score", "structure_short_score"}):
                 available.append(key)
         available = available[:self.policy.maximum_numeric_features]
         if ("structure_long_score" not in available or "structure_short_score" not in available

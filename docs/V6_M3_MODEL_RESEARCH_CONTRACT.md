@@ -18,7 +18,7 @@ The dataset is made from actual paper trades selected by the current scanner. Th
 - Candidate: one ridge-regression model predicting realized after-cost net R.
 - Candidate action: include a selected opportunity only when predicted net R is greater than zero; otherwise abstain.
 - Feature schema: allowlisted numeric market, context, quote-quality and structural features; directional structure scores are mandatory. Side and BTC/broad regime indicators are explicit.
-- Feature normalization uses training rows only. Missing/low-coverage features are not silently converted to zero.
+- Only numeric features with complete coverage across the training population are eligible; incomplete optional features are excluded from the frozen feature list. Missing values are never silently converted to zero. Feature normalization uses training rows only.
 - Regularization, maximum feature count, feature-coverage threshold, feature order, model family, and prediction threshold are fixed in the policy and bound into the artifact digest.
 
 No model-family search, hyperparameter sweep, or feature tuning against the final holdout is allowed.
@@ -45,7 +45,7 @@ The artifact binds:
 - Dataset ID and content digest.
 - Exact sorted training sample IDs and training interval.
 - Holdout boundary.
-- Code revision, application configuration digest, and M3 policy digest.
+- Code revision, Python runtime version, application configuration digest, and M3 policy digest.
 
 Identical inputs and policy produce identical artifact and evaluation identities. The model has no market transport, paper execution, or order authority.
 
