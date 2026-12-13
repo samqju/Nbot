@@ -20,7 +20,7 @@ from .market import (
 )
 from .structure import StructureEvidence, StructurePolicy, StructureScanner
 from .paper import (
-    ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade,
+    ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade, PaperTradeRejected,
 )
 
 
