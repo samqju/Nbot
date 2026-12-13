@@ -61,6 +61,7 @@ class M3Policy:
     minimum_feature_coverage: Decimal = Decimal("0.90")
     minimum_candidate_coverage: Decimal = Decimal("0.25")
     minimum_bootstrap_lower_r: Decimal = Decimal("0")
+    additional_cost_stress_bps: Decimal = Decimal("5")
     bootstrap_samples: int = 500
     bootstrap_block_size: int = 5
     maximum_numeric_features: int = 12
@@ -85,6 +86,8 @@ class M3Policy:
                 raise ValueError(f"{name} must be a Decimal fraction in (0, 1]")
         if not isinstance(self.minimum_bootstrap_lower_r, Decimal) or not self.minimum_bootstrap_lower_r.is_finite():
             raise ValueError("minimum_bootstrap_lower_r must be a finite Decimal")
+        if not isinstance(self.additional_cost_stress_bps, Decimal) or not self.additional_cost_stress_bps.is_finite() or self.additional_cost_stress_bps < 0:
+            raise ValueError("additional_cost_stress_bps must be a non-negative finite Decimal")
         if not isinstance(self.ridge_lambda, Decimal) or not self.ridge_lambda.is_finite() or self.ridge_lambda <= 0:
             raise ValueError("ridge_lambda must be a positive finite Decimal")
         if not isinstance(self.version, str) or not self.version.strip():
@@ -103,6 +106,7 @@ class M3Policy:
             "minimum_feature_coverage": self.minimum_feature_coverage,
             "minimum_candidate_coverage": self.minimum_candidate_coverage,
             "minimum_bootstrap_lower_r": self.minimum_bootstrap_lower_r,
+            "additional_cost_stress_bps": self.additional_cost_stress_bps,
             "bootstrap_samples": self.bootstrap_samples,
             "bootstrap_block_size": self.bootstrap_block_size,
             "maximum_numeric_features": self.maximum_numeric_features,
@@ -212,6 +216,11 @@ class EvaluationReport:
     candidate_coverage: Decimal
     baseline_metrics: Mapping[str, object]
     candidate_metrics: Mapping[str, object]
+    no_trade_metrics: Mapping[str, object]
+    baseline_stress_metrics: Mapping[str, object]
+    candidate_stress_metrics: Mapping[str, object]
+    prediction_metrics: Mapping[str, object]
+    additional_cost_stress_bps: Decimal
     side_metrics: Mapping[str, object]
     regime_metrics: Mapping[str, object]
     bootstrap_mean_r_lower_95: Decimal | None
@@ -229,6 +238,11 @@ class EvaluationReport:
             "purged_row_count": self.purged_row_count, "holdout_row_count": self.holdout_row_count,
             "candidate_trade_count": self.candidate_trade_count, "candidate_coverage": self.candidate_coverage,
             "baseline_metrics": self.baseline_metrics, "candidate_metrics": self.candidate_metrics,
+            "no_trade_metrics": self.no_trade_metrics,
+            "baseline_stress_metrics": self.baseline_stress_metrics,
+            "candidate_stress_metrics": self.candidate_stress_metrics,
+            "prediction_metrics": self.prediction_metrics,
+            "additional_cost_stress_bps": self.additional_cost_stress_bps,
             "side_metrics": self.side_metrics, "regime_metrics": self.regime_metrics,
             "bootstrap_mean_r_lower_95": self.bootstrap_mean_r_lower_95,
             "bootstrap_mean_r_upper_95": self.bootstrap_mean_r_upper_95,
@@ -309,8 +323,8 @@ def _solve(matrix: list[list[Decimal]], vector: list[Decimal]) -> tuple[Decimal,
         return tuple(a[i][-1] for i in range(n))
 
 
-def _metrics(rows: Sequence[DatasetRow]) -> dict[str, object]:
-    returns = [row.net_r_multiple for row in rows]
+def _metrics(rows: Sequence[DatasetRow], returns: Sequence[Decimal] | None = None) -> dict[str, object]:
+    returns = list(returns) if returns is not None else [row.net_r_multiple for row in rows]
     if not returns:
         return {"trade_count": 0, "total_r": Decimal("0"), "mean_r": Decimal("0"),
                 "win_rate": Decimal("0"), "max_drawdown_r": Decimal("0"),
@@ -410,9 +424,27 @@ class M3Engine:
         artifact_digest = _digest(artifact_values)
         model_id = stable_id("v6-model", artifact_digest)
         model = ModelArtifact(model_id=model_id, artifact_digest=artifact_digest, **artifact_values)
-        candidate = tuple(row for row in holdout if model.predict(row) > 0)
+        predictions = tuple((row, model.predict(row)) for row in holdout)
+        candidate = tuple(row for row, prediction in predictions if prediction > 0)
         baseline_metrics = _metrics(holdout)
+        no_trade_metrics = _metrics(())
         candidate_metrics = _metrics(candidate)
+        stress_r_by_id = {
+            row.sample_id: row.net_r_multiple - (
+                row.entry_gross_notional * self.policy.additional_cost_stress_bps
+                / Decimal("10000") / row.planned_stop_risk
+            ) for row in holdout
+        }
+        baseline_stress_metrics = _metrics(holdout, [stress_r_by_id[row.sample_id] for row in holdout])
+        candidate_stress_metrics = _metrics(candidate, [stress_r_by_id[row.sample_id] for row in candidate])
+        prediction_errors = [prediction - row.net_r_multiple for row, prediction in predictions]
+        prediction_metrics = {
+            "mae_r": sum((abs(value) for value in prediction_errors), Decimal("0")) / Decimal(len(prediction_errors)),
+            "rmse_r": (sum((value * value for value in prediction_errors), Decimal("0")) / Decimal(len(prediction_errors))).sqrt(),
+            "mean_predicted_r": sum((prediction for _, prediction in predictions), Decimal("0")) / Decimal(len(predictions)),
+            "mean_realized_r": baseline_metrics["mean_r"],
+            "positive_prediction_precision": candidate_metrics["win_rate"],
+        }
         coverage = Decimal(len(candidate)) / Decimal(len(holdout))
         side_metrics = {
             side: _metrics(tuple(row for row in candidate if row.side.value == side))
@@ -422,7 +454,10 @@ class M3Engine:
             regime: _metrics(tuple(row for row in candidate if row.broad_market_regime.value == regime))
             for regime in ("BULLISH", "BEARISH", "SIDEWAYS", "NEUTRAL")
         }
-        lower, upper = self._bootstrap(candidate, dataset.manifest.content_digest)
+        lower, upper = self._bootstrap(
+            candidate, dataset.manifest.content_digest,
+            [stress_r_by_id[row.sample_id] for row in candidate],
+        )
         wait_reasons = []
         if len(candidate) < self.policy.minimum_candidate_rows:
             wait_reasons.append("INSUFFICIENT_CANDIDATE_HOLDOUT_TRADES")
@@ -448,6 +483,12 @@ class M3Engine:
             failures.append("CANDIDATE_MEAN_R_DID_NOT_BEAT_BASELINE")
         if candidate_metrics["max_drawdown_r"] > baseline_metrics["max_drawdown_r"]:
             failures.append("CANDIDATE_DRAWDOWN_WORSE_THAN_BASELINE")
+        if candidate_stress_metrics["mean_r"] <= 0:
+            failures.append("CANDIDATE_NOT_POSITIVE_UNDER_ADDITIONAL_COST_STRESS")
+        if candidate_stress_metrics["total_r"] <= baseline_stress_metrics["total_r"]:
+            failures.append("CANDIDATE_STRESSED_TOTAL_R_DID_NOT_BEAT_BASELINE")
+        if candidate_stress_metrics["max_drawdown_r"] > baseline_stress_metrics["max_drawdown_r"]:
+            failures.append("CANDIDATE_STRESSED_DRAWDOWN_WORSE_THAN_BASELINE")
         if any(metrics["trade_count"] >= self.policy.minimum_side_holdout_rows and metrics["mean_r"] <= 0
                for metrics in side_metrics.values()):
             failures.append("SIDE_STABILITY_GATE_FAILED")
@@ -468,6 +509,11 @@ class M3Engine:
             "training_row_count": len(training), "purged_row_count": purged, "holdout_row_count": len(holdout),
             "candidate_trade_count": len(candidate), "candidate_coverage": coverage,
             "baseline_metrics": baseline_metrics, "candidate_metrics": candidate_metrics,
+            "no_trade_metrics": no_trade_metrics,
+            "baseline_stress_metrics": baseline_stress_metrics,
+            "candidate_stress_metrics": candidate_stress_metrics,
+            "prediction_metrics": prediction_metrics,
+            "additional_cost_stress_bps": self.policy.additional_cost_stress_bps,
             "side_metrics": side_metrics, "regime_metrics": regime_metrics,
             "bootstrap_mean_r_lower_95": lower, "bootstrap_mean_r_upper_95": upper,
             "holdout_sample_ids": tuple(sorted(row.sample_id for row in holdout)),
@@ -513,10 +559,10 @@ class M3Engine:
         coefficients = _solve(gram, rhs)
         return names, means, scales, coefficients
 
-    def _bootstrap(self, rows: Sequence[DatasetRow], dataset_digest: str):
+    def _bootstrap(self, rows: Sequence[DatasetRow], dataset_digest: str, returns: Sequence[Decimal] | None = None):
         if not rows:
             return None, None
-        values = [row.net_r_multiple for row in rows]
+        values = list(returns) if returns is not None else [row.net_r_multiple for row in rows]
         seed = int(dataset_digest[:16], 16)
         rng = random.Random(seed)
         means = []
@@ -542,7 +588,10 @@ class M3Engine:
             "policy_digest": self.policy.digest, "split_cutoff_ms": cutoff, "holdout_start_ms": cutoff,
             "training_row_count": train_count, "purged_row_count": purged, "holdout_row_count": holdout_count,
             "candidate_trade_count": 0, "candidate_coverage": Decimal("0"),
-            "baseline_metrics": {}, "candidate_metrics": {}, "side_metrics": {}, "regime_metrics": {},
+            "baseline_metrics": {}, "candidate_metrics": {}, "no_trade_metrics": {},
+            "baseline_stress_metrics": {}, "candidate_stress_metrics": {}, "prediction_metrics": {},
+            "additional_cost_stress_bps": self.policy.additional_cost_stress_bps,
+            "side_metrics": {}, "regime_metrics": {},
             "bootstrap_mean_r_lower_95": None, "bootstrap_mean_r_upper_95": None,
             "holdout_sample_ids": tuple(sorted(row.sample_id for row in holdout)),
         }
