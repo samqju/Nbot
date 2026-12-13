@@ -120,7 +120,7 @@ def test_m3_generates_reproducible_candidate_and_evaluates_later_holdout():
     engine = M3Engine(policy())
     first = engine.run(dataset(rows), 1_900_000_000_000)
     second = engine.run(dataset(rows), 1_900_000_000_000)
-    assert first.model is not None
+    assert first.model is not None, first.report.reasons
     assert first.model.model_id == second.model.model_id
     assert first.model.artifact_digest == second.model.artifact_digest
     assert first.report.report_digest == second.report.report_digest
@@ -154,7 +154,7 @@ def test_m3_rejects_duplicate_samples_and_post_cutoff_outcomes():
 
 def test_m3_candidate_prediction_rejects_schema_mismatch():
     result = M3Engine(policy()).run(dataset([make_row(i) for i in range(160)]), 1_900_000_000_000)
-    assert result.model is not None
+    assert result.model is not None, result.report.reasons
     with pytest.raises(M3Error, match="different feature schema"):
         result.model.predict(replace(make_row(999), feature_schema_id="decision-context-v1"))
 
