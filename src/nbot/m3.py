@@ -53,6 +53,7 @@ class M3Policy:
     minimum_total_rows: int = 250
     minimum_training_rows: int = 150
     minimum_holdout_rows: int = 50
+    minimum_candidate_rows: int = 25
     minimum_side_holdout_rows: int = 15
     minimum_regime_holdout_rows: int = 10
     holdout_fraction: Decimal = Decimal("0.20")
