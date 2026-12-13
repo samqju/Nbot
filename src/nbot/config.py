@@ -126,14 +126,28 @@ class DecisionConfig:
 @dataclass(frozen=True, slots=True)
 class PaperConfig:
     starting_equity_usdt: Decimal = Decimal("10000")
+    reset_enabled: bool = True
+    reset_threshold_fraction: Decimal = Decimal("0.70")
+    taker_fee_fraction: Decimal = Decimal("0.0005")
+    adverse_slippage_fraction: Decimal = Decimal("0.0002")
+    quote_freshness_limit_ms: int = 30000
     max_concurrent_positions: int = 5
     per_trade_risk_fraction: Decimal = Decimal("0.0025")
     aggregate_open_risk_fraction: Decimal = Decimal("0.01")
     max_gross_leverage: Decimal = Decimal("1.0")
 
     def __post_init__(self) -> None:
-        for name in ("starting_equity_usdt", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
+        for name in ("starting_equity_usdt", "reset_threshold_fraction", "taker_fee_fraction", "adverse_slippage_fraction", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
             object.__setattr__(self, name, _decimal(getattr(self, name), name))
+        if type(self.reset_enabled) is not bool:
+            raise ConfigurationError("reset_enabled must be a boolean")
+        if not Decimal("0") < self.reset_threshold_fraction < Decimal("1"):
+            raise ConfigurationError("reset_threshold_fraction must be between 0 and 1")
+        if not Decimal("0") <= self.taker_fee_fraction < Decimal("1"):
+            raise ConfigurationError("taker_fee_fraction must be in [0, 1)")
+        if not Decimal("0") <= self.adverse_slippage_fraction < Decimal("1"):
+            raise ConfigurationError("adverse_slippage_fraction must be in [0, 1)")
+        _integer(self.quote_freshness_limit_ms, "quote_freshness_limit_ms", 1)
         if self.starting_equity_usdt <= 0:
             raise ConfigurationError("starting_equity_usdt must be positive")
         _integer(self.max_concurrent_positions, "max_concurrent_positions", 1, 5)
