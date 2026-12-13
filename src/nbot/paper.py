@@ -351,10 +351,22 @@ class PaperEngine:
         self._trades: dict[str, PaperTrade] = {}
         self._events: list[RecordEnvelope] = []
         self._safe_hold = False
+        self._reset_count = 0
 
     @property
     def equity(self) -> Decimal:
         return self._equity
+
+    @property
+    def reset_count(self) -> int:
+        return self._reset_count
+
+    @property
+    def reset_pending(self) -> bool:
+        return (
+            self._config.reset_enabled
+            and self._equity <= self._config.starting_equity_usdt * self._config.reset_threshold_fraction
+        )
 
     @property
     def safe_hold(self) -> bool:
@@ -439,6 +451,8 @@ class PaperEngine:
     ) -> PaperTrade:
         if self._safe_hold:
             raise PaperSafeHoldError("paper book is on safe hold")
+        if self.reset_pending:
+            raise PaperTradeRejected("PAPER_ACCOUNT_RESET_PENDING")
         if type(reference_time_ms) is not int or reference_time_ms < 0:
             raise PaperTradeRejected("INVALID_REFERENCE_TIME")
         if decision.status != DecisionStatus.SELECTED:
@@ -450,10 +464,11 @@ class PaperEngine:
         if decision.exchange_time_ms is None:
             raise PaperTradeRejected("DECISION_EXCHANGE_TIME_MISSING")
         if (
-            quote.time_ms > decision.exchange_time_ms + 1000
+            quote.time_ms > reference_time_ms + 1000
             or decision.exchange_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms
             or reference_time_ms < decision.exchange_time_ms
             or reference_time_ms - decision.exchange_time_ms > self._policy.quote_freshness_limit_ms
+            or reference_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms
         ):
             raise PaperTradeRejected("QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT")
         if any(item.symbol == decision.symbol for item in self.open_trades):
@@ -655,7 +670,43 @@ class PaperEngine:
         self._emit(closed, "paper.trade.closed", exit_time_ms)
         self._trades[trade_id] = closed
         self._equity += net_pnl
+        self._maybe_reset_account(exit_time_ms)
         return closed
+
+    def _maybe_reset_account(self, occurred_at_ms: int) -> bool:
+        """Reset only after the drawdown threshold is reached and every position is closed."""
+        if not self.reset_pending or self.open_trades:
+            return False
+        next_count = self._reset_count + 1
+        record = RecordEnvelope(
+            record_id=stable_id(
+                "paper-account-reset", self._config_digest, str(next_count),
+                str(occurred_at_ms), str(self._equity),
+            ),
+            record_type="paper.account.reset",
+            schema_version=1,
+            occurred_at=datetime.fromtimestamp(occurred_at_ms / 1000, timezone.utc),
+            payload={
+                "reset_number": next_count,
+                "equity_before_reset": str(self._equity),
+                "equity_after_reset": str(self._config.starting_equity_usdt),
+                "threshold_equity": str(
+                    self._config.starting_equity_usdt * self._config.reset_threshold_fraction
+                ),
+                "reason_code": "DRAWDOWN_RESET_THRESHOLD_REACHED",
+            },
+            config_digest=self._config_digest,
+        )
+        if self._event_sink is not None:
+            try:
+                self._event_sink(record)
+            except Exception:
+                self._safe_hold = True
+                raise
+        self._events.append(record)
+        self._reset_count = next_count
+        self._equity = self._config.starting_equity_usdt
+        return True
 
     @classmethod
     def restore_from_store(cls, config: PaperConfig, policy: PaperExecutionPolicy, config_digest: str, evidence_store) -> "PaperEngine":
@@ -667,6 +718,28 @@ class PaperEngine:
             return engine
         try:
             for record in evidence_store.iter_records():
+                if record.record_type == "paper.account.reset":
+                    if engine.open_trades:
+                        raise PaperRecoveryError("paper account reset occurred with open positions")
+                    payload = record.payload
+                    try:
+                        reset_number = int(payload["reset_number"])
+                        before = Decimal(str(payload["equity_before_reset"]))
+                        after = Decimal(str(payload["equity_after_reset"]))
+                    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                        raise PaperRecoveryError("paper account reset event is malformed") from exc
+                    if (
+                        reset_number != engine._reset_count + 1
+                        or before != engine._equity
+                        or after != config.starting_equity_usdt
+                        or before > config.starting_equity_usdt * config.reset_threshold_fraction
+                        or not config.reset_enabled
+                    ):
+                        raise PaperRecoveryError("paper account reset event violates configured policy")
+                    engine._reset_count = reset_number
+                    engine._equity = after
+                    engine._events.append(record)
+                    continue
                 if record.record_type not in {
                     "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
                 }:
@@ -688,6 +761,8 @@ class PaperEngine:
                     ):
                         raise PaperRecoveryError("paper lifecycle event conflicts with its opening event")
                     engine._trades[trade.trade_id] = trade
+                    if trade.status == TradeStatus.CLOSED:
+                        engine._equity += trade.net_pnl or Decimal("0")
                     if trade.status == TradeStatus.UNRESOLVED:
                         engine._safe_hold = True
                 engine._events.append(record)
@@ -697,10 +772,6 @@ class PaperEngine:
                 raise
             raise PaperRecoveryError("paper evidence replay failed") from exc
 
-        engine._equity = config.starting_equity_usdt + sum(
-            (item.net_pnl or Decimal("0") for item in engine._trades.values() if item.status == TradeStatus.CLOSED),
-            Decimal("0"),
-        )
         for trade in engine.open_trades:
             if trade.config_digest != config_digest or trade.execution_policy_digest != policy.digest:
                 engine._safe_hold = True
