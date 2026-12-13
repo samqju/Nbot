@@ -2,7 +2,26 @@
 # Install Nbot V6 from an already checked-out source tree.
 set -euo pipefail
 SOURCE_DIR="${1:-/opt/nbot}"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+if [[ -n "${PYTHON_BIN:-}" ]]; then
+  PYTHON_CANDIDATES=("$PYTHON_BIN")
+else
+  PYTHON_CANDIDATES=(python3.12 python3.11 python3)
+fi
+PYTHON_SELECTED=""
+for candidate in "${PYTHON_CANDIDATES[@]}"; do
+  if ! command -v "$candidate" >/dev/null 2>&1; then
+    continue
+  fi
+  if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    PYTHON_SELECTED="$(command -v "$candidate")"
+    break
+  fi
+done
+if [[ -z "$PYTHON_SELECTED" ]]; then
+  echo "Python 3.11+ is required. Install python3.12 or python3.11, or set PYTHON_BIN to a supported interpreter." >&2
+  exit 2
+fi
+PYTHON_BIN="$PYTHON_SELECTED"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Run this installer with sudo/root." >&2
