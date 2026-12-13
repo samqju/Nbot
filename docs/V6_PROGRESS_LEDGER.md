@@ -1,9 +1,10 @@
 # NBOT V6 — Progress Ledger
 
 **Last updated:** 2026-12-13  
+**Latest governing-document commit:** `e6573cf140617b19ea9825e85c6293a7288507d7`  
 **Working branch:** `work/v6-clean-architecture`  
 **Verified implementation commit:** `69c56500fa003a543049d818a8f3d6e70771e1c1`  
-**Latest verified CI:** GitHub Actions run #168 — compile succeeded; **232 tests passed, 0 failed**.
+**Latest verified CI:** GitHub Actions run #170 on the governing-document commit — compile succeeded; **232 tests passed, 0 failed**.
 
 ## Current position
 
@@ -55,7 +56,7 @@ Existing repository branches are reference libraries only. No code, package, dep
 
 - Verified branch: `work/v6-clean-architecture`.
 - Verified implementation commit: `69c56500fa003a543049d818a8f3d6e70771e1c1`.
-- GitHub Actions run #168: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49062553165).
+- GitHub Actions run #170: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49062711393).
 - `python -m compileall -q src tests`: passed.
 - `python -m pytest -q`: **232 passed, 0 failed**.
 - Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/stop behavior, restart replay, outcome maturity/exclusion, structural feature admission, and deterministic dataset persistence.
