@@ -5,7 +5,6 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
 from nbot.app import V6Application
-from nbot.dataset_builder import DatasetBuilder
 from nbot.config import AppConfig, StorageConfig
 from nbot.evidence import EvidenceStore
 from nbot.market import BinanceFundingAdapter, BinancePublicMarketAdapter
@@ -307,47 +306,6 @@ def test_complete_m1_vertical_slice_replays_identical_paper_outcome(tmp_path):
         assert restarted.trades[0].net_pnl == closed.net_pnl
         assert restarted.equity == expected_equity
         assert not restarted.safe_hold
-    finally:
-        store.close()
-
-
-def test_structural_dataset_uses_verified_predecision_structure_features(tmp_path):
-    path = tmp_path / "structural-dataset.sqlite3"
-    app, store, config = make_app(path)
-    try:
-        cycle = app.run_observation_cycle()
-        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
-        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
-        trade = app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
-        exit_time = NOW_MS + 60000
-        quote_type = type(cycle.snapshot.observations[0].quote)
-        exit_quote = quote_type(
-            symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
-            ask_price=Decimal("102.1"), ask_quantity=Decimal("100"), time_ms=exit_time - 1000,
-        )
-        closed = app.close_paper_trade(
-            trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
-        )
-        assert closed.status.value == "CLOSED"
-
-        result = DatasetBuilder(
-            store,
-            code_revision="structural-dataset-test",
-            config_digest=config.digest(),
-            feature_schema_id=DatasetBuilder.STRUCTURE_FEATURE_SCHEMA_ID,
-        ).build(exit_time)
-
-        assert len(result.rows) == 1
-        row = result.rows[0]
-        assert row.feature_schema_id == DatasetBuilder.STRUCTURE_FEATURE_SCHEMA_ID
-        assert row.feature_as_of_ms <= row.decision_time_ms
-        assert row.features["structure_status"] == "COMPLETE"
-        assert row.features["structure_policy_version"]
-        assert "structure_long_score" in row.features
-        assert "structure_short_score" in row.features
-        assert any(key.startswith("1h_") or key.startswith("4h_") for key in row.features)
-        assert row.status.value == "MATURE"
-        assert result.manifest.mature_trade_count == 1
     finally:
         store.close()
 

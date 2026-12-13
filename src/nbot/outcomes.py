@@ -360,7 +360,10 @@ class OutcomeProjector:
             or snapshot_payload.get("exchange_time_ms") > decision_time
             or _record_time_ms(snapshot) > decision_time
             or decision_payload.get("exchange_time_ms") != snapshot_payload.get("exchange_time_ms")
-            or trade.symbol not in snapshot_payload.get("eligible_symbols", [])
+            or not any(
+                isinstance(item, Mapping) and item.get("symbol") == trade.symbol
+                for item in snapshot_payload.get("eligible_symbols", [])
+            )
         ):
             reasons.append("MARKET_SNAPSHOT_NOT_POINT_IN_TIME_COMPLETE")
         if any(
