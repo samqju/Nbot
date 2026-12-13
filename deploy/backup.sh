@@ -4,8 +4,8 @@ DB="${1:-/var/lib/nbot/nbot.sqlite3}"
 DEST="${2:-/var/backups/nbot}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$DEST"
-python -m nbot --config /etc/nbot/config.toml --verify-db
-python - "$DB" "$DEST/nbot-$STAMP.sqlite3" <<'PY'
+/opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
+/opt/nbot/.venv/bin/python - "$DB" "$DEST/nbot-$STAMP.sqlite3" <<'PY'
 import sqlite3, sys
 src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=10)
 dst = sqlite3.connect(sys.argv[2])
