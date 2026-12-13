@@ -92,7 +92,7 @@ class FakeTransport:
             # Binance returns the currently-forming interval as the final row.
             # A 60-row response therefore contains 59 closed candles plus this row.
             for index in range(59):
-                base = 100 + index * 0.3 if direction_up else 200 - index * 0.3
+                base = 80 + index * 0.3 if direction_up else 120 - index * 0.3
                 phase = index % 6
                 if phase == 2:
                     high, low, close = base + 3, base - 0.5, base + 0.5
