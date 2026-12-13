@@ -522,7 +522,7 @@ def test_m2_structural_dataset_flows_into_m3_wait_gate(tmp_path):
             store, code_revision="m2-to-m3-test", config_digest=config.digest(),
             feature_schema_id=DatasetBuilder.STRUCTURE_FEATURE_SCHEMA_ID,
         ).build(exit_time)
-        assert dataset.manifest.mature_trade_count == len(dataset.rows)
+        assert dataset.manifest.mature_trade_count == 1, dataset.outcomes[0].reason_codes if dataset.outcomes else ()
         research = M3Engine().run(dataset, exit_time)
         assert research.model is None
         assert research.report.status.value == "WAIT"
