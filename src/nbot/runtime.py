@@ -1,10 +1,7 @@
-"""Operational lifecycle for the V6 public-data observation service.
-
-This service deliberately captures and persists observations only. It does not
-open paper positions automatically and has no live-order capability.
-"""
+"""Continuous public-data observation and simulated paper-trading runtime."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -14,10 +11,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from decimal import Decimal
 
 from .app import V6Application
 from .config import AppConfig
 from .evidence import EvidenceStore
+from .paper import ExitReason, PaperExecutionPolicy, PaperTradeRejected
 
 LOG = logging.getLogger("nbot.runtime")
 
@@ -101,6 +100,109 @@ def backup_database(source: str | Path, destination: str | Path) -> None:
         src.close()
 
 
+def _paper_policy(config: AppConfig) -> PaperExecutionPolicy:
+    return PaperExecutionPolicy(
+        taker_fee_fraction=config.paper.taker_fee_fraction,
+        adverse_slippage_fraction=config.paper.adverse_slippage_fraction,
+        quote_freshness_limit_ms=config.paper.quote_freshness_limit_ms,
+        version="paper-execution-baseline-v1",
+    )
+
+
+def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, duration: int, stopping) -> None:
+    """Keep WSS live for one scan interval while supervising simulated entries and stops."""
+    engine = app.paper_engine(policy)
+    attempted_decisions: set[str] = set()
+    selected_by_symbol = {
+        item.symbol: item
+        for item in cycle.decisions.decisions
+        if item.status.value == "SELECTED"
+    }
+
+    def on_quote(quote, received_at_ms: int) -> None:
+        if quote is None:
+            return
+        book = app.paper_engine(policy)
+        if book.safe_hold:
+            return
+
+        # Existing positions are always supervised before any new entry is considered.
+        for trade in tuple(book.open_trades):
+            if trade.status.value != "OPEN" or trade.symbol != quote.symbol:
+                continue
+            triggered = (
+                quote.bid_price <= trade.stop_price
+                if trade.side.value == "LONG"
+                else quote.ask_price >= trade.stop_price
+            )
+            if not triggered:
+                continue
+            try:
+                funding = app.fetch_funding_evidence(
+                    trade.symbol, trade.entry_time_ms, received_at_ms
+                )
+                app.close_paper_trade(
+                    trade.trade_id, quote, received_at_ms, funding,
+                    ExitReason.STOP, policy,
+                )
+                LOG.warning(
+                    "paper stop executed symbol=%s trade_id=%s equity=%s",
+                    trade.symbol, trade.trade_id, book.equity,
+                )
+            except Exception:
+                book.enter_safe_hold()
+                LOG.exception(
+                    "paper stop could not be reconciled; account placed on safe hold trade_id=%s",
+                    trade.trade_id,
+                )
+                return
+
+        if book.safe_hold or book.reset_pending:
+            return
+        decision = selected_by_symbol.get(quote.symbol)
+        if decision is None or decision.decision_id in attempted_decisions:
+            return
+        attempted_decisions.add(decision.decision_id)
+        try:
+            trade = app.open_selected_paper_trade(
+                cycle, decision.decision_id, None, policy, require_live_stream=True
+            )
+            LOG.info(
+                "paper entry opened symbol=%s side=%s quantity=%s equity=%s",
+                trade.symbol, trade.side.value, trade.quantity, book.equity,
+            )
+        except PaperTradeRejected as exc:
+            LOG.info(
+                "paper entry skipped symbol=%s reason=%s",
+                decision.symbol, exc.reason_code,
+            )
+        except Exception:
+            book.enter_safe_hold()
+            LOG.exception("unexpected paper entry failure; account placed on safe hold")
+
+    async def supervise() -> None:
+        stop_event = asyncio.Event()
+        stream_task = asyncio.create_task(
+            app.run_market_stream(cycle, stop_event, on_quote=on_quote)
+        )
+        deadline = asyncio.get_running_loop().time() + duration
+        try:
+            while not stopping() and asyncio.get_running_loop().time() < deadline:
+                if stream_task.done():
+                    await stream_task
+                    raise RuntimeError("market stream supervisor stopped unexpectedly")
+                await asyncio.sleep(0.25)
+        finally:
+            stop_event.set()
+            try:
+                await stream_task
+            except Exception:
+                if not stopping():
+                    raise
+
+    asyncio.run(supervise())
+
+
 def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     config = load_config(config_path)
     logging.basicConfig(
@@ -113,6 +215,10 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
         store.close()
         return 2
     app = V6Application(config, store)
+    policy = _paper_policy(config)
+    engine = app.paper_engine(policy)
+    if engine.safe_hold:
+        LOG.critical("paper account recovery is uncertain; refusing new paper risk")
     stopping = False
 
     def request_stop(signum, _frame):
@@ -126,18 +232,15 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
 
     interval = config.scan.interval_seconds
     failures = 0
-    next_run = time.monotonic()
     cycle_number = 0
     try:
         while not stopping:
-            delay = next_run - time.monotonic()
-            if delay > 0:
-                # Short sleeps keep signal-driven shutdown responsive.
-                time.sleep(min(delay, 1.0))
-                continue
             started = datetime.now(timezone.utc)
             try:
                 cycle = app.run_observation_cycle()
+                engine = app.paper_engine(policy)
+                if not once and (cycle.decisions.shortlist or engine.open_trades):
+                    _run_stream_window(app, cycle, policy, interval, lambda: stopping)
                 failures = 0
                 cycle_number += 1
                 payload = {
@@ -148,32 +251,41 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     "eligible_symbols": len(cycle.snapshot.eligible_symbols),
                     "decisions": len(cycle.decisions.decisions),
                     "shortlist": len(cycle.decisions.shortlist),
+                    "paper_equity_usdt": str(engine.equity),
+                    "paper_open_positions": len(engine.open_trades),
+                    "paper_reset_count": engine.reset_count,
+                    "paper_reset_pending": engine.reset_pending,
+                    "paper_safe_hold": engine.safe_hold,
                     "evidence_safe_hold": store.safe_hold,
                 }
                 write_health(health_path, payload)
                 LOG.info(
-                    "cycle=%s scan_id=%s eligible=%s decisions=%s shortlist=%s",
+                    "cycle=%s scan_id=%s eligible=%s decisions=%s shortlist=%s "
+                    "paper_equity=%s open_positions=%s resets=%s",
                     cycle_number, cycle.decisions.scan_id,
                     len(cycle.snapshot.eligible_symbols),
                     len(cycle.decisions.decisions),
                     len(cycle.decisions.shortlist),
+                    engine.equity, len(engine.open_trades), engine.reset_count,
                 )
             except Exception:
                 failures += 1
-                LOG.exception("observation cycle failed (%s consecutive)", failures)
+                LOG.exception("observation/paper cycle failed (%s consecutive)", failures)
                 write_health(health_path, {
                     "status": "error",
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                     "consecutive_failures": failures,
+                    "paper_equity_usdt": str(engine.equity),
+                    "paper_open_positions": len(engine.open_trades),
+                    "paper_safe_hold": engine.safe_hold,
                 })
                 if failures >= 5:
                     LOG.critical("five consecutive cycle failures; exiting for service-manager restart")
                     return 1
             if once:
                 return 0 if failures == 0 else 1
-            next_run = max(next_run + interval, time.monotonic())
-            if (datetime.now(timezone.utc) - started).total_seconds() > interval:
-                LOG.warning("observation cycle exceeded configured interval")
+            if (datetime.now(timezone.utc) - started).total_seconds() > interval * 2:
+                LOG.warning("observation and paper supervision cycle exceeded twice the configured interval")
     finally:
         store.close()
         for sig, handler in previous.items():
