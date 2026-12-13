@@ -26,14 +26,22 @@ Copy `config/nbot.example.toml` to a private config path, review it, then run:
 python -m nbot --config ./config.toml --once
 ```
 
-## Linux VPS deployment
+## One-command Linux VPS installation
 
-See [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md). After checking out the reviewed branch to `/opt/nbot`, run:
+For an unattended VPS (recommended), run this one command. It asks for administrator permission and installs Nbot as a restricted, unprivileged service:
 
 ```bash
-sudo /opt/nbot/deploy/install.sh /opt/nbot
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
 ```
 
-The installer creates the unprivileged service account and virtual environment, installs the package, preserves an existing config, installs systemd units, runs a one-cycle public-data/database preflight, and enables the observation, health-check and daily-backup services.
+A no-sudo user installation is available with:
 
-No exchange credentials are required. Do not configure live trading credentials. A passing test suite does not establish profitability or production reliability.
+```bash
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | bash
+```
+
+The no-sudo mode uses systemd user services; continuous operation after logout/reboot requires systemd lingering to be enabled by the VPS administrator. Use system mode if you want the VPS to run Nbot continuously without depending on a logged-in user.
+
+Both installers perform a real public-data preflight and database check. Existing configuration and paper-trading evidence are preserved on reinstallation. Review the generated config before leaving the service running. See [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md) for service checks, logs, backups, and limitations.
+
+No exchange credentials are required. Nbot does not place exchange orders. A passing test suite or successful installation does not establish profitability or production reliability.
