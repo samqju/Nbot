@@ -18,15 +18,14 @@ if ! id nbot >/dev/null 2>&1; then
   useradd --system --home /var/lib/nbot --shell /usr/sbin/nologin nbot
 fi
 install -d -o nbot -g nbot -m 0750 /var/lib/nbot
-chown -R nbot:nbot "$SOURCE_DIR"
 install -d -o root -g nbot -m 0750 /etc/nbot
 install -d -o root -g root -m 0750 /var/backups/nbot
 
 if [[ ! -x "$SOURCE_DIR/.venv/bin/python" ]]; then
-  runuser -u nbot -- "$PYTHON_BIN" -m venv "$SOURCE_DIR/.venv"
+  "$PYTHON_BIN" -m venv "$SOURCE_DIR/.venv"
 fi
-runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
-runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
+"$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
+"$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
 
 if [[ ! -f /etc/nbot/config.toml ]]; then
   install -o root -g nbot -m 0640 "$SOURCE_DIR/config/nbot.example.toml" /etc/nbot/config.toml
