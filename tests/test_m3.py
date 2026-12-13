@@ -19,7 +19,7 @@ SCHEMA = "decision-structure-v1"
 
 def make_row(index, *, signal=None, side=None, decision_time=None, net_r=None, regime=None):
     signal = (1 if index % 2 == 0 else -1) if signal is None else signal
-    side = side or (Side.LONG if index % 2 == 0 else Side.SHORT)
+    side = side or (Side.LONG if index % 4 in (0, 1) else Side.SHORT)
     regime = regime or tuple(Regime)[index % len(Regime)]
     decision_time = 1_700_000_000_000 + index * 86_400_000 if decision_time is None else decision_time
     net_r = (Decimal("1.5") if signal > 0 else Decimal("-1")) if net_r is None else Decimal(net_r)

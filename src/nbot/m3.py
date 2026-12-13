@@ -484,7 +484,7 @@ class M3Engine:
             values = [row.features.get(key) for row in rows]
             valid = [value for value in values if isinstance(value, (Decimal, int)) and not isinstance(value, bool)]
             coverage = Decimal(len(valid)) / Decimal(len(rows))
-            if coverage >= self.policy.minimum_feature_coverage and len({Decimal(value) for value in valid}) > 1:
+            if coverage >= self.policy.minimum_feature_coverage and (len({Decimal(value) for value in valid}) > 1 or key in {"structure_long_score", "structure_short_score"}):
                 available.append(key)
         available = available[:self.policy.maximum_numeric_features]
         if ("structure_long_score" not in available or "structure_short_score" not in available
