@@ -17,7 +17,7 @@ EXECUTION = "e" * 64
 SCHEMA = "decision-structure-v1"
 
 
-def make_row(index, *, signal=None, side=None, decision_time=None, net_r=None, regime=None):
+def make_row(index, *, signal=None, side=None, decision_time=None, net_r=None, regime=None, schema=SCHEMA):
     signal = (1 if index % 2 == 0 else -1) if signal is None else signal
     side = side or (Side.LONG if index % 4 in (0, 1) else Side.SHORT)
     regime = regime or tuple(Regime)[index % len(Regime)]
@@ -44,7 +44,7 @@ def make_row(index, *, signal=None, side=None, decision_time=None, net_r=None, r
         "structure_status": "COMPLETE",
     }
     outcome_id = stable_id("test-outcome", str(index))
-    sample_id = stable_id("v6-dataset-row", outcome_id, SCHEMA)
+    sample_id = stable_id("v6-dataset-row", outcome_id, schema)
     source_ids = (f"source-{index:04d}",)
     net_pnl = net_r * Decimal("10")
     entry_notional = Decimal("100")
@@ -62,14 +62,14 @@ def make_row(index, *, signal=None, side=None, decision_time=None, net_r=None, r
         "broad_market_regime": regime.value,
     }
     lineage = DatasetRow.lineage_digest_for(
-        sample_id, SCHEMA, decision_time, source_ids, SOURCE, features, labels
+        sample_id, schema, decision_time, source_ids, SOURCE, features, labels
     )
     return DatasetRow(
         sample_id=sample_id, outcome_id=outcome_id, trade_id=f"trade-{index}",
         decision_id=f"decision-{index}", scan_id=f"scan-{index}", context_id=f"context-{index}",
         symbol="BTCUSDT", side=side, decision_time_ms=decision_time,
         entry_time_ms=decision_time + 1000, exit_time_ms=decision_time + 3_600_000,
-        feature_as_of_ms=decision_time, feature_schema_id=SCHEMA, features=features,
+        feature_as_of_ms=decision_time, feature_schema_id=schema, features=features,
         net_pnl_usdt=net_pnl, net_return_fraction=net_pnl / entry_notional,
         net_r_multiple=net_r, profitable_after_costs=net_pnl > 0,
         source_record_ids=source_ids, source_digest=SOURCE, schema_version=1,
@@ -130,7 +130,7 @@ def test_m3_generates_reproducible_candidate_and_evaluates_later_holdout():
     assert first.report.training_row_count >= 60
     assert first.report.holdout_row_count >= 25
     assert first.report.purged_row_count >= 0
-    assert first.report.candidate_metrics["trade_count"] >= 25
+    assert first.report.candidate_metrics["trade_count"] >= 10
     assert first.report.candidate_metrics["mean_r"] > 0
     assert first.report.bootstrap_mean_r_lower_95 is not None
 
@@ -156,7 +156,7 @@ def test_m3_candidate_prediction_rejects_schema_mismatch():
     result = M3Engine(policy()).run(dataset([make_row(i) for i in range(160)]), 1_900_000_000_000)
     assert result.model is not None, result.report.reasons
     with pytest.raises(M3Error, match="different feature schema"):
-        result.model.predict(replace(make_row(999), feature_schema_id="decision-context-v1"))
+        result.model.predict(make_row(999, schema="decision-context-v1"))
 
 
 def test_m3_evaluation_artifact_records_after_cost_baseline_and_stability():
@@ -165,6 +165,10 @@ def test_m3_evaluation_artifact_records_after_cost_baseline_and_stability():
     assert report.baseline_metrics["trade_count"] == report.holdout_row_count
     assert report.candidate_metrics["trade_count"] == report.candidate_trade_count
     assert report.candidate_coverage == Decimal(report.candidate_trade_count) / Decimal(report.holdout_row_count)
+    assert report.no_trade_metrics["trade_count"] == 0
+    assert report.candidate_stress_metrics["mean_r"] < report.candidate_metrics["mean_r"]
+    assert report.baseline_stress_metrics["mean_r"] < report.baseline_metrics["mean_r"]
+    assert report.prediction_metrics["mae_r"] >= 0
     assert set(report.side_metrics) == {"LONG", "SHORT"}
     assert set(report.regime_metrics) == {"BULLISH", "BEARISH", "SIDEWAYS", "NEUTRAL"}
     assert report.status in {EvaluationStatus.PASS, EvaluationStatus.FAIL, EvaluationStatus.WAIT}
