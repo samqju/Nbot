@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 
 from nbot.runtime import load_config
 
@@ -28,14 +29,14 @@ def test_vps_units_have_restart_and_safety_boundaries():
     assert "--once" in installer
     assert "--verify-db" in installer
 
-def test_vps_installer_passes_shell_syntax_check():
-    import subprocess
 
+def test_vps_shell_scripts_pass_syntax_check():
     repo_root = Path(__file__).resolve().parents[1]
-    result = subprocess.run(
-        ["bash", "-n", str(repo_root / "deploy" / "install.sh"), str(repo_root / "deploy" / "backup.sh")],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
+    for script in ("install.sh", "backup.sh"):
+        result = subprocess.run(
+            ["bash", "-n", str(repo_root / "deploy" / script)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"{script}: {result.stderr}"
