@@ -635,22 +635,29 @@ def test_app_persists_completed_candle_history_before_decisions(tmp_path):
 
 
 
-def test_stream_quote_record_preserves_receive_time(tmp_path):
-    app, store, _ = make_app(tmp_path / "stream-receive-time.sqlite3")
+def test_raw_wss_updates_stay_in_memory_and_are_not_persisted(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-ephemeral.sqlite3")
     try:
         cycle = app.run_observation_cycle()
         assert app.activate_stream_shortlist(cycle)
+        symbol = cycle.decisions.shortlist[0].symbol
+        before = len(tuple(store.iter_records()))
         receive_time_ms = NOW_MS + 250
-        app.ingest_market_stream_event({
+        state = app.ingest_market_stream_event({
             "e": "bookTicker", "u": 991, "E": NOW_MS, "T": NOW_MS,
-            "s": "BTCUSDT", "b": "100.00", "B": "10",
+            "s": symbol, "b": "100.00", "B": "10",
             "a": "100.10", "A": "10",
         }, receive_time_ms)
-        record = next(
-            item for item in reversed(tuple(store.iter_records()))
-            if item.record_type == "market.stream_quote" and item.payload.get("update_id") == 991
-        )
-        assert record.payload["receive_time_ms"] == receive_time_ms
-        assert int(record.occurred_at.timestamp() * 1000) == receive_time_ms
+        assert state.quote is not None
+        assert app.market_stream_quote(symbol, receive_time_ms) == state.quote
+        trade_state = app.ingest_market_stream_event({
+            "e": "aggTrade", "a": 992, "f": 1092, "l": 1092,
+            "p": "100.05", "q": "0.2", "T": NOW_MS + 250,
+            "E": NOW_MS + 250, "m": False, "s": symbol,
+        }, receive_time_ms)
+        assert trade_state.last_event is not None
+        records = tuple(store.iter_records())
+        assert len(records) == before
+        assert not any(item.record_type in {"market.stream_quote", "market.stream_trade"} for item in records)
     finally:
         store.close()
