@@ -359,9 +359,8 @@ def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
         payload(update=101, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000, bid="101", ask="101.2"),
         NOW_MS + 59000,
     )
-    assert manager.flush_quote_windows(NOW_MS + 60000) == ()
     # The boundary is exact: the previous minute is now complete and is emitted.
-    windows = manager.flush_quote_windows(NOW_MS + 60001)
+    windows = manager.flush_quote_windows(NOW_MS + 60000)
     assert len(windows) == 1
     window = windows[0]
     assert window.symbol == "BTCUSDT"
