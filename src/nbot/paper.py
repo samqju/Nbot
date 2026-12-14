@@ -970,7 +970,8 @@ class PaperEngine:
                     engine._events.append(record)
                     continue
                 if record.record_type not in {
-                    "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
+                    "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved",
+                    "paper.trade.partially_closed", "paper.trade.stop_amended",
                 }:
                     continue
                 trade = PaperTrade.from_record_envelope(record)
@@ -981,19 +982,62 @@ class PaperEngine:
                     engine._trades[trade.trade_id] = trade
                 else:
                     if existing is None or existing.status != TradeStatus.OPEN:
-                        raise PaperRecoveryError("paper close/unresolved event has no matching open event")
+                        raise PaperRecoveryError("paper lifecycle event has no matching open position")
                     if (
                         existing.decision_id != trade.decision_id
                         or existing.symbol != trade.symbol
                         or existing.side != trade.side
-                        or existing.quantity != trade.quantity
+                        or existing.config_digest != trade.config_digest
+                        or existing.execution_policy_digest != trade.execution_policy_digest
                     ):
                         raise PaperRecoveryError("paper lifecycle event conflicts with its opening event")
+                    if record.record_type == "paper.trade.partially_closed":
+                        details = record.payload.get("event_details")
+                        if not isinstance(details, dict):
+                            raise PaperRecoveryError("partial-close event details are missing")
+                        try:
+                            closed_quantity = Decimal(str(details["quantity_closed"]))
+                            realized = Decimal(str(details["realized_net_pnl"]))
+                            if not closed_quantity.is_finite() or not realized.is_finite():
+                                raise ValueError("non-finite partial-close accounting")
+                        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                            raise PaperRecoveryError("partial-close accounting is malformed") from exc
+                        if (
+                            trade.status != TradeStatus.OPEN
+                            or closed_quantity <= 0
+                            or trade.quantity != existing.quantity - closed_quantity
+                            or trade.partial_close_count != existing.partial_close_count + 1
+                            or trade.partial_close_count != 1
+                            or trade.entry_fee > existing.entry_fee
+                            or trade.funding_accounted_through_ms is None
+                            or trade.funding_accounted_through_ms <= existing.entry_time_ms
+                        ):
+                            raise PaperRecoveryError("partial-close transition violates position invariants")
+                        engine._equity += realized
+                    elif record.record_type == "paper.trade.stop_amended":
+                        details = record.payload.get("event_details")
+                        if not isinstance(details, dict):
+                            raise PaperRecoveryError("stop-amendment event details are missing")
+                        if (
+                            trade.status != TradeStatus.OPEN
+                            or trade.quantity != existing.quantity
+                            or trade.stop_version != existing.stop_version + 1
+                            or (
+                                trade.side == Side.LONG and trade.stop_price <= existing.stop_price
+                            )
+                            or (
+                                trade.side == Side.SHORT and trade.stop_price >= existing.stop_price
+                            )
+                        ):
+                            raise PaperRecoveryError("stop-amendment transition is not protective or sequential")
+                    else:
+                        if trade.quantity != existing.quantity:
+                            raise PaperRecoveryError("final paper event quantity conflicts with remaining position")
+                        if trade.status == TradeStatus.CLOSED:
+                            engine._equity += trade.net_pnl or Decimal("0")
+                        if trade.status == TradeStatus.UNRESOLVED:
+                            engine._safe_hold = True
                     engine._trades[trade.trade_id] = trade
-                    if trade.status == TradeStatus.CLOSED:
-                        engine._equity += trade.net_pnl or Decimal("0")
-                    if trade.status == TradeStatus.UNRESOLVED:
-                        engine._safe_hold = True
                 engine._events.append(record)
         except Exception as exc:
             engine._safe_hold = True
