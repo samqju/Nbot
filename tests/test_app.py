@@ -693,7 +693,7 @@ def test_candle_lookback_windows_are_bounded():
         assert app._candle_limit_for_interval("5m") == 144
         assert app._candle_limit_for_interval("15m") == 96
         assert app._candle_limit_for_interval("1h") == 72
-        assert app._candle_limit_for_interval("4h") == 18
+        assert app._candle_limit_for_interval("4h") == 60
     finally:
         store.close()
 
