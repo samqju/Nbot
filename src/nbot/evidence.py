@@ -402,11 +402,53 @@ def verify_evidence_archive(archive_dir: str | Path) -> tuple[bool, str]:
         return False, f"archive verification failed: {exc}"
 
 
+
+def _publish_archive_segment(root: Path, records: list[dict[str, object]]) -> dict[str, object]:
+    start_sequence = int(records[0]["sequence"])
+    end_sequence = int(records[-1]["sequence"])
+    temporary = tempfile.NamedTemporaryFile(
+        mode="wb", prefix="nbot-segment-", suffix=".tmp", dir=root, delete=False
+    )
+    temporary_path = Path(temporary.name)
+    temporary.close()
+    try:
+        with temporary_path.open("wb") as raw:
+            with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed:
+                for item in records:
+                    compressed.write(_archive_json(item).encode("utf-8") + b"\\n")
+            raw.flush()
+            os.fsync(raw.fileno())
+        digest = hashlib.sha256(temporary_path.read_bytes()).hexdigest()
+        filename = (
+            f"segment-{start_sequence:020d}-{end_sequence:020d}-"
+            f"{digest[:12]}.jsonl.gz"
+        )
+        final_path = root / filename
+        if final_path.exists():
+            if hashlib.sha256(final_path.read_bytes()).hexdigest() != digest:
+                raise EvidenceError(f"refusing to overwrite conflicting segment {filename}")
+            temporary_path.unlink()
+        else:
+            os.replace(temporary_path, final_path)
+        return {
+            "file": filename,
+            "sha256": digest,
+            "start_sequence": start_sequence,
+            "end_sequence": end_sequence,
+            "record_count": len(records),
+            "first_previous_hash": records[0]["previous_hash"],
+            "last_record_hash": records[-1]["record_hash"],
+        }
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+
+
 def archive_evidence_database(database_path: str | Path, archive_dir: str | Path) -> tuple[bool, str]:
     """Append newly committed evidence to immutable, independently verifiable archive segments.
 
-    This operation never deletes or modifies live evidence. The archive manifest is
-    published atomically only after the compressed segment has been written and hashed.
+    Segments are capped to bound memory. This operation never deletes or modifies
+    live evidence. The manifest is published only after every new segment is durable.
     """
     database = Path(database_path).expanduser()
     root = Path(archive_dir).expanduser()
@@ -435,7 +477,20 @@ def archive_evidence_database(database_path: str | Path, archive_dir: str | Path
             f"file:{database}?mode=ro", uri=True, timeout=10
         )
         connection.row_factory = sqlite3.Row
-        temporary_segment = None
+        new_segments: list[dict[str, object]] = []
+        batch: list[dict[str, object]] = []
+        archived_sequence = int(manifest["last_sequence"])
+        archived_hash = manifest["last_record_hash"]
+        schema_version = None
+        checked = 0
+        previous_hash = _GENESIS_HASH
+
+        def publish_batch() -> None:
+            nonlocal batch
+            if batch:
+                new_segments.append(_publish_archive_segment(root, batch))
+                batch = []
+
         try:
             connection.execute("BEGIN")
             schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
@@ -447,11 +502,6 @@ def archive_evidence_database(database_path: str | Path, archive_dir: str | Path
             if integrity != "ok":
                 return False, f"SQLite integrity check failed: {integrity}"
 
-            previous_hash = _GENESIS_HASH
-            checked = 0
-            archived_sequence = int(manifest["last_sequence"])
-            archived_hash = manifest["last_record_hash"]
-            new_rows = []
             cursor = connection.execute(
                 """SELECT sequence, record_id, record_type, schema_version, occurred_at,
                           payload_json, config_digest, previous_hash, record_hash
@@ -476,63 +526,32 @@ def archive_evidence_database(database_path: str | Path, archive_dir: str | Path
                 if checked == archived_sequence and row["record_hash"] != archived_hash:
                     return False, "live database does not match the archive's last verified anchor"
                 if checked > archived_sequence:
-                    new_rows.append({
+                    batch.append({
                         "sequence": checked,
                         "fields": fields,
                         "previous_hash": previous_hash,
                         "record_hash": row["record_hash"],
                     })
+                    if len(batch) >= 5000:
+                        publish_batch()
                 previous_hash = row["record_hash"]
 
             if archived_sequence > checked:
                 return False, "archive is ahead of the live evidence database"
-            if archived_sequence and checked < archived_sequence:
-                return False, "live database is missing previously archived evidence"
-            if not new_rows:
-                return True, f"archive already current; records={checked}; no new segment required"
             if int(manifest["total_records"]) != archived_sequence:
                 return False, "archive manifest count does not match its sequence anchor"
+            publish_batch()
+            if not new_segments:
+                return True, f"archive already current; records={checked}; no new segment required"
 
-            start_sequence = new_rows[0]["sequence"]
-            end_sequence = new_rows[-1]["sequence"]
-            previous_anchor = new_rows[0]["previous_hash"]
-            filename = f"segment-{start_sequence:020d}-{end_sequence:020d}.jsonl.gz"
-            final_path = root / filename
-            if final_path.exists():
-                return False, f"refusing to overwrite existing archive segment: {filename}"
-            handle = tempfile.NamedTemporaryFile(
-                mode="wb", prefix=filename + ".", suffix=".tmp", dir=root, delete=False
-            )
-            temporary_segment = Path(handle.name)
-            handle.close()
-            with temporary_segment.open("wb") as raw:
-                with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed:
-                    for item in new_rows:
-                        line = _archive_json(item).encode("utf-8") + b"\n"
-                        compressed.write(line)
-                raw.flush()
-                os.fsync(raw.fileno())
-            segment_hash = hashlib.sha256(temporary_segment.read_bytes()).hexdigest()
-            os.replace(temporary_segment, final_path)
-            temporary_segment = None
-
-            segment_meta = {
-                "file": filename,
-                "sha256": segment_hash,
-                "start_sequence": start_sequence,
-                "end_sequence": end_sequence,
-                "record_count": len(new_rows),
-                "first_previous_hash": previous_anchor,
-                "last_record_hash": new_rows[-1]["record_hash"],
-            }
             updated = {
                 "format": _ARCHIVE_FORMAT,
                 "version": _ARCHIVE_VERSION,
                 "schema_version": schema_version,
-                "segments": list(manifest["segments"]) + [segment_meta],
+                "segments": list(manifest["segments"]) + new_segments,
                 "total_records": checked,
-                "last_sequence": end_sequence,
-                "last_record_hash": new_rows[-1]["record_hash"],
+                "last_sequence": checked,
+                "last_record_hash": previous_hash,
             }
             manifest_temp = root / "manifest.json.tmp"
             with manifest_temp.open("w", encoding="utf-8") as stream:
@@ -540,18 +559,16 @@ def archive_evidence_database(database_path: str | Path, archive_dir: str | Path
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(manifest_temp, manifest_path)
-            return True, (
-                f"archive updated; added={len(new_rows)}; total={checked}; "
-                f"segment={filename}; final_hash={new_rows[-1]['record_hash']}"
+            return (
+                True,
+                f"archive updated; added={checked - archived_sequence}; total={checked}; "
+                f"segments_added={len(new_segments)}; final_hash={previous_hash}",
             )
         finally:
             connection.rollback()
             connection.close()
-            if temporary_segment is not None and temporary_segment.exists():
-                temporary_segment.unlink()
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         return False, f"archive failed safely: {exc}"
-
 
 def restore_evidence_archive(archive_dir: str | Path, destination: str | Path) -> tuple[bool, str]:
     """Rebuild a new evidence database from a fully verified archive; never overwrite."""
