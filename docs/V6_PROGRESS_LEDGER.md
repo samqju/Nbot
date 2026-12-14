@@ -1,139 +1,142 @@
 # NBOT V6 — Progress Ledger
 
-**Last updated:** 2026-12-14  
-**Working branch:** `work/v6-clean-architecture`  
-**Latest branch head:** `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`  
-**Latest verified CI:** GitHub Actions run #339 — compile succeeded; **291 tests passed, 0 failed**.  
-**Installer code pin:** `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6` (the immutable code commit containing scan-readiness metrics and tests; CI run #333 passed).
+**Last reconciled:** 2026-12-14  
+**Canonical branch:** `main`  
+**Main HEAD at reconciliation:** `928655cefe24964109cade41f56383a1611c0b29`  
+**Quick-installer source pin:** `197f2ad603b815350166ae352263d75c9b1a0422`  
+**Current documentation branch:** `docs/reconcile-v6-roadmap-vps-status` (documentation-only; pending review/merge).
 
-## Current position
+## Current position at a glance
 
-- **M0 — PASS.** The governing design, scope, ownership, contracts, safety rules, and milestone gates are frozen.
-- **M1 — PASS.** The integrated public-observation-to-paper path and structural scanner are implemented and covered by contract/integration tests.
-- **M2 — PASS.** Mature outcomes, point-in-time decision-context and structural feature schemas, exclusion accounting, immutable manifests, and deterministic rebuilds are implemented and tested end to end. Archive creation, verification, new-database restore, and archive-backed dataset/outcome replay are also implemented. Replay reconciles the archived prefix against the complete live ledger; ledger pruning is explicitly deferred and remains disabled.
-- **M3 — PASS (software acceptance).** A reproducible candidate-generation and chronological evaluation engine is implemented and regression-tested. **Empirical candidate qualification: WAIT** until real mature structural data meets the frozen sample gates; no candidate is currently qualified.
-- **M4 — NOT STARTED.** Forward paper probation has not begun.
-- **M5 — DEFERRED.** Future live-authority design remains separate; no live order capability is present.
+| Area | Status | What this means |
+|---|---|---|
+| M0 — Design and scope freeze | **PASS** | V6 architecture, contracts, safety boundary, risk policy and milestone gates are documented. |
+| M1 — Observation-to-paper | **PASS (software)** | Public-market observation, two-sided structural decisions, evidence and safeguarded paper execution are implemented. |
+| M2 — Evidence-to-dataset | **PASS (software)** | Outcome verification, maturity/exclusion rules, point-in-time structural datasets, manifests and deterministic rebuilds are implemented. Real production evidence is now being accumulated. |
+| M3 — Candidate generation/evaluation | **PASS (software); empirical WAIT** | Reproducible candidate generation and independent chronological evaluation exist. No candidate has qualified on sufficient real collected data. |
+| M4 — Forward paper probation | **NOT STARTED** | Requires a real-data M3 PASS and a frozen candidate; it is not the same as the current scanner's ordinary paper trades. |
+| M5 — Future live-authority design | **DEFERRED** | Separate future design/review only. No live order capability or authorization exists. |
+| VPS deployment Step 6 | **COMPLETED** | VPS selected/provisioned, fresh installation performed, service started and first observation cycle completed. |
+| VPS operational acceptance Step 7 | **IN PROGRESS** | Consecutive-cycle, latency, recovery/backup, stream-health and 24–72-hour soak gates remain to be demonstrated. |
 
-These PASS results mean the specified software contracts and automated acceptance tests pass. They do not mean the system has demonstrated profitable trading or been validated against a live exchange session.
+**Do not conflate the two tracks:** M0–M5 are product/research milestones. Deployment Steps 6–7 are operational rollout gates. Completing Step 7 does not qualify a model or start M4.
 
-## Source-selection rule
+## What is implemented
 
-Existing repository branches are reference libraries only. No code, package, dependency, feature, configuration, workflow, file, or architecture is imported merely because it exists or previously worked. Any future reuse requires an admission review of the exact source, behavior, tests, dependencies, limitations, and V6-native acceptance tests. The default for unreviewed material is DO NOT COPY.
+### M0 — Design and scope freeze — PASS
+- One Python application and one canonical SQLite evidence store, with explicit ownership boundaries.
+- Typed configuration, UTC timestamps, stable identities, versioned records, append-only evidence, source digests and fail-closed recovery.
+- Public-data-only market observation. No exchange credentials, signed account endpoints or live order transport.
+- Frozen paper-only controls and milestone/acceptance strategy.
 
-## M0 — Design and scope freeze
+### M1 — Observation-to-paper — PASS (software acceptance)
+- Discovers the eligible Binance USDⓈ-M USDT perpetual universe and records exclusions, coverage, timestamps and market context.
+- Uses completed 1h/4h structural evidence and bounded lower-timeframe confirmation; evaluates LONG and SHORT independently.
+- Records selected, rejected and unscorable decisions; shortlist is zero to twenty unique symbols, with no forced quota.
+- Persists decision-linked candle/structure evidence and handles stream freshness, ordering, gaps, disconnects and recovery.
+- Paper execution uses executable bid/ask sides, fees, slippage, funding, exchange precision, structural protective stops, bounded sizing, aggregate risk/exposure limits and durable lifecycle replay.
+- The runtime has no exchange order capability.
 
-- One Python application and one canonical SQLite evidence store.
-- Explicit owners for market observation, context/decision, evidence, paper execution, dataset construction, and later research/governance responsibilities.
-- Typed configuration, UTC timestamps, stable identities, versioned records, append-only evidence, source digests, and fail-closed recovery.
-- Public market observation has no exchange credentials, signed account endpoints, or order authority.
-- Frozen simulation-only risk baseline: 10,000 USDT virtual equity, maximum five concurrent positions, 0.25% per-position initial-stop risk, 1.00% aggregate open initial-stop risk, and 1.0× gross-notional cap.
-- Milestone order and acceptance strategy are documented in the charter and build playbook.
+### M2 — Evidence-to-dataset — PASS (software acceptance)
+- Verifies closed paper lifecycle, originating decision, context/structure/candle lineage, quote evidence, funding, policy/config/source digests and after-cost accounting.
+- OPEN trades remain IMMATURE. Missing, stale, conflicting or incomplete evidence is excluded with explicit reasons.
+- REJECTED and UNSCORABLE decisions remain in population accounting and are never fabricated into losing labels.
+- Structural features are reconstructed from decision-time evidence; labels remain separate from features.
+- Dataset rows/manifests are immutable, source-bound, idempotent and deterministic. Archive verification/restore and archive-aware replay exist; ledger pruning remains disabled.
+- **Operational reality:** software acceptance does not mean a useful production dataset already exists. The fresh VPS must accumulate closed, mature, fully verified trades before M3 can qualify a candidate.
 
-## M1 — Observation-to-paper
+### M3 — Candidate generation and independent evaluation — PASS (software); empirical qualification WAIT
+- Accepts only manifest-verified `decision-structure-v1` rows from `actual-paper-trades-only-v1`.
+- Includes a fixed scanner baseline, no-trade baseline and deterministic ridge candidate that may rerank or abstain only on scanner-selected opportunities.
+- Uses chronological holdout, training-only normalization, 24-hour purge, reproducible model artifacts, after-cost/stressed metrics, side/regime stability and block-bootstrap uncertainty.
+- Frozen minimum gates include 250 mature rows, at least 150 purged training rows and 50 holdout rows, plus candidate trade, side, regime and coverage requirements.
+- **No candidate is currently qualified.** Synthetic tests prove the evaluation machinery; they are not evidence of real-world profitability. The correct result remains WAIT until the actual evidence population satisfies every gate.
 
-- Captures the eligible Binance USDⓈ-M USDT perpetual universe, exchange precision, 24-hour ticker data, top-of-book quotes, timestamps, exclusions, and exact coverage status.
-- Captures BTC and broad-market context with explicit quality status.
-- Captures required 1-hour/4-hour completed candles for every eligible symbol before decisions. A bounded deep pool receives 15-minute/5-minute confirmation based only on non-directional quote volume, spread, and book depth.
-- Structural analysis includes multi-timeframe trend, confirmed swings, break-of-structure, range breakouts, double tops/bottoms, triangle candidates, engulfing candles, ATR/ATR percentage, relative volume, and support/resistance distances.
-- LONG and SHORT evidence is computed separately. Every eligible symbol receives side-specific selected, rejected, or unscorable decision records. The shortlist is bounded at twenty unique symbols with no quota.
-- Candle and structure records are persisted before decisions. Decision records bind the exact structure and candle source identities/digests.
-- Public stream state handles stale/out-of-order/duplicate/gap/disconnect/reconnect conditions. Stream receive time is preserved separately from exchange event time.
-- Paper execution uses executable bid/ask sides, conservative slippage, explicit fees, funding treatment, exchange precision, and automatic protective stops derived from confirmed 1-hour/4-hour swing levels with a 0.25 ATR buffer and outward tick rounding. Missing valid structure fails closed. Per-trade and aggregate risk limits, gross exposure limits, durable lifecycle events, and restart replay are enforced.
-- No exchange credentials, signed account endpoints, or live-order client are present.
+### M4 — Forward paper probation — NOT STARTED
+- Begins only after a real-data M3 PASS and explicit review.
+- Uses a frozen candidate, separate paper book, fixed policy and prospective duration/sample/coverage/risk gates.
+- A pass is not live permission.
 
-## M2 — Evidence-to-dataset
+### M5 — Future live-authority design — DEFERRED
+- Only after prior gates pass: separately design human approval, expiry, monitoring, suspension, emergency handling and replacement.
+- No live order transport is part of M0–M4. Any future live authorization requires a separate explicit decision.
 
-- Outcome projection verifies the actual paper lifecycle, originating selected decision, snapshot/context, structural evidence and candle lineage, quote source records, funding coverage, execution policy, source/config digests, and exact after-cost accounting.
-- OPEN trades remain IMMATURE. Unresolved, conflicting, incomplete, stale, missing-source, or unaccounted trades are EXCLUDED with reason codes.
-- REJECTED and UNSCORABLE decisions remain in manifest population accounting; neither becomes a losing label. Selected decisions without actual paper entries are not fabricated into trades.
-- The context feature schema is retained for pipeline validation. The structural feature schema requires the exact pre-decision structure record and its source candle records; it verifies status, symbol, decision time, receive time, cutoff, source IDs, and lineage before admitting interval-qualified features.
-- Labels remain separate from features. Mature labels include net PnL, net return, R multiple, and after-cost profitability.
-- Dataset rows and manifests are immutable, source-bound, deterministic, idempotently persisted, and rebuilt from the same source population/cutoff/schema/rules with the same identity and digest.
-- A new end-to-end test exercises a real application observation cycle, structural decision, paper open/close, outcome verification, and structural dataset row. This exposed and fixed a real schema mismatch in universe membership verification: persisted eligible symbols are objects containing a `symbol` field, not bare strings.
+## Current paper risk and runtime facts
 
-## M3 — Candidate generation and independent evaluation
+The current paper configuration/policy is not the obsolete original five-slot/0.25%-per-position setting.
 
-- Accepts only manifest-verified `decision-structure-v1` rows from `actual-paper-trades-only-v1`; exact sample IDs and row-lineage digests must match the frozen manifest.
-- Frozen baselines: take every selected paper trade under the existing scanner policy, and take no trades.
-- One deterministic ridge-regression candidate predicts after-cost net R and may only rerank or abstain on opportunities already selected by the scanner. It cannot claim performance on rejected or unselected opportunities.
-- Training-only feature normalization; only complete-coverage numeric features are admitted. Model artifact binds ordered features, means/scales, coefficients, dataset ID/digest, training sample IDs and interval, holdout boundary, code revision, Python runtime, config digest, and policy digest.
-- Latest 20% of decision-time-ordered rows is the holdout. Training labels are purged unless their exit is strictly earlier than holdout start minus 24 hours.
-- Frozen minimums: 250 total mature rows, 150 purged training rows, 50 holdout rows, 30 candidate-selected holdout trades, 15 per side, 10 per populated broad-market regime, and 25% selected-sample coverage.
-- Reports after-cost total/mean R, win rate, drawdown, worst trade, CVaR 5%, prediction MAE/RMSE, positive-prediction precision, selected-sample coverage, side/regime stability, and deterministic moving-block bootstrap uncertainty.
-- Incremental cost stress subtracts another 5 bps of entry notional from both baseline and candidate holdout results. This is a defined sensitivity scenario layered on verified net outcomes, not a claim about observed market costs.
-- PASS requires positive after-cost and stressed mean R, positive bootstrap lower bound, better total and mean R than the fixed baseline, no worse drawdown, and all coverage/sample/stability gates. FAIL and WAIT retain explicit reason codes.
-- Candidate and evaluation records persist idempotently; evidence integrity is checked before and after persistence.
-- Automated synthetic tests exercise PASS, FAIL under a holdout relationship reversal, WAIT under insufficient sample, chronological purging, schema/manifest rejection, deterministic artifacts, stress metrics, and persistence.
-- An application-to-dataset-to-M3 integration test creates one fully verified mature structural row, verifies the manifest lineage, then confirms M3 correctly returns WAIT without a candidate because the real sample is far below the 250-row gate.
+- Virtual starting equity: 10,000 USDT.
+- Maximum concurrent positions: 20 (capacity ceiling, not a target).
+- Maximum position notional: 1,000 USDT.
+- Maximum planned initial-stop loss: the lower of 10 USDT or 0.10% of current virtual equity, including estimated entry/exit fees and slippage.
+- Aggregate open initial-stop risk: at most 1.00% of current virtual equity.
+- Gross notional: at most 1.0× virtual equity.
+- Adverse movement from decision-time executable quote above 0.25% rejects entry; fresh execution quote age is validated independently from decision-snapshot age.
+- Reset threshold: 70% of starting virtual equity. A reset blocks new entries, waits for open positions to close, records an immutable reset and restores virtual equity; history is retained.
+- Twenty slots do not imply twenty open positions: aggregate risk and gross exposure can constrain the number.
 
-**Empirical qualification remains WAIT.** CI uses controlled synthetic fixtures and a single small application fixture; no production-collected dataset with at least 250 mature structural rows has been evaluated. No candidate has been shown profitable on real unseen market data. M3 PASS means the research machinery is implemented and tested, not that a candidate is approved.
+## VPS rollout status — 2026-12-14
 
-## Deployment and storage status (2026-12-14)
+The user reports that the VPS was freshly reinstalled and blank before deployment; the old database/services/positions were disposable. The fresh deployment preserves the existing config and starts a new evidence ledger.
 
-- The current branch head is `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`; GitHub Actions run #339 completed successfully with 291 tests passing.
-- The one-command system and non-root user installers, public Binance REST preflight, systemd service/healthcheck/backup units, verified backup/restore, and disk warning/new-entry block behavior are implemented and covered by automated tests.
-- The installer intentionally pins the tested code commit `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6`, not a moving branch head.
-- No VPS has been selected or provisioned. No real Binance live-connectivity/rate-limit smoke test or 24–72 hour VPS soak has been performed. Deployment is therefore not yet operationally accepted.
-- Runtime health now records scan-only latency (excluding the scheduled wait), a rolling 20-success latency window, the three-minute pass fraction, and consecutive successful scans. These are readiness metrics, not a substitute for a real VPS soak.
-- The evidence ledger remains append-only and complete. Archive-backed replay still requires the full live prefix. Checkpointed-ledger migration, row pruning, and automatic historical-data cleanup are deferred; no evidence rows may be deleted.
-- The paper runtime remains simulation-only and has no exchange order capability. No exchange API credentials are required or permitted.
+**Observed installation facts (user-provided terminal output):**
+- OS: Ubuntu 24.04.5 LTS.
+- System-mode installer completed; `nbot.service` was enabled and active.
+- Service runs from `/opt/nbot/.venv` under systemd.
+- Configured scan interval: 600 seconds (10 minutes).
+- First observation begins immediately after service startup; there is no separate ten-minute startup warm-up. The ten-minute interval governs subsequent scheduled cycles.
+- First completed cycle: 520 eligible symbols, 1,040 LONG/SHORT decisions, shortlist of 20, 16 paper positions opened. Other candidates were skipped/rejected by existing-position, aggregate-risk or entry-deviation safeguards.
+- This proves the first operational cycle ran. It does **not** prove the 20-cycle, latency, backup/restore or 24–72-hour soak gates.
 
-## Verification evidence
+**Step 6 — VPS selection, preparation and initial deployment: COMPLETED.**  
+**Step 7 — deployment acceptance and operational soak: IN PROGRESS.**
 
-- Verified branch: `work/v6-clean-architecture`.
-- Latest branch head: `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`.
-- GitHub Actions run #339: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49225336550) — compile passed; **291 tests passed, 0 failed**.
-- Runtime/scan-readiness code pin: `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6` (CI run #333: 291 passed).
-- Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, deterministic dataset persistence, and M3 PASS/FAIL/WAIT, purged holdout, stress, uncertainty, and persistence contracts.
-- The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
-- Passing tests prove implementation contracts, not predictive value, trading expectancy, or profitability.
-- `main` remains untouched; all work is on the V6 working branch.
+Acceptance still requires:
+1. At least 20 consecutive successful scan cycles.
+2. At least 95% of the rolling 20 successful scan durations under 180 seconds (scheduled wait excluded).
+3. No overlapping scans, unexplained duplicate decisions, sustained rate-limit failures or unexplained market-data gaps.
+4. Verify service restart/reboot recovery and heartbeat/healthcheck behavior.
+5. Verify an off-host backup can restore to a new database and pass SQLite plus evidence-chain checks.
+6. Complete a 24–72-hour soak without unexplained crash loops, disk exhaustion, integrity errors or loss of open-position WSS supervision.
+7. Preserve logs, health reports, backup verification output and incident notes as acceptance evidence.
 
-## Next controlled step
+A green service status or one successful cycle is not operational acceptance. Do not claim Step 7 complete until these checks are evidenced.
 
-Do not spend the next development cycle on ledger pruning. First complete a focused deployment-readiness review, select a modest VPS based on measured runtime needs, and perform the controlled public-data/paper-trading soak (including the 20-cycle and 24–72 hour operational checks). Only after stable operation should Nbot accumulate real mature structural outcomes. M3 empirical qualification remains WAIT until at least 250 mature rows and all frozen training/holdout/side/regime gates are met. Rebuild the frozen M2 dataset and rerun M3 only then. Start M4 forward paper probation only after a real-data M3 PASS and separate review. Do not enable live trading.
+## Continuous quote monitoring and evidence retention
 
-## Session handoff
+- WSS supervision runs for symbols with open paper positions, including across scheduled scans.
+- Compact one-minute `market.stream_quote_window` summaries are persisted as evidence.
+- Raw WSS quote/trade ticks are held in bounded in-memory state and discarded when their window/trade is finalized; raw tick sequences are not persisted to SQLite.
+- New entries use fresh symbol-specific REST book quotes; WSS is used for continuous open-position supervision.
+- This is a deliberate bounded-evidence design, not a raw-tick archive.
 
-At the start of each session:
-1. Read this ledger, the build playbook, architecture decisions, scanner specification, and M2 dataset contract.
-2. Verify the current branch and commit.
-3. Inspect the tree for unplanned files and prohibited historical references.
-4. Continue only the next milestone task.
-5. Update this ledger with exact commit and test evidence before ending the session.
+## Separate offline exit-policy research
 
+The exit simulator/research runner is an offline research tool. It compares explicitly parameterized candidate exits against the initial-stop-only baseline using persisted quote/funding evidence. It is not integrated into paper runtime, does not mutate live paper positions, and does not activate take-profit, break-even, trailing or strategy exits. It has documented coverage and history exclusions. Do not confuse this supplemental research tool with M4 candidate probation.
 
-## Paper entry revalidation and capacity change (2026-12-14)
+## Release and installer facts
 
-- User approved raising the paper-position slot ceiling from 5 to 20 and fixing the execution-quote/decision-snapshot age conflict.
-- The binding risk limits remain unchanged: 0.25% initial-stop risk per position, 1.00% aggregate open initial-stop risk, and 1.0x gross notional exposure.
-- Fresh execution quote age is now validated independently from the original decision snapshot age. The original decision-time executable quote and structure-derived stop remain the reference; adverse entry movement above 0.25% is rejected, and the stop must still be valid against the current executable side.
-- Capacity-full candidates are recorded as immutable `paper.entry.skipped` events with reason `MAX_CONCURRENT_POSITIONS`; their original market decisions remain SELECTED and are not training losses.
-- Branch: `fix/paper-entry-revalidation-20-slots`; pull request #63: https://github.com/samqju/Nbot/pull/63.
-- GitHub Actions run #376 on tested head `d646d37ca098480cd1aa01d6b549283c5aabe23a` passed: dependency consistency, Python compilation, deployment shell validation, **307 tests passed / 0 failed**, and the 10,000-record evidence append/integrity benchmark (integrity audit passed). Earlier runs exposed one obsolete stale-quote assertion; it was corrected and the final run passed.
-- VPS configuration and immutable installer pin are intentionally unchanged until this PR is merged and a new release pin is reviewed.
+- The current main code baseline recorded for this reconciliation is `928655cefe24964109cade41f56383a1611c0b29`.
+- `deploy/quick-install.sh` pins immutable source `197f2ad603b815350166ae352263d75c9b1a0422`; the installer does not deploy an arbitrary moving branch head.
+- The installed VPS release should be confirmed from the machine before any future update; do not assume the currently running code changes merely because main advances.
+- The normal installer preserves configuration and evidence. A deliberate fresh reset is destructive and should only be used when the database is explicitly disposable.
+- No exchange API keys or credentials are required or permitted for this paper-only service.
 
-**Next action:** complete the release-pin and legacy-position recovery review in PR #64, then apply the tested release to the VPS with a backed-up configuration change.
+## Known limitations and deferred work
 
+- Real-data empirical M3 qualification is WAIT until all frozen sample and performance gates are met.
+- M4 has not begun; M5 is deferred.
+- No live exchange connectivity/rate-limit smoke test or completed VPS soak is yet evidenced by the user output available at this reconciliation.
+- Exit-policy replay uses compact OHLC quote windows, not raw tick replay; ambiguous intraminute ordering is handled conservatively. It is offline only.
+- Portfolio drawdown in the exit-research report is realized close-to-close, not mark-to-market while positions are open.
+- Historical partial-close/stop-amendment lifecycles and incomplete quote histories may be excluded by the offline simulator.
+- Evidence ledger pruning remains disabled. Archive-aware replay still requires the complete live prefix.
+- Do not add strategy families, model complexity, or unrelated infrastructure during the soak.
 
-## Paper entry release and legacy-position recovery (2026-12-14)
+## One next action
 
-- PR #63 merged to main as `f2c4e54761f31604134a11f7d10be0b7776705cd`.
-- PR #64 updates the immutable quick-installer source pin to `1c3b5960a195d0ede7a89e482fccba617b03d052`, which includes the paper entry fix and a narrow legacy-config recovery path.
-- The legacy digest compatibility accepts only the prior five-slot config with the new entry-only deviation setting omitted. All other effective config values and the execution-cost policy must still match; otherwise recovery remains on safe hold.
-- GitHub Actions run #383 on tested head `39f5767e95d1e788c52832f19eec3baed3807b49` passed: dependency consistency, compilation, shell validation, **309 tests passed / 0 failed**, and the 10,000-record evidence append/integrity benchmark.
-- The 0.25% per-position stop-risk cap, 1.00% aggregate open-risk cap, and 1.0x gross-exposure cap remain unchanged.
-- No VPS config, running service, or evidence database has been modified by these PRs. The running VPS remains on its previous release until the pinned upgrade and backed-up slot setting are applied.
+**Finish Step 7 operational acceptance.** Leave the service running through the planned soak. On the next check, inspect health metrics and persisted evidence, not just journal messages. Once Step 7 passes, continue collecting mature evidence for M2/M3; do not start M4 until empirical M3 returns PASS.
 
-**Next action:** merge PR #64 after confirming its passing check, then perform the controlled VPS upgrade and set the paper slot cap to 20.
+## Session handoff protocol
 
-
-## Per-position paper sizing policy (2026-12-14)
-
-- User requested a 1,000 USDT maximum notional per trade and 10 USDT maximum planned stop loss (1% of the notional cap).
-- Recommended and implemented policy on a separate feature branch: hard notional cap 1,000 USDT; planned initial-stop risk capped at the lower of 10 USDT or 0.10% of current account equity, including estimated entry/exit fees and slippage.
-- Aggregate open initial-stop risk remains 1.00% of current equity and gross notional remains 1.0x equity. Thus 20 is a maximum slot count, not a promise to fill 20; on a 10,000 USDT account, ten positions at the full 10 USDT risk budget exhaust the portfolio risk ceiling.
-- The existing automatic reset remains enabled at 70% of starting equity. It blocks new entries when pending, waits for all open positions to close, then records an immutable reset event and restores starting virtual equity. Historical evidence is retained.
-- New configuration fields are included in the legacy-digest compatibility calculation so an upgrade from the pre-cap release can recover existing paper positions only when all other historical settings still match.
-- Feature branch: `feat/paper-1000-notional-10-risk`; CI pending.
+At each session start, verify the actual `main` and deployed VPS commit, read this ledger and the build playbook, and inspect current health/evidence. At each session end, record exact changed commit, tests actually run, operational evidence, unresolved risks and one next action. Never report an inspection as a test run.
