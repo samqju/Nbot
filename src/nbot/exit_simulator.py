@@ -6,13 +6,13 @@ without intermediate lifecycle events are accepted by the evidence adapter.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 
 from .exit_policy import ExitAction, ExitPolicyParameters
 from .exit_replay import ExitReplayTradeEvidence
 from .paper import FundingEvent, PaperTrade
-from .quote_replay import QuoteReplayError, validate_quote_coverage
+from .quote_replay import QuoteWindow
 
 
 D0 = Decimal("0")
@@ -158,6 +158,99 @@ def _funding_cost_until(
     )
 
 
+
+def _prepare_trade_windows(
+    evidence: ExitReplayTradeEvidence,
+    *,
+    maximum_quote_age_ms: int,
+) -> tuple[QuoteWindow, ...]:
+    """Validate partial trade-boundary windows and splice exact entry/exit quotes."""
+    trade = evidence.opened
+    terminal = evidence.closed
+    assert terminal.exit_time_ms is not None
+    entry_ms = trade.entry_time_ms
+    exit_ms = terminal.exit_time_ms
+    if trade.entry_quote_time_ms > entry_ms or entry_ms - trade.entry_quote_time_ms > maximum_quote_age_ms:
+        raise ExitSimulationError("ENTRY_QUOTE_STALE")
+    first_start = entry_ms // 60_000 * 60_000
+    last_start = (exit_ms - 1) // 60_000 * 60_000
+    expected_starts = tuple(range(first_start, last_start + 1, 60_000))
+    windows = tuple(sorted(evidence.quote_windows, key=lambda item: item.window_start_ms))
+    actual_starts = tuple(item.window_start_ms for item in windows)
+    if actual_starts != expected_starts:
+        raise ExitSimulationError("QUOTE_WINDOW_GAP_OR_DUPLICATE")
+    if not windows:
+        raise ExitSimulationError("QUOTE_WINDOWS_MISSING")
+    if len({item.stream_generation for item in windows}) != 1:
+        raise ExitSimulationError("QUOTE_STREAM_GENERATION_CHANGED")
+
+    first = windows[0]
+    if first.first_event_time_ms < entry_ms:
+        raise ExitSimulationError("QUOTE_WINDOW_CONTAINS_PRE_ENTRY_UPDATES")
+    if first.first_event_time_ms - entry_ms > maximum_quote_age_ms:
+        raise ExitSimulationError("ENTRY_TO_FIRST_STREAM_UPDATE_GAP")
+    if first.last_event_time_ms > exit_ms + 1000:
+        raise ExitSimulationError("QUOTE_WINDOW_CONTAINS_POST_EXIT_UPDATES")
+
+    last = windows[-1]
+    if last.last_event_time_ms > exit_ms + 1000:
+        raise ExitSimulationError("QUOTE_WINDOW_CONTAINS_POST_EXIT_UPDATES")
+    if exit_ms - last.last_event_time_ms > maximum_quote_age_ms:
+        raise ExitSimulationError("QUOTE_FINAL_UPDATE_STALE")
+
+    for index, window in enumerate(windows):
+        is_final = index == len(windows) - 1
+        if is_final and not window.complete:
+            if window.reason_code != "TRADE_CLOSED":
+                raise ExitSimulationError("QUOTE_WINDOW_INCOMPLETE")
+        elif not window.complete:
+            raise ExitSimulationError("QUOTE_WINDOW_INCOMPLETE")
+        period_end = min(window.window_end_ms, exit_ms)
+        if not is_final or window.complete:
+            if period_end - window.last_event_time_ms > maximum_quote_age_ms:
+                raise ExitSimulationError("QUOTE_WINDOW_LAST_UPDATE_STALE")
+        elif window.reason_code == "TRADE_CLOSED" and window.window_end_ms <= exit_ms:
+            # A trade closed exactly at the boundary can race the minute flush.
+            if exit_ms - window.last_event_time_ms > maximum_quote_age_ms:
+                raise ExitSimulationError("QUOTE_FINAL_UPDATE_STALE")
+
+    # The accumulator begins with the first WSS update after the position opens.
+    # Add the exact persisted entry quote as the opening observation so the
+    # partial first minute starts at the real trade boundary, not minute zero.
+    first = replace(
+        first,
+        bid_open=trade.entry_bid,
+        bid_high=max(first.bid_high, trade.entry_bid),
+        bid_low=min(first.bid_low, trade.entry_bid),
+        ask_open=trade.entry_ask,
+        ask_high=max(first.ask_high, trade.entry_ask),
+        ask_low=min(first.ask_low, trade.entry_ask),
+    )
+    # The terminal paper event stores the exact executable quote used for the
+    # close. Include it in the final partial minute rather than discarding that
+    # minute or pretending it covers the remainder of the clock minute.
+    last = replace(
+        last,
+        bid_high=max(last.bid_high, terminal.exit_bid),
+        bid_low=min(last.bid_low, terminal.exit_bid),
+        bid_close=terminal.exit_bid,
+        ask_high=max(last.ask_high, terminal.exit_ask),
+        ask_low=min(last.ask_low, terminal.exit_ask),
+        ask_close=terminal.exit_ask,
+    )
+    if len(windows) == 1:
+        return (replace(
+            first,
+            bid_high=max(first.bid_high, terminal.exit_bid),
+            bid_low=min(first.bid_low, terminal.exit_bid),
+            bid_close=terminal.exit_bid,
+            ask_high=max(first.ask_high, terminal.exit_ask),
+            ask_low=min(first.ask_low, terminal.exit_ask),
+            ask_close=terminal.exit_ask,
+        ),)
+    return (first, *windows[1:-1], last)
+
+
 def _simulate(
     evidence: ExitReplayTradeEvidence,
     *,
@@ -200,21 +293,14 @@ def _simulate(
         )
     ):
         raise ExitSimulationError("terminal executable quote evidence is incomplete or invalid")
-    if trade.entry_time_ms % 60_000 or terminal.exit_time_ms % 60_000:
-        raise ExitSimulationError("trade boundaries must align to complete quote minutes")
-    coverage = validate_quote_coverage(
-        evidence.quote_windows,
-        symbol=trade.symbol,
-        start_ms=trade.entry_time_ms,
-        end_ms=terminal.exit_time_ms,
-    )
-    if not coverage.eligible:
-        raise ExitSimulationError(coverage.reason_code)
-    if any(
-        window.window_end_ms - window.last_event_time_ms > maximum_quote_age_ms
-        for window in evidence.quote_windows
+    if (
+        terminal.exit_quote_time_ms is None
+        or terminal.exit_time_ms - terminal.exit_quote_time_ms > maximum_quote_age_ms
     ):
-        raise ExitSimulationError("QUOTE_WINDOW_LAST_UPDATE_STALE")
+        raise ExitSimulationError("TERMINAL_EXIT_QUOTE_STALE")
+    replay_windows = _prepare_trade_windows(
+        evidence, maximum_quote_age_ms=maximum_quote_age_ms,
+    )
     if (
         evidence.funding.symbol != trade.symbol
         or evidence.funding.source != terminal.funding_source
@@ -242,17 +328,18 @@ def _simulate(
     exit_time = terminal.exit_time_ms
 
     side_long = trade.side.value == "LONG"
-    for window in evidence.quote_windows:
-        # Charge funding before processing this minute's exit actions. This is
-        # deliberately conservative when event order inside the minute is unknown.
+    for window in replay_windows:
+        # The first and final windows can be partial trade-boundary minutes.
+        # Never charge funding or holding time beyond the actual trade close.
+        period_end_ms = min(window.window_end_ms, terminal.exit_time_ms)
         accrued_funding += _funding_due(
             evidence.funding.events,
             after_ms=last_funding_ms,
-            through_ms=window.window_end_ms,
+            through_ms=period_end_ms,
             quantity=quantity,
             side_sign=D1 if side_long else Decimal("-1"),
         )
-        last_funding_ms = window.window_end_ms
+        last_funding_ms = period_end_ms
 
         stop_touched = (
             window.bid_low <= stop_reference if side_long
@@ -271,7 +358,7 @@ def _simulate(
             )
             if available_stop_depth < quantity:
                 raise ExitSimulationError("stop window lacks executable displayed depth")
-            exit_time = window.window_end_ms
+            exit_time = period_end_ms
             exit_reason = "PROTECTIVE_STOP"
             break
 
@@ -300,7 +387,7 @@ def _simulate(
                 accrued_funding=accrued_funding,
                 realized_net=realized_net,
             )
-            holding_seconds = max(0, (window.window_end_ms - trade.entry_time_ms) // 1000)
+            holding_seconds = max(0, (period_end_ms - trade.entry_time_ms) // 1000)
             # assess_exit uses current_r for the one-shot partial threshold.
             # Feed the best observed R there so a wick cannot be silently lost.
             from .exit_policy import ExitObservation, assess_exit
