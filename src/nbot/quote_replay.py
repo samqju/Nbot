@@ -37,8 +37,11 @@ class QuoteWindow:
     source_digest: str
 
     def __post_init__(self) -> None:
-        if not self.symbol or not self.source_digest:
-            raise QuoteReplayError("symbol and source digest are required")
+        if (
+            not isinstance(self.symbol, str) or not self.symbol.strip()
+            or not isinstance(self.source_digest, str) or not self.source_digest.strip()
+        ):
+            raise QuoteReplayError("symbol and source digest must be non-empty strings")
         ints = (self.stream_generation, self.window_start_ms, self.window_end_ms,
                 self.first_event_time_ms, self.last_event_time_ms, self.update_count)
         if any(type(v) is not int or v < 0 for v in ints):
@@ -168,12 +171,14 @@ def chronological_walk_forward_folds(
         raise QuoteReplayError("timestamps must be non-negative integer milliseconds")
     if len(set(values)) != len(values):
         raise QuoteReplayError("timestamps must be unique")
-    if min(train_observations, test_observations) <= 0 or embargo_ms < 0 or holding_horizon_ms < 0:
-        raise QuoteReplayError("fold sizes must be positive and purge durations non-negative")
+    if (
+        type(train_observations) is not int or type(test_observations) is not int
+        or type(embargo_ms) is not int or type(holding_horizon_ms) is not int
+        or min(train_observations, test_observations) <= 0
+        or embargo_ms < 0 or holding_horizon_ms < 0
+    ):
+        raise QuoteReplayError("fold sizes must be positive integers and purge durations non-negative integers")
     folds = []
-    # Grow the raw training window until the post-purge sample still contains
-    # the requested number of observations. Otherwise a single embargoed
-    # observation would make every initial fold silently disappear.
     train_end_index = train_observations
     while train_end_index + test_observations <= len(values):
         test_start_index = train_end_index
