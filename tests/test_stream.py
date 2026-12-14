@@ -356,7 +356,11 @@ def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
         NOW_MS + 1000,
     )
     manager.ingest_payload(
-        payload(update=101, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000, bid="101", ask="101.2"),
+        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000, bid="100.5", ask="100.6"),
+        NOW_MS + 30000,
+    )
+    manager.ingest_payload(
+        payload(update=102, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000, bid="101", ask="101.2"),
         NOW_MS + 59000,
     )
     # The boundary is exact: the previous minute is now complete and is emitted.
@@ -366,9 +370,9 @@ def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
     assert window.symbol == "BTCUSDT"
     assert window.window_start_ms == NOW_MS
     assert window.window_end_ms == NOW_MS + 60000
-    assert window.update_count == 2
+    assert window.update_count == 3
     assert window.first_update_id == 100
-    assert window.last_update_id == 101
+    assert window.last_update_id == 102
     assert window.bid_open == Decimal("100.1")
     assert window.bid_high == Decimal("101")
     assert window.bid_low == Decimal("100.1")
