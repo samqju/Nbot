@@ -1,4 +1,5 @@
 from pathlib import Path
+from decimal import Decimal
 import re
 import subprocess
 
@@ -15,7 +16,7 @@ def test_shipped_vps_example_config_is_valid():
     assert config.decision.max_shortlist_symbols <= 20
     assert config.paper.max_gross_leverage <= 1
     assert config.paper.max_concurrent_positions == 20
-    assert config.paper.max_entry_deviation_fraction == 0.0025
+    assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
 
 
