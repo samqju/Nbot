@@ -5,6 +5,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import time
 
 from .clock import as_utc
 from .config import AppConfig
@@ -453,13 +454,17 @@ class V6Application:
         fetched: dict[tuple[str, str], CandleSnapshot] = {}
         if missing:
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix="nbot-candles") as pool:
-                futures = {
-                    pool.submit(
+                futures = {}
+                for index, (symbol, interval) in enumerate(missing):
+                    future = pool.submit(
                         self.market_adapter.fetch_completed_klines,
                         symbol, interval, as_of_ms, self._candle_limit_for_interval(interval),
-                    ): (symbol, interval)
-                    for symbol, interval in missing
-                }
+                    )
+                    futures[future] = (symbol, interval)
+                    # Eight request starts/second; with the selected limits this stays
+                    # comfortably below the USD-M REST request-weight budget.
+                    if index + 1 < len(missing):
+                        time.sleep(0.125)
                 completed = 0
                 for future in as_completed(futures):
                     key = futures[future]
