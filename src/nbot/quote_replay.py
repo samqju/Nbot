@@ -35,6 +35,7 @@ class QuoteWindow:
     minimum_ask_quantity: Decimal
     complete: bool
     source_digest: str
+    reason_code: str | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -54,6 +55,10 @@ class QuoteWindow:
             raise QuoteReplayError("quote window must contain at least one update")
         if type(self.complete) is not bool:
             raise QuoteReplayError("complete must be boolean")
+        if self.reason_code is not None and (
+            not isinstance(self.reason_code, str) or not self.reason_code.strip()
+        ):
+            raise QuoteReplayError("reason_code must be a non-empty string when supplied")
         for name in ("bid_open", "bid_high", "bid_low", "bid_close",
                      "ask_open", "ask_high", "ask_low", "ask_close",
                      "minimum_bid_quantity", "minimum_ask_quantity"):
