@@ -82,3 +82,18 @@ def test_market_interval_list_and_integer_types_are_strict():
         MarketConfig(candle_intervals="1m")
     with pytest.raises(ConfigurationError):
         MarketConfig(max_active_stream_symbols=True)
+
+def test_observation_cadence_defaults_to_ten_minutes_and_uses_five_minute_boundaries():
+    from nbot.config import ScanConfig
+
+    assert AppConfig().scan.interval_seconds == 600
+    assert ScanConfig(interval_seconds=300).interval_seconds == 300
+    assert ScanConfig(interval_seconds=900).interval_seconds == 900
+
+
+@pytest.mark.parametrize("interval", [1, 60, 299, 301, 601, 899])
+def test_observation_cadence_must_be_a_multiple_of_five_minutes(interval):
+    from nbot.config import ScanConfig
+
+    with pytest.raises(ConfigurationError):
+        ScanConfig(interval_seconds=interval)
