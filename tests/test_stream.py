@@ -62,10 +62,10 @@ def snapshot():
     ).capture_snapshot()
 
 
-def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2"):
+def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2", bid_qty="10", ask_qty="10"):
     return {
         "e": "bookTicker", "u": update, "E": event_time, "T": tx_time,
-        "s": name, "b": bid, "B": "10", "a": ask, "A": "10",
+        "s": name, "b": bid, "B": bid_qty, "a": ask, "A": ask_qty,
     }
 
 
@@ -356,7 +356,7 @@ def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
         NOW_MS + 1000,
     )
     manager.ingest_payload(
-        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000, bid="100.5", ask="100.6"),
+        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000, bid="100.5", ask="100.6", bid_qty="5", ask_qty="6"),
         NOW_MS + 30000,
     )
     manager.ingest_payload(
@@ -378,6 +378,10 @@ def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
     assert window.bid_low == Decimal("100.1")
     assert window.bid_close == Decimal("101")
     assert window.ask_high == Decimal("101.2")
+    assert window.minimum_bid_quantity == Decimal("5")
+    assert window.maximum_bid_quantity == Decimal("10")
+    assert window.minimum_ask_quantity == Decimal("6")
+    assert window.maximum_ask_quantity == Decimal("10")
     assert window.complete
     assert window.reason_code is None
     assert len(window.source_digest) == 64
