@@ -303,8 +303,8 @@ class PaperTrade:
                 funding_source_digest=payload.get("funding_source_digest"),
                 unresolved_reason=payload.get("unresolved_reason"),
                 funding_accounted_through_ms=integer("funding_accounted_through_ms", True),
-                partial_close_count=int(payload.get("partial_close_count", 0)),
-                stop_version=int(payload.get("stop_version", 0)),
+                partial_close_count=integer("partial_close_count") if "partial_close_count" in payload else 0,
+                stop_version=integer("stop_version") if "stop_version" in payload else 0,
             )
             required_strings = (
                 trade.trade_id, trade.decision_id, trade.scan_id, trade.context_id,
@@ -1011,21 +1011,37 @@ class PaperEngine:
                             raise PaperRecoveryError("partial-close event details are missing")
                         try:
                             closed_quantity = Decimal(str(details["quantity_closed"]))
+                            remaining_quantity = Decimal(str(details["quantity_remaining"]))
+                            entry_fee_allocated = Decimal(str(details["entry_fee_allocated"]))
+                            exit_fee = Decimal(str(details["exit_fee"]))
+                            gross_pnl = Decimal(str(details["gross_pnl"]))
+                            funding_cost = Decimal(str(details["funding_cost"]))
                             realized = Decimal(str(details["realized_net_pnl"]))
-                            if not closed_quantity.is_finite() or not realized.is_finite():
+                            decimals = (
+                                closed_quantity, remaining_quantity, entry_fee_allocated,
+                                exit_fee, gross_pnl, funding_cost, realized,
+                            )
+                            if any(not value.is_finite() for value in decimals):
                                 raise ValueError("non-finite partial-close accounting")
+                            event_time_ms = int(record.occurred_at.timestamp() * 1000)
                         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
                             raise PaperRecoveryError("partial-close accounting is malformed") from exc
                         if (
                             record.schema_version != 2
                             or trade.status != TradeStatus.OPEN
                             or closed_quantity <= 0
+                            or remaining_quantity != trade.quantity
                             or trade.quantity != existing.quantity - closed_quantity
                             or trade.partial_close_count != existing.partial_close_count + 1
                             or trade.partial_close_count != 1
-                            or trade.entry_fee > existing.entry_fee
-                            or trade.funding_accounted_through_ms is None
+                            or entry_fee_allocated <= 0
+                            or trade.entry_fee + entry_fee_allocated != existing.entry_fee
+                            or realized != gross_pnl - entry_fee_allocated - exit_fee - funding_cost
+                            or trade.gross_notional != trade.entry_price * trade.quantity
+                            or trade.funding_accounted_through_ms != event_time_ms
                             or trade.funding_accounted_through_ms <= existing.entry_time_ms
+                            or not isinstance(details.get("funding_source_digest"), str)
+                            or not details.get("funding_source_digest")
                         ):
                             raise PaperRecoveryError("partial-close transition violates position invariants")
                         engine._equity += realized
@@ -1038,6 +1054,9 @@ class PaperEngine:
                             or trade.status != TradeStatus.OPEN
                             or trade.quantity != existing.quantity
                             or trade.stop_version != existing.stop_version + 1
+                            or details.get("previous_stop_price") != str(existing.stop_price)
+                            or details.get("new_stop_price") != str(trade.stop_price)
+                            or details.get("stop_version") != trade.stop_version
                             or (
                                 trade.side == Side.LONG and trade.stop_price <= existing.stop_price
                             )
