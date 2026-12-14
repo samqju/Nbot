@@ -6,9 +6,9 @@ import pytest
 from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import (
-    EvidenceConflictError, EvidenceSafeHoldError, EvidenceStore,
+    EvidenceConflictError, EvidenceSafeHoldError, EvidenceStore, EvidenceError,
     archive_evidence_database, restore_evidence_archive, verify_evidence_archive,
-    _hash_record,
+    read_verified_evidence_records, _hash_record,
 )
 
 
@@ -310,3 +310,35 @@ def test_append_detects_tampered_immediate_predecessor_hash(tmp_path):
         with pytest.raises(EvidenceSafeHoldError):
             store.append(make_record("after-predecessor-tamper"))
         assert store.safe_hold
+
+
+
+def test_read_verified_evidence_records_uses_read_only_hash_chain_verification(tmp_path):
+    path = tmp_path / "readonly.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("r1"))
+        store.append(make_record("r2", {"symbol": "ETHUSDT"}))
+
+    records = read_verified_evidence_records(path)
+
+    assert [item.record_id for item in records] == ["r1", "r2"]
+    assert records[1].payload["symbol"] == "ETHUSDT"
+
+
+def test_read_verified_evidence_records_rejects_hash_chain_corruption(tmp_path):
+    path = tmp_path / "corrupt-readonly.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("r1"))
+    connection = sqlite3.connect(path)
+    connection.execute("DROP TRIGGER evidence_records_no_update")
+    connection.execute("UPDATE evidence_records SET payload_json='{}' WHERE record_id='r1'")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(EvidenceError, match="record hash mismatch"):
+        read_verified_evidence_records(path)
+
+
+def test_read_verified_evidence_records_refuses_missing_database(tmp_path):
+    with pytest.raises(EvidenceError, match="does not exist"):
+        read_verified_evidence_records(tmp_path / "missing.sqlite3")
