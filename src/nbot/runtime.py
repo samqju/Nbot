@@ -124,6 +124,23 @@ def check_health(path: str | Path, max_age_seconds: int = 180) -> tuple[bool, st
         return False, f"health record unavailable or invalid: {exc}"
 
 
+def preflight(config_path: str | Path) -> tuple[bool, str]:
+    """Validate config and evidence-store integrity without making network calls."""
+    store: EvidenceStore | None = None
+    try:
+        config = load_config(config_path)
+        store = EvidenceStore(config.storage)
+        report = store.verify_integrity()
+        if store.safe_hold or not report.ok:
+            return False, report.error or "evidence store is on safe hold"
+        return True, f"preflight ok; evidence records={report.records_checked}"
+    except Exception as exc:
+        return False, f"preflight failed: {exc}"
+    finally:
+        if store is not None:
+            store.close()
+
+
 def verify_database(path: str | Path) -> tuple[bool, str]:
     db = Path(path).expanduser()
     if not db.exists():
