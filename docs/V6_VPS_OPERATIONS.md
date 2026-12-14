@@ -103,12 +103,17 @@ Do not run the installer while the service is active. Do not delete `/var/lib/nb
 
 ## VPS acceptance / soak checklist
 
-1. Clean installation on target Linux image.
-2. One-shot public-data capture and evidence persistence.
-3. systemd start, process recovery and reboot recovery.
+1. Clean installation on the selected Ubuntu Server 24.04 LTS image; record the immutable installed code commit.
+2. One-shot public-data capture and evidence persistence; confirm Binance USD-M REST and public WSS connectivity without API credentials.
+3. systemd start, process recovery and reboot recovery; verify the process runs as the unprivileged `nbot` account.
 4. Heartbeat advances; stale heartbeat causes healthcheck failure and journal alert.
-5. Backup restores and passes integrity verification.
-6. 24–72 hour soak with no unexplained data gaps, crash loops, disk exhaustion or evidence integrity errors.
+5. Backup restores into a new database and passes SQLite plus evidence-chain integrity verification.
+6. Complete at least 20 consecutive successful scan cycles; the health report must show `twenty_cycle_gate_passed=true`.
+7. The rolling 20-scan window must show at least 95% of scans completed within 180 seconds (`scan_latency_gate_passed=true`). Scan duration excludes the intentional wait until the next 10-minute boundary.
+8. Confirm no overlapping scans, duplicate decisions, sustained Binance rate-limit errors, or unexplained market-data gaps. When positions are open, verify WSS supervision remains active across scans and reconnects.
+9. Complete a 24–72 hour soak with no unexplained crash loops, disk exhaustion, evidence integrity errors, or loss of open-position supervision.
+
+A successful automated CI run or a green health metric alone does not pass VPS acceptance. Record the logs, health reports, backup verification result, and any incidents for the full soak window.
 
 The runtime automatically opens selected paper opportunities only when a fresh symbol-specific REST book quote is available and the existing structural stop/risk rules pass. It continuously monitors protective stops using WSS while positions remain open, including during market scans. If a stop cannot be safely reconciled—including unavailable funding evidence or stale quotes—the account enters safe hold rather than inventing an exit. The current automated exit policy is protective-stop based; no take-profit or time-based exit policy is enabled. Raw WSS ticks are not written to SQLite.
 
