@@ -1342,6 +1342,7 @@ class MarketStreamBook:
                 and state.status in {MarketStreamStatus.LIVE, MarketStreamStatus.RECONCILED}
                 and accumulator.last_event_time_ms >= accumulator.window_end_ms - self._freshness_limit_ms
                 and now_ms >= accumulator.window_end_ms
+                and now_ms - accumulator.last_event_time_ms <= self._freshness_limit_ms
             )
             reason = None if complete else (
                 reason_code or ("WINDOW_ENDED_WITH_GAP" if now_ms >= accumulator.window_end_ms else "WINDOW_FINALIZED_EARLY")
