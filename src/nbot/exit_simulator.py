@@ -181,6 +181,8 @@ def _prepare_trade_windows(
         raise ExitSimulationError("QUOTE_WINDOW_GAP_OR_DUPLICATE")
     if not windows:
         raise ExitSimulationError("QUOTE_WINDOWS_MISSING")
+    if any(item.symbol != trade.symbol for item in windows):
+        raise ExitSimulationError("QUOTE_WINDOW_SYMBOL_MISMATCH")
     if len({item.stream_generation for item in windows}) != 1:
         raise ExitSimulationError("QUOTE_STREAM_GENERATION_CHANGED")
 
@@ -200,11 +202,15 @@ def _prepare_trade_windows(
 
     for index, window in enumerate(windows):
         is_final = index == len(windows) - 1
+        if is_final and window.window_end_ms > exit_ms and window.complete:
+            raise ExitSimulationError("FINAL_WINDOW_EXTENDS_PAST_TRADE_CLOSE")
         if is_final and not window.complete:
             if window.reason_code != "TRADE_CLOSED":
                 raise ExitSimulationError("QUOTE_WINDOW_INCOMPLETE")
         elif not window.complete:
             raise ExitSimulationError("QUOTE_WINDOW_INCOMPLETE")
+        if window.complete and window.reason_code is not None:
+            raise ExitSimulationError("COMPLETE_QUOTE_WINDOW_HAS_FAILURE_REASON")
         period_end = min(window.window_end_ms, exit_ms)
         if not is_final or window.complete:
             if period_end - window.last_event_time_ms > maximum_quote_age_ms:
