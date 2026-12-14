@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import signal
 import shutil
@@ -23,6 +24,47 @@ from .market import BinancePublicMarketAdapter
 
 LOG = logging.getLogger("nbot.runtime")
 HEALTH_STAGE_MAX_SECONDS = 1800
+SCAN_ACCEPTANCE_LIMIT_SECONDS = 180.0
+SCAN_ACCEPTANCE_WINDOW = 20
+
+
+class CycleAcceptanceTracker:
+    """Track consecutive successful scans and their bounded latency window."""
+
+    def __init__(self) -> None:
+        self.consecutive_successful_cycles = 0
+        self.recent_scan_durations_seconds: list[float] = []
+
+    def record_success(self, duration_seconds: float) -> dict[str, object]:
+        if isinstance(duration_seconds, bool) or not isinstance(duration_seconds, (int, float)):
+            raise ValueError("scan duration must be a finite non-negative number")
+        duration = float(duration_seconds)
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("scan duration must be a finite non-negative number")
+        self.consecutive_successful_cycles += 1
+        self.recent_scan_durations_seconds.append(round(duration, 3))
+        self.recent_scan_durations_seconds = self.recent_scan_durations_seconds[-SCAN_ACCEPTANCE_WINDOW:]
+        return self.snapshot()
+
+    def record_failure(self) -> dict[str, object]:
+        self.consecutive_successful_cycles = 0
+        return self.snapshot()
+
+    def snapshot(self) -> dict[str, object]:
+        durations = tuple(self.recent_scan_durations_seconds)
+        within_limit = sum(value <= SCAN_ACCEPTANCE_LIMIT_SECONDS for value in durations)
+        fraction = within_limit / len(durations) if durations else 0.0
+        return {
+            "consecutive_successful_cycles": self.consecutive_successful_cycles,
+            "recent_scan_durations_seconds": list(durations),
+            "recent_scan_window_count": len(durations),
+            "recent_scans_within_3m": within_limit,
+            "recent_scans_within_3m_fraction": round(fraction, 4),
+            "scan_latency_gate_passed": (
+                len(durations) == SCAN_ACCEPTANCE_WINDOW and fraction >= 0.95
+            ),
+            "twenty_cycle_gate_passed": self.consecutive_successful_cycles >= SCAN_ACCEPTANCE_WINDOW,
+        }
 
 
 class HealthReporter:
@@ -600,6 +642,7 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     interval = config.scan.interval_seconds
     failures = 0
     cycle_number = 0
+    acceptance = CycleAcceptanceTracker()
     health = HealthReporter(health_path, config.operations.health_interval_seconds)
     supervisor = _ContinuousStreamSupervisor(config, policy)
     # Start even in one-shot mode so shutdown always has a joinable worker;
@@ -669,11 +712,22 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     health.set_stage(
                         "stream_supervision" if engine.open_trades else "idle_wait"
                     )
+
+                # Measure scan and entry work, excluding the scheduled wait.
+                scan_duration = time.monotonic() - started_monotonic
+                failures = 0
+                cycle_number += 1
+                acceptance_snapshot = acceptance.record_success(scan_duration)
+                health.update({
+                    "cycle_number": cycle_number,
+                    "last_scan_completed_at": datetime.now(timezone.utc).isoformat(),
+                    "last_scan_duration_seconds": round(scan_duration, 3),
+                    **acceptance_snapshot,
+                })
+                if not once:
                     _wait_without_stream(wait_seconds, lambda: stopping)
                     # Refresh health from the ledger after concurrent WSS closes.
                     engine = V6Application(config, store).paper_engine(policy)
-                failures = 0
-                cycle_number += 1
                 disk_percent = disk_usage_percent(config.storage.sqlite_path)
                 payload = {
                     "status": "ok",
@@ -706,6 +760,8 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                 )
             except Exception:
                 failures += 1
+                acceptance_snapshot = acceptance.record_failure()
+                health.update(acceptance_snapshot)
                 LOG.exception("observation/paper cycle failed (%s consecutive)", failures)
                 if app is not None:
                     try:
