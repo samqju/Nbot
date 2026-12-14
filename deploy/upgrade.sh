@@ -112,6 +112,11 @@ mv "$ROOT" "$ROLLBACK"
 SWAPPED=1
 mv "$STAGE" "$ROOT"
 
+# Python virtual environments contain absolute interpreter/script paths and
+# must be refreshed after moving the staged directory into its final location.
+"$PYTHON_BIN" -m venv --upgrade "$ROOT/.venv"
+"$ROOT/.venv/bin/python" -m pip install "$ROOT[test]"
+
 for unit in "${UNITS[@]}"; do
   install -o root -g root -m 0644 "$ROOT/deploy/$unit" "/etc/systemd/system/$unit"
 done
