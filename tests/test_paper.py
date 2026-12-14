@@ -636,3 +636,98 @@ def test_restore_accepts_only_explicitly_compatible_legacy_config_for_open_posit
             PaperConfig(max_concurrent_positions=20), policy, "new-config", store,
         )
         assert strict.safe_hold
+
+
+def test_partial_close_persists_remaining_quantity_and_realised_accounting(tmp_path):
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "paper-partial.sqlite3"
+    event = FundingEvent("BTCUSDT", NOW_MS + 30000, Decimal("0.001"), Decimal("100"))
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        book = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
+        opened = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        units = int(opened.quantity / Decimal("0.001"))
+        close_quantity = Decimal(units // 2) * Decimal("0.001")
+        partial_time = NOW_MS + 60000
+        partial_quote = quote(bid="102", ask="102.1", time_ms=partial_time - 500)
+        remaining = book.partially_close_trade(
+            opened.trade_id, close_quantity, partial_quote, partial_time,
+            funding(end=partial_time, events=(event,)),
+        )
+        assert remaining.quantity == opened.quantity - close_quantity
+        assert remaining.entry_fee < opened.entry_fee
+        assert remaining.partial_close_count == 1
+        assert remaining.funding_accounted_through_ms == partial_time
+        assert book.equity != config.starting_equity_usdt
+        assert store.verify_integrity().ok
+        restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not restored.safe_hold
+        assert restored.open_trades[0].quantity == remaining.quantity
+        assert restored.open_trades[0].entry_fee == remaining.entry_fee
+        assert restored.equity == book.equity
+        assert len(restored.events) == 2
+
+
+def test_protective_stop_amendment_is_monotonic_and_restart_safe(tmp_path):
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "paper-stop-amend.sqlite3"
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        book = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
+        opened = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        amended = book.amend_protective_stop(
+            opened.trade_id, Decimal("97"),
+            quote(bid="100", ask="100.1", time_ms=NOW_MS + 500),
+            NOW_MS + 1000,
+        )
+        assert amended.stop_price == Decimal("97")
+        assert amended.stop_version == 1
+        assert amended.planned_stop_risk < opened.planned_stop_risk
+        with pytest.raises(PaperTradeRejected, match="STOP_AMENDMENT_NOT_MORE_PROTECTIVE"):
+            book.amend_protective_stop(
+                opened.trade_id, Decimal("96"),
+                quote(bid="100", ask="100.1", time_ms=NOW_MS + 1500),
+                NOW_MS + 2000,
+            )
+        restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not restored.safe_hold
+        assert restored.open_trades[0].stop_price == Decimal("97")
+        assert restored.open_trades[0].stop_version == 1
+        assert restored.open_trades[0].planned_stop_risk == amended.planned_stop_risk
+
+
+def test_partial_close_then_final_close_does_not_double_count_funding(tmp_path):
+    config = PaperConfig()
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "paper-partial-final.sqlite3"
+    event = FundingEvent("BTCUSDT", NOW_MS + 30000, Decimal("0.001"), Decimal("100"))
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        book = PaperEngine(config, policy, CONFIG_DIGEST, event_sink=store.append)
+        opened = book.open_trade(decision(), rules(), quote(), Decimal("95"), NOW_MS)
+        units = int(opened.quantity / Decimal("0.001"))
+        close_quantity = Decimal(units // 2) * Decimal("0.001")
+        partial_time = NOW_MS + 60000
+        book.partially_close_trade(
+            opened.trade_id, close_quantity,
+            quote(bid="102", ask="102.1", time_ms=partial_time - 500),
+            partial_time, funding(end=partial_time, events=(event,)),
+        )
+        final_time = NOW_MS + 120000
+        closed = book.close_trade(
+            opened.trade_id,
+            quote(bid="103", ask="103.1", time_ms=final_time - 500),
+            final_time, funding(end=final_time, events=(event,)), ExitReason.TIME,
+        )
+        assert closed.status == TradeStatus.CLOSED
+        assert closed.funding_cost == 0
+        restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+        assert not restored.safe_hold
+        assert restored.open_trades == ()
+        assert restored.equity == book.equity
+        assert len(restored.events) == 3
