@@ -1346,6 +1346,16 @@ class MarketStreamBook:
         self._completed_quote_windows.clear()
         return completed
 
+    def restore_completed_quote_windows(
+        self, windows: tuple[QuoteWindowSummary, ...] | list[QuoteWindowSummary],
+    ) -> None:
+        """Requeue summaries when the durable evidence append fails."""
+        if not isinstance(windows, (tuple, list)) or any(
+            not isinstance(item, QuoteWindowSummary) for item in windows
+        ):
+            raise MarketDataError("completed quote-window summaries are invalid")
+        self._completed_quote_windows = list(windows) + self._completed_quote_windows
+
     def quote_for(self, symbol: str, now_ms: int) -> BookQuote | None:
         state = self._states.get(symbol)
         if state is None or state.status != MarketStreamStatus.LIVE or state.quote is None:
