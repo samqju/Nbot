@@ -340,7 +340,9 @@ def test_app_fetches_and_persists_funding_history_before_paper_close(tmp_path):
         assert closed.funding_cost > 0
         assert closed.funding_source == "binance_usdm_funding_rate_history"
         record_types = [item.record_type for item in store.iter_records()]
-        assert record_types[-2:] == ["market.funding_history", "paper.trade.closed"]
+        assert record_types[-3:] == [
+            "market.funding_history", "market.snapshot", "paper.trade.closed"
+        ]
     finally:
         store.close()
 
@@ -363,8 +365,8 @@ def test_complete_m1_vertical_slice_replays_identical_paper_outcome(tmp_path):
             trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
         )
         assert closed.status.value == "CLOSED"
-        assert [item.record_type for item in store.iter_records()][-2:] == [
-            "market.funding_history", "paper.trade.closed"
+        assert [item.record_type for item in store.iter_records()][-3:] == [
+            "market.funding_history", "market.snapshot", "paper.trade.closed"
         ]
         expected_equity = Decimal("10000") + closed.net_pnl
         restarted = V6Application(config, store).paper_engine(policy())
@@ -791,5 +793,69 @@ def test_paper_capacity_skip_is_persisted_without_rewriting_selected_decision(tm
                      if item.record_type == "paper.entry.skipped"]
         assert len(persisted) == 1
         assert persisted[0].record_id == record.record_id
+    finally:
+        store.close()
+
+
+
+def test_app_partial_close_and_stop_amendment_persist_quote_sources_and_recover(tmp_path):
+    app, store, config = make_app(tmp_path / "paper-lifecycle-wrappers.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(
+            cycle, selected.decision_id,
+            Decimal("95") if selected.side.value == "LONG" else Decimal("105"),
+            policy(),
+        )
+        partial_time = NOW_MS + 60000
+        quote_type = type(next(
+            item.quote for item in cycle.snapshot.observations
+            if item.symbol == trade.symbol
+        ))
+        partial_quote = quote_type(
+            symbol=trade.symbol, bid_price=Decimal("102"), bid_quantity=Decimal("100"),
+            ask_price=Decimal("102.1"), ask_quantity=Decimal("100"),
+            time_ms=partial_time - 500,
+        )
+        units = int(trade.quantity / Decimal("0.001"))
+        close_quantity = Decimal(units // 2) * Decimal("0.001")
+        remaining = app.partially_close_paper_trade(
+            trade.trade_id, close_quantity, partial_quote, partial_time,
+            FundingEvidence(
+                trade.symbol, trade.entry_time_ms - 1000, partial_time, (),
+                "test-funding-feed", "f" * 64,
+            ), policy(),
+        )
+        assert remaining.quantity == trade.quantity - close_quantity
+        assert [item.record_type for item in store.iter_records()][-3:] == [
+            "market.funding_history", "market.snapshot", "paper.trade.partially_closed"
+        ]
+
+        amend_time = NOW_MS + 66000
+        amend_quote = quote_type(
+            symbol=trade.symbol, bid_price=Decimal("103"), bid_quantity=Decimal("100"),
+            ask_price=Decimal("103.1"), ask_quantity=Decimal("100"),
+            time_ms=amend_time - 500,
+        )
+        new_stop = (
+            remaining.stop_price + Decimal("1")
+            if trade.side.value == "LONG"
+            else remaining.stop_price - Decimal("1")
+        )
+        amended = app.amend_paper_stop(
+            trade.trade_id, new_stop, amend_quote, amend_time, policy(),
+        )
+        assert amended.initial_stop_price == trade.initial_stop_price
+        assert amended.stop_price == new_stop
+        assert [item.record_type for item in store.iter_records()][-2:] == [
+            "market.snapshot", "paper.trade.stop_amended"
+        ]
+        restored = V6Application(config, store).paper_engine(policy())
+        assert not restored.safe_hold
+        recovered = restored.open_trades[0]
+        assert recovered.quantity == remaining.quantity
+        assert recovered.stop_price == amended.stop_price
+        assert recovered.initial_stop_price == trade.initial_stop_price
     finally:
         store.close()

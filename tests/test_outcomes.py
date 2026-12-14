@@ -246,10 +246,26 @@ def make_partial_closed_trade(store, amend_stop=True):
         if record.record_type == "paper.trade.partially_closed"
     )
     if amend_stop:
+        stop_quote = quote(bid="103", ask="103.1", time_ms=NOW_MS + 90000)
+        store.append(RecordEnvelope(
+            "stop-amendment-snapshot", "market.snapshot", 1,
+            datetime.fromtimestamp((NOW_MS + 90500) / 1000, timezone.utc),
+            {
+                "snapshot_id": "stop-amendment-snapshot",
+                "observations": [{
+                    "symbol": "BTCUSDT",
+                    "quote": {
+                        "bid_price": str(stop_quote.bid_price),
+                        "bid_quantity": str(stop_quote.bid_quantity),
+                        "ask_price": str(stop_quote.ask_price),
+                        "ask_quantity": str(stop_quote.ask_quantity),
+                        "time_ms": stop_quote.time_ms,
+                    },
+                }],
+            }, CONFIG_DIGEST,
+        ))
         remaining = engine.amend_protective_stop(
-            opened.trade_id, Decimal("97"),
-            quote(bid="103", ask="103.1", time_ms=NOW_MS + 90000),
-            NOW_MS + 90500,
+            opened.trade_id, Decimal("97"), stop_quote, NOW_MS + 90500,
         )
     final_time = NOW_MS + 120000
     final_quote = quote(bid="103", ask="103.1", time_ms=final_time - 500)
@@ -275,18 +291,13 @@ def make_partial_closed_trade(store, amend_stop=True):
         "final-funding-record", "market.funding_history", 1,
         datetime.fromtimestamp(final_time / 1000, timezone.utc),
         {
-            "symbol": "BTCUSDT", "coverage_start_ms": NOW_MS - 1000,
+            "symbol": "BTCUSDT", "coverage_start_ms": partial_time,
             "coverage_end_ms": final_time, "source": "public-funding-history",
-            "source_digest": final_digest,
-            "events": [{
-                "funding_time_ms": funding_event.funding_time_ms,
-                "funding_rate": str(funding_event.funding_rate),
-                "mark_price": str(funding_event.mark_price),
-            }],
+            "source_digest": final_digest, "events": [],
         }, CONFIG_DIGEST,
     ))
     final_funding = FundingEvidence(
-        "BTCUSDT", NOW_MS - 1000, final_time, (funding_event,),
+        "BTCUSDT", partial_time, final_time, (),
         "public-funding-history", final_digest,
     )
     closed = engine.close_trade(

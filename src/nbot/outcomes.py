@@ -197,8 +197,23 @@ class OutcomeProjector:
                     current = updated
                 elif lifecycle_record.record_type == "paper.trade.stop_amended":
                     details = lifecycle_record.payload.get("event_details")
+                    quote_record, quote_reason = self._stop_amendment_quote_source(
+                        lifecycle_record, current, records,
+                    )
+                    if quote_reason:
+                        lifecycle_error = quote_reason
+                        break
+                    try:
+                        quote_bid = Decimal(str(details["quote_bid"]))
+                        quote_ask = Decimal(str(details["quote_ask"]))
+                    except (KeyError, TypeError, ValueError, ArithmeticError):
+                        lifecycle_error = "STOP_AMENDMENT_QUOTE_FIELDS_INVALID"
+                        break
                     if not isinstance(details, Mapping) or (
                         lifecycle_record.schema_version != 2
+                        or not quote_bid.is_finite() or not quote_ask.is_finite()
+                        or quote_bid <= 0 or quote_ask <= quote_bid
+                        or int(details.get("quote_time_ms", 0)) <= current.entry_quote_time_ms
                         or updated.status.value != "OPEN"
                         or updated.quantity != current.quantity
                         or updated.entry_fee != current.entry_fee
@@ -210,6 +225,8 @@ class OutcomeProjector:
                         or details.get("previous_stop_price") != str(current.stop_price)
                         or details.get("new_stop_price") != str(updated.stop_price)
                         or details.get("stop_version") != updated.stop_version
+                        or (updated.side.value == "LONG" and updated.stop_price >= quote_bid)
+                        or (updated.side.value == "SHORT" and updated.stop_price <= quote_ask)
                         or (
                             updated.side.value == "LONG"
                             and updated.stop_price <= current.stop_price
@@ -221,6 +238,7 @@ class OutcomeProjector:
                     ):
                         lifecycle_error = "PAPER_STOP_AMENDMENT_TRANSITION_INVALID"
                         break
+                    source_records.append(quote_record)
                     current = updated
                 else:
                     lifecycle_error = "UNKNOWN_PAPER_LIFECYCLE_EVENT"
@@ -292,7 +310,7 @@ class OutcomeProjector:
                 continue
 
             funding, funding_reason = self._funding_source(
-                terminal, funding_records,
+                terminal, funding_records, funding_start_ms,
             )
             if funding_reason:
                 outcomes.append(self._excluded(
@@ -412,6 +430,67 @@ class OutcomeProjector:
                 continue
         if not matches:
             return None, "PARTIAL_CLOSE_QUOTE_SOURCE_MISSING_OR_INSUFFICIENT"
+        matches.sort(key=lambda item: (item[0], item[1]))
+        return matches[0][2], None
+
+    @staticmethod
+    def _stop_amendment_quote_source(event_record, trade: PaperTrade, records):
+        details = event_record.payload.get("event_details")
+        if not isinstance(details, Mapping):
+            return None, "STOP_AMENDMENT_DETAILS_MISSING"
+        try:
+            quote_time = int(details["quote_time_ms"])
+            bid = Decimal(str(details["quote_bid"]))
+            bid_quantity = Decimal(str(details["quote_bid_quantity"]))
+            ask = Decimal(str(details["quote_ask"]))
+            ask_quantity = Decimal(str(details["quote_ask_quantity"]))
+            if any(not item.is_finite() or item <= 0 for item in (
+                bid, bid_quantity, ask, ask_quantity,
+            )) or ask <= bid:
+                raise ValueError("invalid quote values")
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return None, "STOP_AMENDMENT_QUOTE_FIELDS_INVALID"
+        matches = []
+        for record in records:
+            payload = record.payload
+            receive_time = _record_time_ms(record)
+            if receive_time > _record_time_ms(event_record):
+                continue
+            candidate = None
+            if record.record_type == "market.stream_quote":
+                if payload.get("symbol") != trade.symbol:
+                    continue
+                if quote_time not in (payload.get("event_time_ms"), payload.get("transaction_time_ms")):
+                    continue
+                candidate = (
+                    payload.get("bid_price"), payload.get("bid_quantity"),
+                    payload.get("ask_price"), payload.get("ask_quantity"),
+                )
+            elif record.record_type == "market.snapshot":
+                for observation in payload.get("observations", []):
+                    if not isinstance(observation, Mapping) or observation.get("symbol") != trade.symbol:
+                        continue
+                    quote = observation.get("quote")
+                    if isinstance(quote, Mapping) and quote.get("time_ms") == quote_time:
+                        candidate = (
+                            quote.get("bid_price"), quote.get("bid_quantity"),
+                            quote.get("ask_price"), quote.get("ask_quantity"),
+                        )
+                        break
+            if candidate is None:
+                continue
+            try:
+                if (
+                    Decimal(str(candidate[0])) == bid
+                    and Decimal(str(candidate[1])) == bid_quantity
+                    and Decimal(str(candidate[2])) == ask
+                    and Decimal(str(candidate[3])) == ask_quantity
+                ):
+                    matches.append((receive_time, record.record_id, record))
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+        if not matches:
+            return None, "STOP_AMENDMENT_QUOTE_SOURCE_MISSING"
         matches.sort(key=lambda item: (item[0], item[1]))
         return matches[0][2], None
 
@@ -830,15 +909,16 @@ class OutcomeProjector:
             opened.config_digest == updated.config_digest,
         ))
 
-    def _funding_source(self, trade: PaperTrade, records):
+    def _funding_source(self, trade: PaperTrade, records, funding_start_ms: int | None = None):
         if not trade.funding_source_digest:
             return None, "FUNDING_SOURCE_DIGEST_MISSING"
+        funding_start = funding_start_ms if funding_start_ms is not None else trade.entry_time_ms
         matches = [
             record for record in records
             if record.payload.get("symbol") == trade.symbol
             and record.payload.get("source_digest") == trade.funding_source_digest
             and record.payload.get("source") == trade.funding_source
-            and record.payload.get("coverage_start_ms", trade.entry_time_ms + 1) <= trade.entry_time_ms
+            and record.payload.get("coverage_start_ms", funding_start + 1) <= funding_start
             and record.payload.get("coverage_end_ms", -1) >= (trade.exit_time_ms or 0)
         ]
         if len(matches) != 1:
