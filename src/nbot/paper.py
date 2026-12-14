@@ -164,6 +164,7 @@ class PaperTrade:
     funding_source: str | None = None
     funding_source_digest: str | None = None
     unresolved_reason: str | None = None
+    initial_stop_price: Decimal | None = None
     funding_accounted_through_ms: int | None = None
     partial_close_count: int = 0
     stop_version: int = 0
@@ -191,6 +192,7 @@ class PaperTrade:
             "entry_ask_quantity": str(self.entry_ask_quantity),
             "entry_price": str(self.entry_price),
             "stop_price": str(self.stop_price),
+            "initial_stop_price": str(self.initial_stop_price or self.stop_price),
             "price_tick_size": str(self.price_tick_size),
             "market_quantity_step_size": str(self.market_quantity_step_size),
             "market_minimum_quantity": str(self.market_minimum_quantity),
@@ -224,7 +226,7 @@ class PaperTrade:
             "execution_policy_version": self.policy_version,
         }
         return RecordEnvelope(
-            record_id=stable_id("paper-event", self.trade_id, event_type) if event_type in {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"} else stable_id("paper-event", self.trade_id, event_type, str(occurred_at_ms)),
+            record_id=stable_id("paper-event", self.trade_id, event_type) if event_type in {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"} else stable_id("paper-event", self.trade_id, event_type, str(self.partial_close_count if event_type == "paper.trade.partially_closed" else self.stop_version)),
             record_type=event_type,
             schema_version=2,
             occurred_at=occurred_at,
@@ -282,6 +284,7 @@ class PaperTrade:
                 quantity=dec("quantity"), entry_bid=dec("entry_bid"), entry_ask=dec("entry_ask"),
                 entry_bid_quantity=dec("entry_bid_quantity"), entry_ask_quantity=dec("entry_ask_quantity"),
                 entry_price=dec("entry_price"), stop_price=dec("stop_price"),
+                initial_stop_price=dec("initial_stop_price") if "initial_stop_price" in payload else dec("stop_price"),
                 price_tick_size=dec("price_tick_size"),
                 market_quantity_step_size=dec("market_quantity_step_size"),
                 market_minimum_quantity=dec("market_minimum_quantity"),
@@ -316,6 +319,7 @@ class PaperTrade:
                 raise PaperRecoveryError("paper event contains an empty identity or policy field")
             if (
                 trade.quantity <= 0 or trade.price_tick_size <= 0
+                or trade.initial_stop_price is None or trade.initial_stop_price <= 0
                 or trade.market_quantity_step_size <= 0
                 or trade.partial_close_count < 0 or trade.stop_version < 0
                 or (trade.funding_accounted_through_ms is not None
@@ -624,6 +628,7 @@ class PaperEngine:
             entry_ask_quantity=quote.ask_quantity,
             entry_price=entry_price,
             stop_price=stop_price,
+            initial_stop_price=stop_price,
             price_tick_size=tick,
             market_quantity_step_size=step,
             market_minimum_quantity=minimum_quantity,
@@ -1004,6 +1009,7 @@ class PaperEngine:
                         or existing.side != trade.side
                         or existing.config_digest != trade.config_digest
                         or existing.execution_policy_digest != trade.execution_policy_digest
+                        or existing.initial_stop_price != trade.initial_stop_price
                     ):
                         raise PaperRecoveryError("paper lifecycle event conflicts with its opening event")
                     if record.record_type == "paper.trade.partially_closed":
@@ -1060,6 +1066,7 @@ class PaperEngine:
                             or trade.status != TradeStatus.OPEN
                             or trade.quantity != existing.quantity
                             or trade.stop_version != existing.stop_version + 1
+                            or trade.initial_stop_price != existing.initial_stop_price
                             or trade.planned_stop_risk > existing.planned_stop_risk
                             or details.get("previous_stop_price") != str(existing.stop_price)
                             or details.get("new_stop_price") != str(trade.stop_price)
