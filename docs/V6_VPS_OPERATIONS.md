@@ -23,7 +23,7 @@ The bootstrap downloads the immutable CI-checked source commit pinned in `deploy
 The normal installer preserves the configured evidence database. For a deliberately fresh V6 deployment where the old paper database is disposable, stop the old service and remove only the configured SQLite database and its sidecars before running the installer. The existing configuration is preserved:
 
 ```bash
-sudo systemctl stop nbot.service nbot-healthcheck.timer nbot-backup.timer 2>/dev/null || true
+sudo systemctl stop nbot.service nbot-healthcheck.timer nbot-backup.timer nbot-backup.service 2>/dev/null || true
 sudo rm -f /var/lib/nbot/nbot.sqlite3 /var/lib/nbot/nbot.sqlite3-wal /var/lib/nbot/nbot.sqlite3-shm
 curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | sudo bash -s -- system
 ```
