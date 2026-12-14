@@ -741,3 +741,30 @@ def test_candle_lookback_windows_are_bounded():
     finally:
         store.close()
 
+
+
+
+def test_paper_capacity_skip_is_persisted_without_rewriting_selected_decision(tmp_path):
+    app, store, _ = make_app(tmp_path / "paper-capacity-skip.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = cycle.decisions.shortlist[0]
+        record = app.record_paper_entry_skip(
+            cycle, selected.decision_id, "MAX_CONCURRENT_POSITIONS",
+            open_position_count=20,
+        )
+        assert record.record_type == "paper.entry.skipped"
+        assert record.payload["reason_code"] == "MAX_CONCURRENT_POSITIONS"
+        assert record.payload["entry_status"] == "SKIPPED"
+        assert record.payload["open_position_count"] == 20
+        original = next(
+            item for item in cycle.decisions.decisions
+            if item.decision_id == selected.decision_id
+        )
+        assert original.status.value == "SELECTED"
+        persisted = [item for item in store.iter_records()
+                     if item.record_type == "paper.entry.skipped"]
+        assert len(persisted) == 1
+        assert persisted[0].record_id == record.record_id
+    finally:
+        store.close()
