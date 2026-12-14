@@ -162,9 +162,12 @@ def _simulate(
     evidence: ExitReplayTradeEvidence,
     *,
     parameters: ExitPolicyParameters | None,
+    maximum_quote_age_ms: int,
 ) -> SimulatedOutcome:
     trade = evidence.opened
     terminal = evidence.closed
+    if type(maximum_quote_age_ms) is not int or maximum_quote_age_ms <= 0:
+        raise ValueError("maximum_quote_age_ms must be a positive integer")
     if trade.partial_close_count or trade.stop_version:
         raise ExitSimulationError("intermediate lifecycle events are not supported")
     if trade.planned_stop_risk <= 0 or trade.quantity <= 0:
@@ -191,6 +194,11 @@ def _simulate(
     )
     if not coverage.eligible:
         raise ExitSimulationError(coverage.reason_code)
+    if any(
+        window.window_end_ms - window.last_event_time_ms > maximum_quote_age_ms
+        for window in evidence.quote_windows
+    ):
+        raise ExitSimulationError("QUOTE_WINDOW_LAST_UPDATE_STALE")
     if evidence.funding.symbol != trade.symbol:
         raise ExitSimulationError("funding symbol mismatch")
     if (
@@ -410,12 +418,18 @@ def _simulate(
 def compare_candidate_to_initial_stop(
     evidence: ExitReplayTradeEvidence,
     parameters: ExitPolicyParameters,
+    *,
+    maximum_quote_age_ms: int,
 ) -> CandidateComparison:
     """Replay identical complete evidence with initial-stop and candidate exits."""
     if not isinstance(parameters, ExitPolicyParameters):
         raise TypeError("parameters must be explicit ExitPolicyParameters")
-    baseline = _simulate(evidence, parameters=None)
-    candidate = _simulate(evidence, parameters=parameters)
+    baseline = _simulate(
+        evidence, parameters=None, maximum_quote_age_ms=maximum_quote_age_ms,
+    )
+    candidate = _simulate(
+        evidence, parameters=parameters, maximum_quote_age_ms=maximum_quote_age_ms,
+    )
     return CandidateComparison(
         trade_id=evidence.opened.trade_id,
         baseline=baseline,
