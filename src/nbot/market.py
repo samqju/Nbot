@@ -1008,7 +1008,9 @@ class QuoteWindowSummary:
     ask_close: Decimal
     minimum_spread_bps: Decimal
     maximum_spread_bps: Decimal
+    minimum_bid_quantity: Decimal
     maximum_bid_quantity: Decimal
+    minimum_ask_quantity: Decimal
     maximum_ask_quantity: Decimal
     source_digest: str
     complete: bool
@@ -1031,8 +1033,8 @@ class _QuoteWindowAccumulator:
         self.bid_open = self.bid_high = self.bid_low = self.bid_close = event.bid_price
         self.ask_open = self.ask_high = self.ask_low = self.ask_close = event.ask_price
         self.minimum_spread_bps = self.maximum_spread_bps = self._spread_bps(event)
-        self.maximum_bid_quantity = event.bid_quantity
-        self.maximum_ask_quantity = event.ask_quantity
+        self.minimum_bid_quantity = self.maximum_bid_quantity = event.bid_quantity
+        self.minimum_ask_quantity = self.maximum_ask_quantity = event.ask_quantity
         self._digest = hashlib.sha256()
         self.add(event)
 
@@ -1060,7 +1062,9 @@ class _QuoteWindowAccumulator:
         self.ask_close = event.ask_price
         self.minimum_spread_bps = min(self.minimum_spread_bps, spread)
         self.maximum_spread_bps = max(self.maximum_spread_bps, spread)
+        self.minimum_bid_quantity = min(self.minimum_bid_quantity, event.bid_quantity)
         self.maximum_bid_quantity = max(self.maximum_bid_quantity, event.bid_quantity)
+        self.minimum_ask_quantity = min(self.minimum_ask_quantity, event.ask_quantity)
         self.maximum_ask_quantity = max(self.maximum_ask_quantity, event.ask_quantity)
         self.last_event_time_ms = event.event_time_ms
         self.last_update_id = event.update_id
@@ -1094,7 +1098,9 @@ class _QuoteWindowAccumulator:
             ask_close=self.ask_close,
             minimum_spread_bps=self.minimum_spread_bps,
             maximum_spread_bps=self.maximum_spread_bps,
+            minimum_bid_quantity=self.minimum_bid_quantity,
             maximum_bid_quantity=self.maximum_bid_quantity,
+            minimum_ask_quantity=self.minimum_ask_quantity,
             maximum_ask_quantity=self.maximum_ask_quantity,
             source_digest=self._digest.hexdigest(),
             complete=complete,
