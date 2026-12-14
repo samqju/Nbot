@@ -184,6 +184,20 @@ def _paper_policy(config: AppConfig) -> PaperExecutionPolicy:
     )
 
 
+def seconds_until_next_boundary(exchange_time_ms: int, interval_seconds: int, elapsed_seconds: float = 0.0) -> float:
+    """Return delay to the next exchange-time-aligned observation boundary."""
+    if type(exchange_time_ms) is not int or exchange_time_ms < 0:
+        raise ValueError("exchange_time_ms must be a non-negative integer")
+    if type(interval_seconds) is not int or interval_seconds < 300 or interval_seconds % 300:
+        raise ValueError("interval_seconds must be a multiple of 300 seconds")
+    if elapsed_seconds < 0:
+        raise ValueError("elapsed_seconds cannot be negative")
+    interval_ms = interval_seconds * 1000
+    next_boundary_ms = (exchange_time_ms // interval_ms + 1) * interval_ms
+    remaining_ms = next_boundary_ms - exchange_time_ms - int(elapsed_seconds * 1000)
+    return max(0.0, remaining_ms / 1000)
+
+
 def _wait_without_stream(duration: int, stopping) -> None:
     """Keep empty-shortlist scans on their configured cadence and remain signal-responsive."""
     deadline = time.monotonic() + duration
@@ -325,16 +339,23 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     try:
         while not stopping:
             started = datetime.now(timezone.utc)
+            started_monotonic = time.monotonic()
             try:
                 health.set_stage("observation")
                 cycle = app.run_observation_cycle()
                 engine = app.paper_engine(policy)
+                exchange_time_ms = cycle.snapshot.exchange_time_ms
+                if exchange_time_ms is None:
+                    exchange_time_ms = int(started.timestamp() * 1000)
+                wait_seconds = seconds_until_next_boundary(
+                    exchange_time_ms, interval, time.monotonic() - started_monotonic
+                )
                 if not once and (cycle.decisions.shortlist or engine.open_trades):
                     health.set_stage("stream_supervision")
-                    _run_stream_window(app, cycle, policy, interval, lambda: stopping)
+                    _run_stream_window(app, cycle, policy, wait_seconds, lambda: stopping)
                 elif not once:
                     health.set_stage("idle_wait")
-                    _wait_without_stream(interval, lambda: stopping)
+                    _wait_without_stream(wait_seconds, lambda: stopping)
                 failures = 0
                 cycle_number += 1
                 payload = {
