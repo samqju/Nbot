@@ -133,13 +133,14 @@ class PaperConfig:
     taker_fee_fraction: Decimal = Decimal("0.0005")
     adverse_slippage_fraction: Decimal = Decimal("0.0002")
     quote_freshness_limit_ms: int = 30000
-    max_concurrent_positions: int = 5
+    max_concurrent_positions: int = 20
+    max_entry_deviation_fraction: Decimal = Decimal("0.0025")
     per_trade_risk_fraction: Decimal = Decimal("0.0025")
     aggregate_open_risk_fraction: Decimal = Decimal("0.01")
     max_gross_leverage: Decimal = Decimal("1.0")
 
     def __post_init__(self) -> None:
-        for name in ("starting_equity_usdt", "reset_threshold_fraction", "taker_fee_fraction", "adverse_slippage_fraction", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
+        for name in ("starting_equity_usdt", "reset_threshold_fraction", "taker_fee_fraction", "adverse_slippage_fraction", "max_entry_deviation_fraction", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
             object.__setattr__(self, name, _decimal(getattr(self, name), name))
         if type(self.reset_enabled) is not bool:
             raise ConfigurationError("reset_enabled must be a boolean")
@@ -152,7 +153,9 @@ class PaperConfig:
         _integer(self.quote_freshness_limit_ms, "quote_freshness_limit_ms", 1)
         if self.starting_equity_usdt <= 0:
             raise ConfigurationError("starting_equity_usdt must be positive")
-        _integer(self.max_concurrent_positions, "max_concurrent_positions", 1, 5)
+        _integer(self.max_concurrent_positions, "max_concurrent_positions", 1, 20)
+        if not Decimal("0") <= self.max_entry_deviation_fraction <= Decimal("0.01"):
+            raise ConfigurationError("max_entry_deviation_fraction must be in [0, 0.01]")
         if not Decimal("0") < self.per_trade_risk_fraction <= Decimal("0.0025"):
             raise ConfigurationError("per_trade_risk_fraction cannot exceed the frozen 0.25% baseline")
         if not Decimal("0") < self.aggregate_open_risk_fraction <= Decimal("0.01"):

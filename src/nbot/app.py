@@ -804,10 +804,12 @@ class V6Application:
             )
             if evidence is None:
                 raise PaperTradeRejected("STRUCTURE_STOP_EVIDENCE_MISSING")
+            # Freeze the protective level from the original decision snapshot.
+            # The fresh execution quote is validated separately against that reference.
             reference_entry = (
-                executable_quote.ask_price * (Decimal("1") + policy.adverse_slippage_fraction)
+                observation.quote.ask_price * (Decimal("1") + policy.adverse_slippage_fraction)
                 if decision.side.value == "LONG"
-                else executable_quote.bid_price * (Decimal("1") - policy.adverse_slippage_fraction)
+                else observation.quote.bid_price * (Decimal("1") - policy.adverse_slippage_fraction)
             )
             try:
                 stop_price = self.structure_scanner.derive_protective_stop(
@@ -816,11 +818,52 @@ class V6Application:
             except ValueError as exc:
                 raise PaperTradeRejected("STRUCTURAL_STOP_UNAVAILABLE") from exc
         trade = self.paper_engine(policy).open_trade(
-            decision, market_symbol, executable_quote, stop_price, reference_time_ms
+            decision, market_symbol, executable_quote, stop_price, reference_time_ms,
+            decision_reference_quote=observation.quote,
         )
         # Reconcile the newly opened position into the WSS subscription set.
         self.activate_stream_shortlist(cycle)
         return trade
+
+    def record_paper_entry_skip(
+        self, cycle: ObservationCycle, decision_id: str, reason_code: str,
+        open_position_count: int | None = None,
+    ) -> RecordEnvelope:
+        """Persist an entry-attempt skip without rewriting the underlying market decision."""
+        decision = next(
+            (item for item in cycle.decisions.decisions if item.decision_id == decision_id),
+            None,
+        )
+        if decision is None:
+            raise ValueError("decision does not belong to this observation cycle")
+        if not isinstance(reason_code, str) or not reason_code.strip():
+            raise ValueError("paper entry skip reason must be explicit")
+        recorded_at_ms = self.market_adapter.current_time_ms()
+        record = RecordEnvelope(
+            record_id=stable_id(
+                "paper-entry-skipped", decision.decision_id, reason_code,
+                str(recorded_at_ms),
+            ),
+            record_type="paper.entry.skipped",
+            schema_version=1,
+            occurred_at=datetime.fromtimestamp(recorded_at_ms / 1000, tz=timezone.utc),
+            payload={
+                "decision_id": decision.decision_id,
+                "scan_id": decision.scan_id,
+                "context_id": decision.context_id,
+                "symbol": decision.symbol,
+                "side": decision.side.value,
+                "decision_status": decision.status.value,
+                "entry_status": "SKIPPED",
+                "reason_code": reason_code,
+                "recorded_at_ms": recorded_at_ms,
+                "open_position_count": open_position_count,
+                "max_concurrent_positions": self.config.paper.max_concurrent_positions,
+            },
+            config_digest=self.config_digest,
+        )
+        self.evidence_store.append(record)
+        return record
 
     def fetch_funding_evidence(self, symbol: str, start_time_ms: int, end_time_ms: int) -> FundingEvidence:
         """Fetch and durably record the complete public funding history for a trade interval."""

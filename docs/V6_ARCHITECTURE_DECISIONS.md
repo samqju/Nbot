@@ -53,7 +53,7 @@ Unit and integration tests prove contracts, determinism, accounting, recovery, a
 
 ## Frozen configuration and simulation policy
 
-The binding configuration groups, validation rules, units, and effective-configuration digest are specified in the build playbook. The M1 paper baseline is simulation-only: 10,000 USDT virtual equity, at most five concurrent positions, 0.25% initial-stop risk per position, 1.00% aggregate open initial-stop risk, and gross notional capped at 1.0× virtual equity. No averaging down or martingale sizing is permitted. Side-correct bid/ask execution, adverse slippage, fees, funding treatment, mandatory stops, and fail-closed handling are required. These values do not define or authorize live trading.
+The binding configuration groups, validation rules, units, and effective-configuration digest are specified in the build playbook. The M1 paper baseline is simulation-only: 10,000 USDT virtual equity, at most twenty concurrent positions, 0.25% initial-stop risk per position, 1.00% aggregate open initial-stop risk, and gross notional capped at 1.0× virtual equity. No averaging down or martingale sizing is permitted. Side-correct bid/ask execution, adverse slippage, fees, funding treatment, mandatory stops, and fail-closed handling are required. These values do not define or authorize live trading.
 
 ## Package and verification contract
 

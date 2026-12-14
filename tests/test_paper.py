@@ -111,10 +111,50 @@ def test_wrong_side_stop_is_rejected(side, stop):
         engine().open_trade(decision(side=side), rules(), quote(), Decimal(stop), NOW_MS)
 
 
-def test_stale_quote_is_rejected():
-    with pytest.raises(PaperTradeRejected, match="QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT"):
+def test_stale_execution_quote_is_rejected():
+    with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
         engine().open_trade(
             decision(), rules(), quote(time_ms=NOW_MS - 60000), Decimal("95"), NOW_MS
+        )
+
+
+def test_fresh_execution_quote_can_follow_a_slow_scan_when_entry_has_not_drifted():
+    reference = quote(time_ms=NOW_MS)
+    execution_time = NOW_MS + 120000
+    current = quote(
+        bid="100.10", ask="100.20", time_ms=execution_time - 500,
+    )
+    trade = engine().open_trade(
+        decision(), rules(), current, Decimal("95"), execution_time,
+        decision_reference_quote=reference,
+    )
+    assert trade.entry_quote_time_ms == execution_time - 500
+    assert trade.entry_time_ms == execution_time
+
+
+def test_entry_with_excessive_adverse_price_deviation_is_rejected():
+    reference = quote(time_ms=NOW_MS)
+    execution_time = NOW_MS + 120000
+    current = quote(
+        bid="100.40", ask="100.50", time_ms=execution_time - 500,
+    )
+    with pytest.raises(PaperTradeRejected, match="ENTRY_PRICE_DEVIATION_EXCEEDED"):
+        engine().open_trade(
+            decision(), rules(), current, Decimal("95"), execution_time,
+            decision_reference_quote=reference,
+        )
+
+
+def test_short_entry_with_excessive_adverse_price_deviation_is_rejected():
+    reference = quote(time_ms=NOW_MS)
+    execution_time = NOW_MS + 120000
+    current = quote(
+        bid="99.70", ask="99.80", time_ms=execution_time - 500,
+    )
+    with pytest.raises(PaperTradeRejected, match="ENTRY_PRICE_DEVIATION_EXCEEDED"):
+        engine().open_trade(
+            decision(side=Side.SHORT), rules(), current, Decimal("105"), execution_time,
+            decision_reference_quote=reference,
         )
 
 
@@ -154,17 +194,21 @@ def test_gross_exposure_never_exceeds_virtual_equity():
     assert trade.gross_notional <= Decimal("10000")
 
 
-def test_concurrent_position_limit_is_enforced():
-    config = PaperConfig(per_trade_risk_fraction=Decimal("0.001"))
+def test_concurrent_position_limit_allows_twenty_positions():
+    config = PaperConfig(
+        max_concurrent_positions=20,
+        per_trade_risk_fraction=Decimal("0.0001"),
+    )
     book = engine(config=config)
-    for index in range(5):
+    for index in range(20):
         name = f"ALT{index}USDT"
         book.open_trade(
             decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
         )
+    assert len(book.open_trades) == 20
     with pytest.raises(PaperTradeRejected, match="MAX_CONCURRENT_POSITIONS"):
         book.open_trade(
-            decision(name="ALT5USDT"), rules("ALT5USDT"), quote("ALT5USDT"),
+            decision(name="ALT20USDT"), rules("ALT20USDT"), quote("ALT20USDT"),
             Decimal("50"), NOW_MS,
         )
 

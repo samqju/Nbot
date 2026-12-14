@@ -17,6 +17,8 @@ def test_defaults_match_frozen_research_baseline():
     assert config.paper.per_trade_risk_fraction == Decimal("0.0025")
     assert config.paper.aggregate_open_risk_fraction == Decimal("0.01")
     assert config.paper.max_gross_leverage == Decimal("1.0")
+    assert config.paper.max_concurrent_positions == 20
+    assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
     assert config.market.max_active_stream_symbols == 20
     assert config.decision.max_shortlist_symbols == 20
 
@@ -55,6 +57,13 @@ def test_risk_policy_cannot_be_relaxed_above_frozen_baseline():
         PaperConfig(max_gross_leverage=Decimal("1.1"))
 
 
+def test_paper_entry_deviation_guard_has_a_strict_one_percent_ceiling():
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_entry_deviation_fraction=Decimal("0.0101"))
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_entry_deviation_fraction=Decimal("-0.0001"))
+
+
 def test_float_money_or_risk_values_are_rejected():
     with pytest.raises(ConfigurationError):
         PaperConfig(starting_equity_usdt=10000.10)
@@ -70,7 +79,7 @@ def test_configuration_digest_is_stable_and_sensitive_to_changes():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"max_concurrent_positions": 6},
+    {"max_concurrent_positions": 21},
     {"max_concurrent_positions": True},
 ])
 def test_paper_position_limit_and_integer_types_are_enforced(kwargs):
@@ -106,5 +115,7 @@ def test_observation_cadence_must_be_a_multiple_of_five_minutes(interval):
 def test_installer_example_config_uses_the_validated_75_percent_coverage_policy():
     example_path = Path(__file__).parents[1] / "config" / "nbot.example.toml"
     raw = tomllib.loads(example_path.read_text(encoding="utf-8"))
-    config = AppConfig.from_mapping({"scan": raw["scan"]})
+    config = AppConfig.from_mapping({"scan": raw["scan"], "paper": raw["paper"]})
     assert config.scan.minimum_coverage_fraction == Decimal("0.75")
+    assert config.paper.max_concurrent_positions == 20
+    assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")

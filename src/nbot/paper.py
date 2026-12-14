@@ -448,6 +448,7 @@ class PaperEngine:
         quote: BookQuote,
         stop_price: Decimal,
         reference_time_ms: int,
+        decision_reference_quote: BookQuote | None = None,
     ) -> PaperTrade:
         if self._safe_hold:
             raise PaperSafeHoldError("paper book is on safe hold")
@@ -463,19 +464,37 @@ class PaperEngine:
             raise PaperTradeRejected("INELIGIBLE_CONTRACT_ASSET")
         if decision.exchange_time_ms is None:
             raise PaperTradeRejected("DECISION_EXCHANGE_TIME_MISSING")
+        self._validate_quote(quote, decision.symbol, reference_time_ms)
+        reference_quote = decision_reference_quote or quote
+        if reference_quote.symbol != decision.symbol:
+            raise PaperTradeRejected("DECISION_REFERENCE_QUOTE_SYMBOL_MISMATCH")
         if (
-            quote.time_ms > reference_time_ms + 1000
-            or decision.exchange_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms
-            or reference_time_ms < decision.exchange_time_ms
-            or reference_time_ms - decision.exchange_time_ms > self._policy.quote_freshness_limit_ms
-            or reference_time_ms - quote.time_ms > self._policy.quote_freshness_limit_ms
+            not isinstance(reference_quote.ask_price, Decimal)
+            or not reference_quote.ask_price.is_finite()
+            or reference_quote.ask_price <= 0
+            or not isinstance(reference_quote.bid_price, Decimal)
+            or not reference_quote.bid_price.is_finite()
+            or reference_quote.bid_price <= 0
         ):
-            raise PaperTradeRejected("QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT")
+            raise PaperTradeRejected("INVALID_DECISION_REFERENCE_QUOTE")
+        if decision.side == Side.LONG:
+            adverse_move = max(
+                Decimal("0"),
+                (quote.ask_price - reference_quote.ask_price) / reference_quote.ask_price,
+            )
+        elif decision.side == Side.SHORT:
+            adverse_move = max(
+                Decimal("0"),
+                (reference_quote.bid_price - quote.bid_price) / reference_quote.bid_price,
+            )
+        else:
+            raise PaperTradeRejected("INVALID_TRADE_SIDE")
+        if adverse_move > self._config.max_entry_deviation_fraction:
+            raise PaperTradeRejected("ENTRY_PRICE_DEVIATION_EXCEEDED")
         if any(item.symbol == decision.symbol for item in self.open_trades):
             raise PaperTradeRejected("SYMBOL_ALREADY_OPEN")
         if len(self.open_trades) >= self._config.max_concurrent_positions:
             raise PaperTradeRejected("MAX_CONCURRENT_POSITIONS")
-        self._validate_quote(quote, decision.symbol, reference_time_ms)
         stop_price = _require_positive_decimal(stop_price, "stop_price")
 
         tick = market_symbol.price_tick_size

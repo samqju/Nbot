@@ -91,12 +91,14 @@ All durations must name their unit; all rates must state whether they are fracti
 These defaults define a conservative, reproducible research simulation; they are not a recommendation, a live-trading policy, or permission to trade. They remain configurable only through a versioned paper-policy change recorded in evidence:
 
 - Virtual starting equity: 10,000 USDT.
-- Maximum concurrent positions: 5.
+- Maximum concurrent positions: 20 (a hard capacity ceiling, not a target).
 - Maximum planned loss at initial stop: 0.25% of current virtual equity per position.
 - Maximum aggregate open initial-stop risk: 1.00% of current virtual equity.
 - Maximum gross notional exposure: 1.0× virtual equity; no borrowing or leverage above 1× in the baseline.
 - No averaging down, martingale sizing, or adding to a losing position.
 - Every position requires a valid stop and executable-side entry evidence before acceptance.
+- A fresh execution quote is validated independently from the age of the original decision snapshot. The entry is rejected if adverse movement from the decision-time executable side exceeds 0.25%, or if the original structural stop is no longer valid.
+- Slot-capacity skips are immutable `paper.entry.skipped` audit events, never rewritten as REJECTED market decisions or counted as losses.
 - If the stop, quote, cost schedule, funding treatment, or portfolio state is missing or ambiguous, reject or mark the opportunity UNRESOLVED/UNSCORABLE; never invent a fill.
 - LONG entry/exit use ask/bid; SHORT entry/exit use bid/ask. Apply adverse slippage and fees on each fill. Apply funding only for eligible open-position funding events.
 - Position size is the minimum of stop-risk size and remaining gross-exposure capacity. Any rounding is conservative and uses exchange precision metadata.
