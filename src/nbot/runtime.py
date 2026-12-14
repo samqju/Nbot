@@ -323,6 +323,144 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
     asyncio.run(supervise())
 
 
+class _ContinuousStreamSupervisor:
+    """Own a separate SQLite connection and keep position WSS active across scans."""
+
+    def __init__(self, config: AppConfig, policy: PaperExecutionPolicy) -> None:
+        self.config = config
+        self.policy = policy
+        self._stop = threading.Event()
+        self._refresh = threading.Event()
+        self._lock = threading.Lock()
+        self._cycle = None
+        self._thread = threading.Thread(
+            target=self._run, name="nbot-position-stream", daemon=True
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def update_cycle(self, cycle, *, refresh_subscriptions: bool = False) -> None:
+        with self._lock:
+            self._cycle = cycle
+        if refresh_subscriptions:
+            self._refresh.set()
+
+    def _run_stream(self, app: V6Application, cycle) -> None:
+        subscribed = {
+            trade.symbol for trade in app.paper_engine(self.policy).open_trades
+        }
+
+        async def supervise() -> None:
+            stop_event = asyncio.Event()
+
+            def on_quote(quote, received_at_ms: int) -> None:
+                if quote is None:
+                    return
+                book = app.paper_engine(self.policy)
+                if book.safe_hold:
+                    return
+                for trade in tuple(book.open_trades):
+                    if trade.status.value != "OPEN" or trade.symbol != quote.symbol:
+                        continue
+                    triggered = (
+                        quote.bid_price <= trade.stop_price
+                        if trade.side.value == "LONG"
+                        else quote.ask_price >= trade.stop_price
+                    )
+                    if not triggered:
+                        continue
+                    try:
+                        funding = app.fetch_funding_evidence(
+                            trade.symbol, trade.entry_time_ms, received_at_ms
+                        )
+                        app.close_paper_trade(
+                            trade.trade_id, quote, received_at_ms, funding,
+                            ExitReason.STOP, self.policy,
+                        )
+                        LOG.warning(
+                            "paper stop executed symbol=%s trade_id=%s equity=%s",
+                            trade.symbol, trade.trade_id, book.equity,
+                        )
+                    except Exception:
+                        book.enter_safe_hold()
+                        LOG.exception(
+                            "paper stop could not be reconciled; account placed on safe hold trade_id=%s",
+                            trade.trade_id,
+                        )
+                        return
+                remaining = {trade.symbol for trade in book.open_trades}
+                if remaining != subscribed:
+                    # Reconnect with the exact surviving open-position set.
+                    stop_event.set()
+
+            stream_task = asyncio.create_task(
+                app.run_market_stream(cycle, stop_event, on_quote=on_quote)
+            )
+            try:
+                while not self._stop.is_set():
+                    if self._refresh.is_set():
+                        stop_event.set()
+                    if stream_task.done():
+                        await stream_task
+                        return
+                    await asyncio.sleep(0.2)
+            finally:
+                stop_event.set()
+                if not stream_task.done():
+                    await stream_task
+
+        asyncio.run(supervise())
+
+    def _run(self) -> None:
+        retry_delay = 1.0
+        while not self._stop.is_set():
+            with self._lock:
+                cycle = self._cycle
+            if cycle is None:
+                self._refresh.wait(0.5)
+                self._refresh.clear()
+                continue
+            store = None
+            try:
+                # A dedicated connection prevents SQLite's thread-affinity
+                # rules from being violated while the scanner owns its own
+                # connection in the main thread.
+                store = EvidenceStore(self.config.storage)
+                if store.safe_hold:
+                    raise RuntimeError("position supervisor evidence store is on safe hold")
+                app = V6Application(self.config, store)
+                engine = app.paper_engine(self.policy)
+                if not engine.open_trades:
+                    store.close()
+                    store = None
+                    self._refresh.wait(0.5)
+                    self._refresh.clear()
+                    continue
+                self._run_stream(app, cycle)
+                retry_delay = 1.0
+            except Exception:
+                if not self._stop.is_set():
+                    LOG.exception(
+                        "position stream supervisor failed; retrying after %.1fs",
+                        retry_delay,
+                    )
+            finally:
+                if store is not None:
+                    store.close()
+                self._refresh.clear()
+            if not self._stop.is_set():
+                self._stop.wait(retry_delay)
+                retry_delay = min(retry_delay * 2, 30.0)
+
+    def close(self) -> None:
+        self._stop.set()
+        self._refresh.set()
+        self._thread.join(timeout=35)
+        if self._thread.is_alive():
+            LOG.error("position stream supervisor did not stop within 35 seconds")
+
+
 def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     config = load_config(config_path)
     logging.basicConfig(
@@ -334,11 +472,7 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
         LOG.critical("evidence store integrity failed; refusing to start")
         store.close()
         return 2
-    app = V6Application(config, store)
     policy = _paper_policy(config)
-    engine = app.paper_engine(policy)
-    if engine.safe_hold:
-        LOG.critical("paper account recovery is uncertain; refusing new paper risk")
     stopping = False
 
     def request_stop(signum, _frame):
@@ -354,15 +488,23 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     failures = 0
     cycle_number = 0
     health = HealthReporter(health_path, config.operations.health_interval_seconds)
-    app.progress_callback = lambda completed, total: health.update({
-        "candle_fetch_progress": {"completed": completed, "total": total}
-    })
+    supervisor = _ContinuousStreamSupervisor(config, policy)
+    if not once:
+        supervisor.start()
+    app = None
+    engine = None
     try:
         while not stopping:
             started = datetime.now(timezone.utc)
             started_monotonic = time.monotonic()
             try:
                 health.set_stage("observation")
+                # Rebuild the app-owned paper projection after each scan so
+                # it sees closes committed by the independent WSS supervisor.
+                app = V6Application(config, store)
+                app.progress_callback = lambda completed, total: health.update({
+                    "candle_fetch_progress": {"completed": completed, "total": total}
+                })
                 cycle = app.run_observation_cycle()
                 engine = app.paper_engine(policy)
                 exchange_time_ms = cycle.snapshot.exchange_time_ms
@@ -385,16 +527,16 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                         "new paper entries are disabled until space is recovered",
                         disk_percent,
                     )
+                opened_new_position = False
                 if not once:
                     # Candidate entry checks run once per completed scan using
                     # fresh REST quotes. WSS never creates new positions.
-                    # At the critical disk threshold, preserve existing
-                    # supervision but do not create additional paper risk.
                     for decision in (() if disk_critical else cycle.decisions.shortlist):
                         try:
                             trade = app.open_selected_paper_trade(
                                 cycle, decision.decision_id, None, policy
                             )
+                            opened_new_position = True
                             LOG.info(
                                 "paper entry opened symbol=%s side=%s quantity=%s equity=%s",
                                 trade.symbol, trade.side.value, trade.quantity, engine.equity,
@@ -406,17 +548,19 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                             LOG.exception("unexpected paper entry failure; account placed on safe hold")
                             break
                     engine = app.paper_engine(policy)
-                    if engine.open_trades:
-                        health.set_stage("stream_supervision")
-                        _run_stream_window(app, cycle, policy, wait_seconds, lambda: stopping)
-                    else:
-                        health.set_stage("idle_wait")
-                        _wait_without_stream(wait_seconds, lambda: stopping)
-                elif not once:
-                    health.set_stage("idle_wait")
+                    # The supervisor continues monitoring existing positions
+                    # during the scan. Restart only when the position set may
+                    # have changed, so its WSS subscriptions remain exact.
+                    supervisor.update_cycle(cycle, refresh_subscriptions=opened_new_position)
+                    health.set_stage(
+                        "stream_supervision" if engine.open_trades else "idle_wait"
+                    )
                     _wait_without_stream(wait_seconds, lambda: stopping)
+                    # Refresh health from the ledger after concurrent WSS closes.
+                    engine = V6Application(config, store).paper_engine(policy)
                 failures = 0
                 cycle_number += 1
+                disk_percent = disk_usage_percent(config.storage.sqlite_path)
                 payload = {
                     "status": "ok",
                     "stage": "cycle_complete",
@@ -428,8 +572,8 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     "decisions": len(cycle.decisions.decisions),
                     "shortlist": len(cycle.decisions.shortlist),
                     "paper_equity_usdt": str(engine.equity),
-                    "disk_usage_percent": round(disk_usage_percent(config.storage.sqlite_path), 2),
-                    "disk_critical": disk_usage_percent(config.storage.sqlite_path) >= 85.0,
+                    "disk_usage_percent": round(disk_percent, 2),
+                    "disk_critical": disk_percent >= 85.0,
                     "paper_open_positions": len(engine.open_trades),
                     "paper_reset_count": engine.reset_count,
                     "paper_reset_pending": engine.reset_pending,
@@ -449,14 +593,19 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
             except Exception:
                 failures += 1
                 LOG.exception("observation/paper cycle failed (%s consecutive)", failures)
+                if app is not None:
+                    try:
+                        engine = app.paper_engine(policy)
+                    except Exception:
+                        engine = None
                 health.update({
                     "status": "error",
                     "stage": "error",
                     "stage_started_at": datetime.now(timezone.utc).isoformat(),
                     "consecutive_failures": failures,
-                    "paper_equity_usdt": str(engine.equity),
-                    "paper_open_positions": len(engine.open_trades),
-                    "paper_safe_hold": engine.safe_hold,
+                    "paper_equity_usdt": str(engine.equity) if engine is not None else None,
+                    "paper_open_positions": len(engine.open_trades) if engine is not None else None,
+                    "paper_safe_hold": engine.safe_hold if engine is not None else None,
                 })
                 if failures >= 5:
                     LOG.critical("five consecutive cycle failures; exiting for service-manager restart")
@@ -466,6 +615,7 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
             if (datetime.now(timezone.utc) - started).total_seconds() > interval * 2:
                 LOG.warning("observation and paper supervision cycle exceeded twice the configured interval")
     finally:
+        supervisor.close()
         health.close()
         store.close()
         for sig, handler in previous.items():
