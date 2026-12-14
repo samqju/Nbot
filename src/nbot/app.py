@@ -751,11 +751,11 @@ class V6Application:
             raise ValueError("selected decision has no complete exchange rules and executable quote")
         if cycle.snapshot.exchange_time_ms is None:
             raise ValueError("snapshot has no trustworthy exchange time")
+        # Entries use a dedicated, symbol-specific REST book quote. A
+        # shortlist snapshot may be minutes old by the time execution is
+        # considered; never silently reuse that observation quote.
+        executable_quote = self.market_adapter.fetch_book_quote(decision.symbol)
         reference_time_ms = self.market_adapter.current_time_ms()
-        stream_quote = self.market_stream.quote_for(decision.symbol, reference_time_ms)
-        if require_live_stream and stream_quote is None:
-            raise PaperTradeRejected("LIVE_STREAM_QUOTE_REQUIRED")
-        executable_quote = stream_quote or observation.quote
         if stop_price is None:
             evidence = next(
                 (item for item in cycle.structure_evidence if item.symbol == decision.symbol),

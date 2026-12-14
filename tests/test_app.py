@@ -66,6 +66,10 @@ class FakeTransport:
 
     def get_json(self, path):
         self.calls.append(path)
+        if path.startswith("/fapi/v1/ticker/bookTicker?"):
+            query = parse_qs(urlparse(path).query)
+            symbol_name = query["symbol"][0]
+            return next((row for row in self.books if row["symbol"] == symbol_name), None)
         if path.startswith("/fapi/v1/fundingRate?"):
             query = parse_qs(urlparse(path).query)
             symbol_name = query["symbol"][0]
@@ -440,22 +444,17 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
 
 
 
-def test_paper_entry_uses_live_stream_quote_when_available(tmp_path):
-    app, store, _ = make_app(tmp_path / "stream-entry.sqlite3")
+def test_paper_entry_uses_fresh_symbol_specific_rest_quote(tmp_path):
+    app, store, _ = make_app(tmp_path / "rest-entry.sqlite3")
     try:
         cycle = app.run_observation_cycle()
-        assert app.activate_stream_shortlist(cycle)
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
-        app.ingest_market_stream_event({
-            "e": "bookTicker", "u": 777, "E": NOW_MS, "T": NOW_MS,
-            "s": selected.symbol, "b": "100.40", "B": "20",
-            "a": "100.50", "A": "20",
-        }, NOW_MS)
         stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
         trade = app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
-        assert trade.entry_bid == Decimal("100.40")
-        assert trade.entry_ask == Decimal("100.50")
+        assert trade.entry_bid == Decimal("100.20")
+        assert trade.entry_ask == Decimal("100.30")
         assert trade.entry_time_ms == NOW_MS
+        assert f"/fapi/v1/ticker/bookTicker?symbol={selected.symbol}" in app.market_adapter._transport.calls
     finally:
         store.close()
 
@@ -504,17 +503,18 @@ def test_market_stream_keeps_open_paper_position_when_it_leaves_shortlist(tmp_pa
         store.close()
 
 
-def test_automatic_paper_entry_requires_a_live_stream_quote(tmp_path):
-    app, store, _ = make_app(tmp_path / "stream-required.sqlite3")
+def test_paper_entry_does_not_require_a_shortlist_stream(tmp_path):
+    app, store, _ = make_app(tmp_path / "rest-entry-no-stream.sqlite3")
     try:
         cycle = app.run_observation_cycle()
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
         stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
-        with pytest.raises(PaperTradeRejected, match="LIVE_STREAM_QUOTE_REQUIRED"):
-            app.open_selected_paper_trade(
-                cycle, selected.decision_id, stop, policy(), require_live_stream=True
-            )
-        assert not app.paper_engine(policy()).trades
+        trade = app.open_selected_paper_trade(
+            cycle, selected.decision_id, stop, policy(), require_live_stream=True
+        )
+        assert trade.status.value == "OPEN"
+        assert trade.entry_bid == Decimal("100.20")
+        assert trade.entry_ask == Decimal("100.30")
     finally:
         store.close()
 

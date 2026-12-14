@@ -283,7 +283,7 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
         attempted_decisions.add(decision.decision_id)
         try:
             trade = app.open_selected_paper_trade(
-                cycle, decision.decision_id, None, policy, require_live_stream=True
+                cycle, decision.decision_id, None, policy, require_live_stream=False
             )
             LOG.info(
                 "paper entry opened symbol=%s side=%s quantity=%s equity=%s",

@@ -280,6 +280,31 @@ class BinancePublicMarketAdapter:
         """Return the adapter's injected UTC clock as Unix milliseconds."""
         return int(as_utc(self._now_fn()).timestamp() * 1000)
 
+    def fetch_book_quote(self, symbol: str) -> BookQuote:
+        """Fetch one executable REST book quote and timestamp it conservatively.
+
+        Binance bookTicker has no exchange event timestamp. Read server time
+        first, then the symbol quote, so the stored timestamp cannot make a
+        later quote appear newer than the conservative server-time boundary.
+        """
+        if not isinstance(symbol, str) or not symbol.isalnum() or symbol.upper() != symbol:
+            raise MarketDataError("book quote symbol is invalid")
+        time_payload = self._get("/fapi/v1/time")
+        if not isinstance(time_payload, dict):
+            raise MarketDataError("exchange server-time response is invalid")
+        server_time_ms = _as_int(time_payload.get("serverTime"), "serverTime")
+        payload = self._get(f"/fapi/v1/ticker/bookTicker?symbol={symbol}")
+        if not isinstance(payload, dict) or payload.get("symbol") != symbol:
+            raise MarketDataError("symbol book-ticker response is invalid")
+        return BookQuote(
+            symbol=symbol,
+            bid_price=_as_decimal(payload.get("bidPrice"), f"{symbol}.bidPrice", positive=True),
+            bid_quantity=_as_decimal(payload.get("bidQty"), f"{symbol}.bidQty", positive=True),
+            ask_price=_as_decimal(payload.get("askPrice"), f"{symbol}.askPrice", positive=True),
+            ask_quantity=_as_decimal(payload.get("askQty"), f"{symbol}.askQty", positive=True),
+            time_ms=server_time_ms,
+        )
+
     def _get(self, path: str) -> object:
         for attempt in range(self._config.max_retries + 1):
             try:
