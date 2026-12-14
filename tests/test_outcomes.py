@@ -188,7 +188,7 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
 
 def make_partial_closed_trade(store, amend_stop=True):
     item = decision()
-    append_sources(store, item, include_funding=True)
+    append_sources(store, item, include_funding=False)
     policy = PaperExecutionPolicy(
         Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1"
     )
@@ -200,6 +200,20 @@ def make_partial_closed_trade(store, amend_stop=True):
         "BTCUSDT", NOW_MS + 30000, Decimal("0.001"), Decimal("100")
     )
     partial_time = NOW_MS + 60000
+    store.append(RecordEnvelope(
+        "partial-funding-record", "market.funding_history", 1,
+        datetime.fromtimestamp(partial_time / 1000, timezone.utc),
+        {
+            "symbol": "BTCUSDT", "coverage_start_ms": NOW_MS - 1000,
+            "coverage_end_ms": partial_time, "source": "public-funding-history",
+            "source_digest": FUNDING_DIGEST,
+            "events": [{
+                "funding_time_ms": funding_event.funding_time_ms,
+                "funding_rate": str(funding_event.funding_rate),
+                "mark_price": str(funding_event.mark_price),
+            }],
+        }, CONFIG_DIGEST,
+    ))
     partial_quote = quote(
         bid="102", ask="102.1", time_ms=partial_time - 500,
     )
