@@ -75,6 +75,7 @@ Existing repository branches are reference libraries only. No code, package, dep
 - The one-command system and non-root user installers, public Binance REST preflight, systemd service/healthcheck/backup units, verified backup/restore, and disk warning/new-entry block behavior are implemented and covered by automated tests.
 - The installer intentionally pins the tested code commit `505286afe1da52e3d297c18f2b3a27eaad91c289`, not a moving branch head.
 - No VPS has been selected or provisioned. No real Binance live-connectivity/rate-limit smoke test or 24–72 hour VPS soak has been performed. Deployment is therefore not yet operationally accepted.
+- Runtime health now records scan-only latency (excluding the scheduled wait), a rolling 20-success latency window, the three-minute pass fraction, and consecutive successful scans. These are readiness metrics, not a substitute for a real VPS soak.
 - The evidence ledger remains append-only and complete. Archive-backed replay still requires the full live prefix. Checkpointed-ledger migration, row pruning, and automatic historical-data cleanup are deferred; no evidence rows may be deleted.
 - The paper runtime remains simulation-only and has no exchange order capability. No exchange API credentials are required or permitted.
 
