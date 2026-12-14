@@ -26,7 +26,8 @@ def test_vps_units_have_restart_and_safety_boundaries():
     timer = (repo_root / "deploy" / "nbot-backup.timer").read_text(encoding="utf-8")
     assert "OnCalendar=daily" in timer
     installer = (repo_root / "deploy" / "install.sh").read_text(encoding="utf-8")
-    assert "--once" in installer
+    assert "--preflight" in installer
+    assert "--once" not in installer
     assert "--verify-db" in installer
 
 
