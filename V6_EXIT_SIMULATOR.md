@@ -18,6 +18,7 @@ The first simulator version deliberately accepts a narrow, auditable subset:
 - Entry and terminal timestamps aligned to UTC minute boundaries.
 - Every minute in the trade interval present exactly once, complete, and from one stream generation.
 - Matching funding evidence whose declared coverage spans the trade.
+- An explicit maximum quote-age bound supplied by the evaluation caller; every minute's last WSS update and the recorded terminal quote must satisfy it.
 - Positive initial stop risk and valid exchange quantity/price precision.
 
 Missing, incomplete, duplicate, discontinuous, or cross-generation quote windows fail closed. Real WSS windows flushed incomplete at trade close are therefore not eligible yet. We do not interpolate them or substitute candle closes. This limitation is intentional; a later version can safely admit an incomplete terminal minute only after joining its exact close quote and proving the accumulator's time boundary.
@@ -28,7 +29,7 @@ Missing, incomplete, duplicate, discontinuous, or cross-generation quote windows
 - Stops and favorable barriers are evaluated with the appropriate side's OHLC.
 - If a stop and a favorable barrier may both have been touched in one minute, the stop wins.
 - A stop fill uses the adverse observed OHLC extreme for that minute, then applies the trade's stored adverse-slippage fraction and tick rounding. This is deliberately more pessimistic than assuming a fill exactly at the stop trigger.
-- Simulated exits pay the trade's stored taker fee and adverse slippage. Entry fee is allocated proportionally across partial and final quantities.
+- Simulated exits pay the trade's stored taker fee and adverse slippage. No arbitrary quote-freshness default is supplied: the caller must set a maximum quote age, and stale minute summaries or terminal quotes are rejected. Entry fee is allocated proportionally across partial and final quantities.
 - Funding events are applied to the quantity held before actions in that minute. Positive funding costs are debited; funding credits are not assumed. This avoids optimistic credits and is conservative where event ordering inside a one-minute summary is unknown.
 - Partial fills use the candidate's explicit fraction, exchange quantity step, and minimum quantity. A candidate partial exit is only considered when the threshold was reached on the favorable side and displayed minimum depth supports the remaining position.
 - The candidate's current/best R values are measured after modeled execution costs and accrued conservative funding, against the immutable original planned stop risk.
