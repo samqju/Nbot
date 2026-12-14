@@ -152,6 +152,83 @@ class OutcomeProjector:
                 ))
                 continue
 
+            current = opened
+            partial_realized = Decimal("0")
+            funding_start_ms = opened.entry_time_ms
+            lifecycle_error = None
+            previous_event_time = _record_time_ms(opens[0])
+            for lifecycle_record in events[1:]:
+                event_time_ms = _record_time_ms(lifecycle_record)
+                if event_time_ms < previous_event_time:
+                    lifecycle_error = "PAPER_EVENT_TIME_REGRESSION"
+                    break
+                previous_event_time = event_time_ms
+                if lifecycle_record.record_type in {"paper.trade.closed", "paper.trade.unresolved"}:
+                    break
+                try:
+                    updated = PaperTrade.from_record_envelope(lifecycle_record)
+                except PaperRecoveryError:
+                    lifecycle_error = "INVALID_PAPER_LIFECYCLE_EVENT"
+                    break
+                if not self._same_trade(current, updated):
+                    lifecycle_error = "PAPER_LIFECYCLE_IDENTITY_MISMATCH"
+                    break
+                if lifecycle_record.record_type == "paper.trade.partially_closed":
+                    quote_record, quote_reason = self._partial_quote_source(
+                        lifecycle_record, current, records,
+                    )
+                    if quote_reason:
+                        lifecycle_error = quote_reason
+                        break
+                    reason, funding_record, realized = self._verify_partial_close(
+                        current, updated, lifecycle_record, funding_records,
+                    )
+                    if reason:
+                        lifecycle_error = reason
+                        break
+                    assert funding_record is not None and realized is not None
+                    source_records.extend((quote_record, funding_record))
+                    partial_realized += realized
+                    funding_start_ms = updated.funding_accounted_through_ms or updated.entry_time_ms
+                    current = updated
+                elif lifecycle_record.record_type == "paper.trade.stop_amended":
+                    details = lifecycle_record.payload.get("event_details")
+                    if not isinstance(details, Mapping) or (
+                        lifecycle_record.schema_version != 2
+                        or updated.status.value != "OPEN"
+                        or updated.quantity != current.quantity
+                        or updated.entry_fee != current.entry_fee
+                        or updated.gross_notional != current.gross_notional
+                        or updated.partial_close_count != current.partial_close_count
+                        or updated.stop_version != current.stop_version + 1
+                        or updated.initial_stop_price != current.initial_stop_price
+                        or updated.planned_stop_risk > current.planned_stop_risk
+                        or details.get("previous_stop_price") != str(current.stop_price)
+                        or details.get("new_stop_price") != str(updated.stop_price)
+                        or details.get("stop_version") != updated.stop_version
+                        or (
+                            updated.side.value == "LONG"
+                            and updated.stop_price <= current.stop_price
+                        )
+                        or (
+                            updated.side.value == "SHORT"
+                            and updated.stop_price >= current.stop_price
+                        )
+                    ):
+                        lifecycle_error = "PAPER_STOP_AMENDMENT_TRANSITION_INVALID"
+                        break
+                    current = updated
+                else:
+                    lifecycle_error = "UNKNOWN_PAPER_LIFECYCLE_EVENT"
+                    break
+
+            if lifecycle_error:
+                outcomes.append(self._excluded(
+                    trade_id, opened.decision_id, source_records, (), build_as_of_ms,
+                    (lifecycle_error,), seed.payload,
+                ))
+                continue
+
             if not terminals:
                 outcomes.append(self._immature(opened, source_records))
                 continue
