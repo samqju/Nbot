@@ -66,6 +66,13 @@ def test_paper_entry_deviation_guard_has_a_strict_one_percent_ceiling():
         PaperConfig(max_entry_deviation_fraction=Decimal("-0.0001"))
 
 
+def test_position_notional_and_absolute_risk_caps_must_be_positive():
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_position_notional_usdt=Decimal("0"))
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_trade_risk_usdt=Decimal("-1"))
+
+
 def test_float_money_or_risk_values_are_rejected():
     with pytest.raises(ConfigurationError):
         PaperConfig(starting_equity_usdt=10000.10)
