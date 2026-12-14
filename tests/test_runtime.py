@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nbot.config import StorageConfig
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, preflight, verify_database, write_health, _wait_without_stream
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -139,3 +139,20 @@ def test_health_check_rejects_a_stuck_runtime_stage(tmp_path: Path):
     ok, message = check_health(health_path)
     assert not ok
     assert "appears stalled" in message
+
+def test_observation_schedule_uses_exchange_aligned_ten_minute_boundaries():
+    # 12:03:00 exchange time -> 12:10:00, less time already spent scanning.
+    exchange_time_ms = 12 * 60 * 60 * 1000 + 3 * 60 * 1000
+    assert seconds_until_next_boundary(exchange_time_ms, 600, 120.0) == 300.0
+    assert seconds_until_next_boundary(exchange_time_ms, 600, 420.0) == 0.0
+
+
+def test_observation_schedule_rejects_invalid_intervals_and_exchange_times():
+    import pytest
+
+    with pytest.raises(ValueError):
+        seconds_until_next_boundary(-1, 600)
+    with pytest.raises(ValueError):
+        seconds_until_next_boundary(1, 60)
+    with pytest.raises(ValueError):
+        seconds_until_next_boundary(1, 600, -1)
