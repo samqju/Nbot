@@ -35,6 +35,7 @@ mkdir -p "$BACKUPS"
 
 restore_after_failed_swap() {
   rc=$?
+  set +e
   if [[ "$SWAPPED" -eq 1 ]]; then
     echo "Upgrade failed after promotion; restoring previous installation..." >&2
     systemctl stop nbot.service >/dev/null 2>&1 || true
@@ -108,8 +109,8 @@ done
 
 # Promote by directory rename. Existing config and database remain outside ROOT.
 mv "$ROOT" "$ROLLBACK"
-mv "$STAGE" "$ROOT"
 SWAPPED=1
+mv "$STAGE" "$ROOT"
 
 for unit in "${UNITS[@]}"; do
   install -o root -g root -m 0644 "$ROOT/deploy/$unit" "/etc/systemd/system/$unit"
