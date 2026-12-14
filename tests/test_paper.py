@@ -80,7 +80,7 @@ def test_long_entry_uses_ask_adverse_slippage_and_market_lot_rounding():
     assert trade.entry_price > trade.entry_ask
     assert trade.quantity % Decimal("0.001") == 0
     assert trade.quantity <= Decimal("100")
-    assert trade.planned_stop_risk <= Decimal("25")
+    assert trade.planned_stop_risk <= Decimal("10")
     assert trade.entry_fee > 0
     assert trade.status == TradeStatus.OPEN
     assert len(book.events) == 1
@@ -95,7 +95,33 @@ def test_short_entry_uses_bid_adverse_slippage_and_stop_above_entry():
     )
     assert trade.entry_price < trade.entry_bid
     assert trade.stop_price > trade.entry_price
-    assert trade.planned_stop_risk <= Decimal("25")
+    assert trade.planned_stop_risk <= Decimal("10")
+
+
+def test_each_position_is_capped_at_1000_notional_and_10_dollars_risk():
+    config = PaperConfig(
+        max_position_notional_usdt=Decimal("1000"),
+        max_trade_risk_usdt=Decimal("10"),
+        per_trade_risk_fraction=Decimal("0.001"),
+    )
+    trade = engine(config=config).open_trade(
+        decision(), rules(), quote(), Decimal("95"), NOW_MS
+    )
+    assert trade.gross_notional <= Decimal("1000")
+    assert trade.planned_stop_risk <= Decimal("10")
+
+
+def test_tight_stop_may_size_position_to_notional_cap_before_risk_cap():
+    config = PaperConfig(
+        max_position_notional_usdt=Decimal("1000"),
+        max_trade_risk_usdt=Decimal("10"),
+        per_trade_risk_fraction=Decimal("0.001"),
+    )
+    trade = engine(config=config).open_trade(
+        decision(), rules(), quote(), Decimal("99.90"), NOW_MS
+    )
+    assert trade.gross_notional <= Decimal("1000")
+    assert trade.planned_stop_risk <= Decimal("10")
 
 
 def test_unselected_decision_cannot_open_a_paper_trade():
