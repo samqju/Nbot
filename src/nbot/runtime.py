@@ -20,7 +20,7 @@ from .evidence import EvidenceStore
 from .paper import ExitReason, PaperExecutionPolicy, PaperTradeRejected
 
 LOG = logging.getLogger("nbot.runtime")
-HEALTH_STAGE_MAX_SECONDS = 900
+HEALTH_STAGE_MAX_SECONDS = 1800
 
 
 class HealthReporter:
