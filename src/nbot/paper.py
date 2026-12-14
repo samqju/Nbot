@@ -225,7 +225,7 @@ class PaperTrade:
         return RecordEnvelope(
             record_id=stable_id("paper-event", self.trade_id, event_type) if event_type in {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"} else stable_id("paper-event", self.trade_id, event_type, str(occurred_at_ms)),
             record_type=event_type,
-            schema_version=1,
+            schema_version=2,
             occurred_at=occurred_at,
             payload=payload,
             config_digest=self.config_digest,
@@ -235,6 +235,12 @@ class PaperTrade:
     @classmethod
     def from_record_envelope(cls, record: RecordEnvelope) -> "PaperTrade":
         payload = record.payload
+        if record.schema_version not in (1, 2):
+            raise PaperRecoveryError("unsupported paper event schema version")
+        if record.schema_version == 1 and record.record_type in {
+            "paper.trade.partially_closed", "paper.trade.stop_amended"
+        }:
+            raise PaperRecoveryError("lifecycle events require schema version 2")
         status = TradeStatus(payload["status"])
         expected = {
             "paper.trade.opened": TradeStatus.OPEN,
@@ -307,8 +313,14 @@ class PaperTrade:
             )
             if any(not isinstance(value, str) or not value.strip() for value in required_strings):
                 raise PaperRecoveryError("paper event contains an empty identity or policy field")
-            if trade.quantity <= 0 or trade.price_tick_size <= 0 or trade.market_quantity_step_size <= 0:
-                raise PaperRecoveryError("paper event contains invalid quantity or precision")
+            if (
+                trade.quantity <= 0 or trade.price_tick_size <= 0
+                or trade.market_quantity_step_size <= 0
+                or trade.partial_close_count < 0 or trade.stop_version < 0
+                or (trade.funding_accounted_through_ms is not None
+                    and trade.funding_accounted_through_ms < trade.entry_time_ms)
+            ):
+                raise PaperRecoveryError("paper event contains invalid quantity, precision, or lifecycle version")
             if status == TradeStatus.OPEN and any(value is not None for value in (
                 trade.exit_price, trade.exit_time_ms, trade.exit_fee, trade.net_pnl,
             )):
@@ -761,6 +773,8 @@ class PaperEngine:
         if trade.status != TradeStatus.OPEN:
             raise PaperTradeRejected("TRADE_NOT_OPEN")
         self._validate_quote(quote, trade.symbol, reference_time_ms)
+        if quote.time_ms <= trade.entry_quote_time_ms:
+            raise PaperTradeRejected("STOP_AMENDMENT_QUOTE_NOT_NEWER_THAN_ENTRY")
         stop = _require_positive_decimal(new_stop_price, "stop_price")
         if trade.side == Side.LONG:
             stop = _round_to_tick(stop, trade.price_tick_size, ROUND_UP)
@@ -1003,7 +1017,8 @@ class PaperEngine:
                         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
                             raise PaperRecoveryError("partial-close accounting is malformed") from exc
                         if (
-                            trade.status != TradeStatus.OPEN
+                            record.schema_version != 2
+                            or trade.status != TradeStatus.OPEN
                             or closed_quantity <= 0
                             or trade.quantity != existing.quantity - closed_quantity
                             or trade.partial_close_count != existing.partial_close_count + 1
@@ -1019,7 +1034,8 @@ class PaperEngine:
                         if not isinstance(details, dict):
                             raise PaperRecoveryError("stop-amendment event details are missing")
                         if (
-                            trade.status != TradeStatus.OPEN
+                            record.schema_version != 2
+                            or trade.status != TradeStatus.OPEN
                             or trade.quantity != existing.quantity
                             or trade.stop_version != existing.stop_version + 1
                             or (
@@ -1033,6 +1049,11 @@ class PaperEngine:
                     else:
                         if trade.quantity != existing.quantity:
                             raise PaperRecoveryError("final paper event quantity conflicts with remaining position")
+                        if trade.status == TradeStatus.UNRESOLVED and (
+                            trade.partial_close_count != existing.partial_close_count
+                            or trade.stop_version != existing.stop_version
+                        ):
+                            raise PaperRecoveryError("unresolved event changes lifecycle versions")
                         if trade.status == TradeStatus.CLOSED:
                             engine._equity += trade.net_pnl or Decimal("0")
                         if trade.status == TradeStatus.UNRESOLVED:
