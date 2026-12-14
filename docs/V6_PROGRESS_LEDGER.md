@@ -1,15 +1,16 @@
 # NBOT V6 — Progress Ledger
 
-**Last updated:** 2026-12-13  
+**Last updated:** 2026-12-14  
 **Working branch:** `work/v6-clean-architecture`  
-**Verified implementation commit:** `100cfaba3efdad23cb0bc98a03f23a69de5ad29e`  
-**Latest verified CI:** GitHub Actions run #200 — compile succeeded; **244 tests passed, 0 failed**.
+**Latest branch head:** `38c3b044330c4c6ef63420511c98973483757ac2`  
+**Latest verified CI:** GitHub Actions run #330 — compile succeeded; **289 tests passed, 0 failed**.  
+**Installer code pin:** `505286afe1da52e3d297c18f2b3a27eaad91c289` (the code commit containing the tested runtime/replay changes).
 
 ## Current position
 
 - **M0 — PASS.** The governing design, scope, ownership, contracts, safety rules, and milestone gates are frozen.
 - **M1 — PASS.** The integrated public-observation-to-paper path and structural scanner are implemented and covered by contract/integration tests.
-- **M2 — PASS.** Mature outcomes, point-in-time decision-context and structural feature schemas, exclusion accounting, immutable manifests, and deterministic rebuilds are implemented and tested end to end.
+- **M2 — PASS.** Mature outcomes, point-in-time decision-context and structural feature schemas, exclusion accounting, immutable manifests, and deterministic rebuilds are implemented and tested end to end. Archive creation, verification, new-database restore, and archive-backed dataset/outcome replay are also implemented. Replay reconciles the archived prefix against the complete live ledger; ledger pruning is explicitly deferred and remains disabled.
 - **M3 — PASS (software acceptance).** A reproducible candidate-generation and chronological evaluation engine is implemented and regression-tested. **Empirical candidate qualification: WAIT** until real mature structural data meets the frozen sample gates; no candidate is currently qualified.
 - **M4 — NOT STARTED.** Forward paper probation has not begun.
 - **M5 — DEFERRED.** Future live-authority design remains separate; no live order capability is present.
@@ -68,13 +69,21 @@ Existing repository branches are reference libraries only. No code, package, dep
 
 **Empirical qualification remains WAIT.** CI uses controlled synthetic fixtures and a single small application fixture; no production-collected dataset with at least 250 mature structural rows has been evaluated. No candidate has been shown profitable on real unseen market data. M3 PASS means the research machinery is implemented and tested, not that a candidate is approved.
 
+## Deployment and storage status (2026-12-14)
+
+- The current branch head is `38c3b044330c4c6ef63420511c98973483757ac2`; GitHub Actions run #330 completed successfully with 289 tests passing.
+- The one-command system and non-root user installers, public Binance REST preflight, systemd service/healthcheck/backup units, verified backup/restore, and disk warning/new-entry block behavior are implemented and covered by automated tests.
+- The installer intentionally pins the tested code commit `505286afe1da52e3d297c18f2b3a27eaad91c289`, not a moving branch head.
+- No VPS has been selected or provisioned. No real Binance live-connectivity/rate-limit smoke test or 24–72 hour VPS soak has been performed. Deployment is therefore not yet operationally accepted.
+- The evidence ledger remains append-only and complete. Archive-backed replay still requires the full live prefix. Checkpointed-ledger migration, row pruning, and automatic historical-data cleanup are deferred; no evidence rows may be deleted.
+- The paper runtime remains simulation-only and has no exchange order capability. No exchange API credentials are required or permitted.
+
 ## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Verified implementation commit: `100cfaba3efdad23cb0bc98a03f23a69de5ad29e`.
-- GitHub Actions run #200: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49064981958).
-- `python -m compileall -q src tests`: passed.
-- `python -m pytest -q`: **244 passed, 0 failed**.
+- Latest branch head: `38c3b044330c4c6ef63420511c98973483757ac2`.
+- GitHub Actions run #330: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49223340097) — compile passed; **289 tests passed, 0 failed**.
+- Runtime/replay code pin: `505286afe1da52e3d297c18f2b3a27eaad91c289`.
 - Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, deterministic dataset persistence, and M3 PASS/FAIL/WAIT, purged holdout, stress, uncertainty, and persistence contracts.
 - The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
 - Passing tests prove implementation contracts, not predictive value, trading expectancy, or profitability.
@@ -82,7 +91,7 @@ Existing repository branches are reference libraries only. No code, package, dep
 
 ## Next controlled step
 
-M0–M3 are complete at their software acceptance gates. M3's empirical candidate status remains WAIT until controlled paper operation yields at least 250 mature structural rows and the frozen training/holdout/side/regime gates pass. Rebuild the frozen M2 dataset and rerun M3 only after those gates are met. Do not start M4 probation unless a candidate returns PASS on real unseen data and receives the separate required review. Do not enable live trading.
+Do not spend the next development cycle on ledger pruning. First complete a focused deployment-readiness review, select a modest VPS based on measured runtime needs, and perform the controlled public-data/paper-trading soak (including the 20-cycle and 24–72 hour operational checks). Only after stable operation should Nbot accumulate real mature structural outcomes. M3 empirical qualification remains WAIT until at least 250 mature rows and all frozen training/holdout/side/regime gates are met. Rebuild the frozen M2 dataset and rerun M3 only then. Start M4 forward paper probation only after a real-data M3 PASS and separate review. Do not enable live trading.
 
 ## Session handoff
 
