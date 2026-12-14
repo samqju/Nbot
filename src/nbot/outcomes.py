@@ -120,7 +120,11 @@ class OutcomeProjector:
             if not isinstance(decision_id, str) or not decision_id:
                 raise OutcomeProjectionError(f"paper lifecycle for {trade_id} has no decision_id")
 
-            if len(opens) != 1 or len(terminals) > 1:
+            if (
+                len(opens) != 1 or len(terminals) > 1
+                or not events or events[0].record_type != "paper.trade.opened"
+                or (terminals and events[-1].record_id != terminals[0].record_id)
+            ):
                 outcome = self._excluded(
                     trade_id, decision_id, events, (), build_as_of_ms,
                     ("PAPER_LIFECYCLE_CONFLICT",), seed.payload,
