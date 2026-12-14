@@ -115,23 +115,23 @@ def test_partial_coverage_below_75_percent_makes_context_unscorable():
 def test_partial_coverage_at_or_above_75_percent_uses_fresh_symbols():
     from nbot.domain import DataStatus
 
-    snapshot = make_snapshot()
+    snapshot = make_snapshot(changes=("2", "3", "-0.2"))
     observations = tuple(
         replace(item, status=DataStatus.STALE, reason_code="BOOK_QUOTE_STALE")
-        if item.symbol == "ALT3USDT" else item
+        if item.symbol == "ALT2USDT" else item
         for item in snapshot.observations
     )
     partial = replace(
         snapshot,
         observations=observations,
         coverage=replace(
-            snapshot.coverage, status=CoverageStatus.PARTIAL, valid_count=4
+            snapshot.coverage, status=CoverageStatus.PARTIAL, valid_count=3
         ),
     )
     context = classify_market_context(partial)
     assert context.quality == ContextQuality.COMPLETE
     assert context.btc_regime == Regime.BULLISH
-    assert context.positive_symbols == 3
+    assert context.positive_symbols == 2
     assert context.negative_symbols == 0
 
 
