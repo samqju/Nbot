@@ -117,13 +117,13 @@ def test_low_quote_volume_rejects_both_sides():
     assert all(item.reason_codes == ("BELOW_MINIMUM_QUOTE_VOLUME",) for item in eth)
 
 
-def test_partial_coverage_makes_every_direction_unscorable():
+def test_partial_coverage_above_threshold_does_not_block_fresh_symbols():
     snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "-2"})
     partial = replace(snapshot, coverage=replace(snapshot.coverage, status=CoverageStatus.PARTIAL))
     result = build_decision_cycle(partial, make_context(partial), DecisionConfig())
-    assert result.shortlist == ()
-    assert result.unscorable_count == 4
-    assert all(item.reason_codes == ("MARKET_COVERAGE_INCOMPLETE",) for item in result.decisions)
+    assert len(result.shortlist) == 1
+    assert result.unscorable_count == 0
+    assert any(item.status == DecisionStatus.SELECTED for item in result.decisions)
 
 
 def test_context_from_another_snapshot_is_rejected():
