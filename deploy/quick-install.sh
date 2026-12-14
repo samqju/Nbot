@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Immutable source pin: update only after the audited branch head is approved.
-COMMIT_SHA="f80c4233ee902560146b875adab958daca7d121b"
+COMMIT_SHA="0afbe8dfd054d585c77d61ad390f23d672e84e4e"
 REPO="samqju/Nbot"
 ARCHIVE_URL="https://codeload.github.com/${REPO}/tar.gz/${COMMIT_SHA}"
 MODE="${1:-auto}"
