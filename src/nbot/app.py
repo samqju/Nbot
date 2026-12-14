@@ -813,9 +813,12 @@ class V6Application:
                 )
             except ValueError as exc:
                 raise PaperTradeRejected("STRUCTURAL_STOP_UNAVAILABLE") from exc
-        return self.paper_engine(policy).open_trade(
+        trade = self.paper_engine(policy).open_trade(
             decision, market_symbol, executable_quote, stop_price, reference_time_ms
         )
+        # Reconcile the newly opened position into the WSS subscription set.
+        self.activate_stream_shortlist(cycle)
+        return trade
 
     def fetch_funding_evidence(self, symbol: str, start_time_ms: int, end_time_ms: int) -> FundingEvidence:
         """Fetch and durably record the complete public funding history for a trade interval."""

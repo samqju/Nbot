@@ -651,6 +651,9 @@ def test_raw_wss_updates_stay_in_memory_and_are_not_persisted(tmp_path):
     app, store, _ = make_app(tmp_path / "stream-ephemeral.sqlite3")
     try:
         cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
         assert app.activate_stream_shortlist(cycle)
         symbol = cycle.decisions.shortlist[0].symbol
         before = len(tuple(store.iter_records()))
