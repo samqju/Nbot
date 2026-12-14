@@ -51,11 +51,13 @@ class OutcomeProjector:
         self,
         evidence_store: EvidenceStore,
         label_rule_version: str = "realized-after-cost-v1",
+        archive_dir: str | None = None,
     ) -> None:
         if not isinstance(label_rule_version, str) or not label_rule_version.strip():
             raise ValueError("label_rule_version must be non-empty")
         self._store = evidence_store
         self._label_rule_version = label_rule_version
+        self._archive_dir = archive_dir
 
     def project(self, build_as_of_ms: int) -> tuple[OutcomeRecord, ...]:
         if type(build_as_of_ms) is not int or build_as_of_ms < 0:
@@ -65,7 +67,10 @@ class OutcomeProjector:
             raise OutcomeProjectionError("evidence store integrity is not verified")
 
         records = [
-            record for record in self._store.iter_records()
+            record for record in (
+                self._store.iter_records_with_archive(self._archive_dir)
+                if self._archive_dir is not None else self._store.iter_records()
+            )
             if _record_time_ms(record) <= build_as_of_ms
             and not record.record_type.startswith("outcome.")
             and record.record_type != "dataset.manifest"
