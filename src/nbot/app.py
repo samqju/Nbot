@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import asyncio
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -71,6 +72,7 @@ class V6Application:
         self.config_digest = config.digest()
         self._paper_engine: PaperEngine | None = None
         self._paper_policy_digest: str | None = None
+        self.progress_callback = None
 
     def _snapshot_record(self, snapshot: MarketSnapshot) -> RecordEnvelope:
         payload = {
@@ -417,6 +419,79 @@ class V6Application:
             self._candle_cache.pop(key, None)
         return candle_snapshot, record.record_id
 
+    def _fetch_or_reuse_candles(
+        self, requests: list[tuple[str, str]], as_of_ms: int
+    ) -> dict[tuple[str, str], tuple[CandleSnapshot, str]]:
+        """Reuse durable snapshots and fetch only missing/stale windows with bounded concurrency."""
+        resolved: dict[tuple[str, str], tuple[CandleSnapshot, str]] = {}
+        missing: list[tuple[str, str]] = []
+        for symbol, interval in requests:
+            key = (symbol, interval)
+            interval_ms = self._interval_ms(interval)
+            expected_last_close = (as_of_ms // interval_ms) * interval_ms - 1
+            cached = self._candle_cache.get(key)
+            if cached is None:
+                payload = self.evidence_store.get_candle_cache(symbol, interval)
+                if payload is not None:
+                    try:
+                        cached = (self._candle_from_cache(payload), str(payload["record_id"]))
+                        self._candle_cache[key] = cached
+                    except (KeyError, TypeError, ValueError):
+                        cached = None
+            if cached is not None:
+                snapshot, record_id = cached
+                if (
+                    snapshot.status == DataStatus.COMPLETE
+                    and snapshot.as_of_ms <= as_of_ms
+                    and snapshot.candles
+                    and snapshot.candles[-1].close_time_ms == expected_last_close
+                ):
+                    resolved[key] = (snapshot, record_id)
+                    continue
+            missing.append(key)
+
+        fetched: dict[tuple[str, str], CandleSnapshot] = {}
+        if missing:
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="nbot-candles") as pool:
+                futures = {
+                    pool.submit(
+                        self.market_adapter.fetch_completed_klines,
+                        symbol, interval, as_of_ms, self._candle_limit_for_interval(interval),
+                    ): (symbol, interval)
+                    for symbol, interval in missing
+                }
+                completed = 0
+                for future in as_completed(futures):
+                    key = futures[future]
+                    fetched[key] = future.result()
+                    completed += 1
+                    if self.progress_callback is not None:
+                        self.progress_callback(completed, len(missing))
+
+        # Persist in deterministic symbol/interval request order, never from worker threads.
+        for key in missing:
+            snapshot = fetched[key]
+            record = self._candle_record(snapshot)
+            self.evidence_store.append(record)
+            interval_ms = self._interval_ms(key[1])
+            expected_last_close = (as_of_ms // interval_ms) * interval_ms - 1
+            if (
+                snapshot.status == DataStatus.COMPLETE
+                and snapshot.candles
+                and snapshot.candles[-1].close_time_ms == expected_last_close
+            ):
+                self._candle_cache[key] = (snapshot, record.record_id)
+                self.evidence_store.put_candle_cache(
+                    key[0], key[1],
+                    self._candle_cache_payload(snapshot, record.record_id),
+                    snapshot.candles[-1].close_time_ms,
+                    int(as_utc(snapshot.received_at).timestamp() * 1000),
+                )
+            else:
+                self._candle_cache.pop(key, None)
+            resolved[key] = (snapshot, record.record_id)
+        return resolved
+
     def _capture_predecision_evidence(
         self, snapshot: MarketSnapshot
     ) -> tuple[tuple[CandleSnapshot, ...], dict[str, StructureEvidence], datetime]:
@@ -426,17 +501,21 @@ class V6Application:
         captured: list[CandleSnapshot] = []
         if snapshot.exchange_time_ms is not None:
             deep_symbols = set(self._deep_candidate_symbols(snapshot))
+            requests: list[tuple[str, str]] = []
+            intervals_by_symbol: dict[str, list[str]] = {}
+            for eligible in snapshot.eligible_symbols:
+                intervals = list(self.config.market.full_structure_intervals)
+                if eligible.symbol in deep_symbols:
+                    intervals.extend(self.config.market.deep_structure_intervals)
+                intervals_by_symbol[eligible.symbol] = intervals
+                requests.extend((eligible.symbol, interval) for interval in intervals)
+            fetched = self._fetch_or_reuse_candles(requests, snapshot.exchange_time_ms)
             for eligible in snapshot.eligible_symbols:
                 symbol = eligible.symbol
                 symbol_snapshots: dict[str, CandleSnapshot] = {}
                 symbol_record_ids: dict[str, str] = {}
-                intervals = list(self.config.market.full_structure_intervals)
-                if symbol in deep_symbols:
-                    intervals.extend(self.config.market.deep_structure_intervals)
-                for interval in intervals:
-                    candle_snapshot, record_id = self._fetch_or_reuse_candle(
-                        symbol, interval, snapshot.exchange_time_ms,
-                    )
+                for interval in intervals_by_symbol[symbol]:
+                    candle_snapshot, record_id = fetched[(symbol, interval)]
                     symbol_snapshots[interval] = candle_snapshot
                     symbol_record_ids[interval] = record_id
                     captured.append(candle_snapshot)
