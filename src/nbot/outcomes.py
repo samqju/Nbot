@@ -841,16 +841,19 @@ class OutcomeProjector:
         return matches[0], None
 
     @staticmethod
-    def _verify_closed_accounting(trade: PaperTrade, funding_record) -> str | None:
+    def _verify_closed_accounting(
+        trade: PaperTrade, funding_record, funding_start_ms: int | None = None,
+    ) -> str | None:
         if any(value is None for value in (
             trade.exit_price, trade.exit_time_ms, trade.exit_fee, trade.gross_pnl,
             trade.funding_cost, trade.net_pnl, trade.exit_bid, trade.exit_ask,
-            trade.exit_bid_quantity, trade.exit_ask_quantity,
+            trade.exit_bid_quantity, trade.exit_ask_quantity, trade.initial_stop_price,
         )):
             return "CLOSED_TRADE_ACCOUNTING_INCOMPLETE"
         payload = funding_record.payload
+        funding_start = funding_start_ms if funding_start_ms is not None else trade.entry_time_ms
         if (
-            payload.get("coverage_start_ms", trade.entry_time_ms + 1) > trade.entry_time_ms
+            payload.get("coverage_start_ms", funding_start + 1) > funding_start
             or payload.get("coverage_end_ms", -1) < trade.exit_time_ms
         ):
             return "FUNDING_COVERAGE_INCOMPLETE"
@@ -859,8 +862,8 @@ class OutcomeProjector:
             or trade.entry_quote_time_ms > trade.entry_time_ms
             or trade.exit_quote_time_ms > trade.exit_time_ms
             or trade.quantity <= 0 or trade.entry_price <= 0 or trade.exit_price <= 0
-            or trade.stop_price <= 0 or trade.taker_fee_fraction < 0
-            or trade.adverse_slippage_fraction < 0
+            or trade.stop_price <= 0 or trade.initial_stop_price <= 0
+            or trade.taker_fee_fraction < 0 or trade.adverse_slippage_fraction < 0
             or trade.entry_bid <= 0 or trade.entry_ask <= trade.entry_bid
             or trade.exit_bid <= 0 or trade.exit_ask <= trade.exit_bid
             or trade.entry_bid_quantity < trade.quantity
@@ -873,13 +876,13 @@ class OutcomeProjector:
             conservative_fills = (
                 trade.entry_price >= trade.entry_ask
                 and trade.exit_price <= trade.exit_bid
-                and trade.stop_price < trade.entry_price
+                and trade.initial_stop_price < trade.entry_price
             )
         else:
             conservative_fills = (
                 trade.entry_price <= trade.entry_bid
                 and trade.exit_price >= trade.exit_ask
-                and trade.stop_price > trade.entry_price
+                and trade.initial_stop_price > trade.entry_price
             )
         if not conservative_fills:
             return "PAPER_EXECUTION_FILL_NOT_CONSERVATIVE"
@@ -905,7 +908,7 @@ class OutcomeProjector:
                 + trade.entry_price * trade.taker_fee_fraction
                 + stop_exit_estimate * trade.taker_fee_fraction
             )
-        if trade.planned_stop_risk != risk_per_unit * trade.quantity:
+        if trade.planned_stop_risk != max(Decimal("0"), risk_per_unit) * trade.quantity:
             return "PAPER_PLANNED_RISK_RECONCILIATION_FAILED"
         funding_cost = Decimal("0")
         sign = Decimal("1") if trade.side.value == "LONG" else Decimal("-1")
@@ -915,7 +918,7 @@ class OutcomeProjector:
                 return "FUNDING_EVENTS_NOT_UNIQUE_AND_ORDERED"
             for item in payload.get("events", []):
                 funding_time = int(item["funding_time_ms"])
-                if trade.entry_time_ms < funding_time <= trade.exit_time_ms:
+                if funding_start < funding_time <= trade.exit_time_ms:
                     funding_cost += (
                         trade.quantity * Decimal(item["mark_price"])
                         * Decimal(item["funding_rate"]) * sign
