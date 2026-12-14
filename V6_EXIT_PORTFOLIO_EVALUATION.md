@@ -29,7 +29,7 @@ It also reports input/eligible/excluded trade counts, evidence coverage fraction
 - Candidate parameters are fixed before evaluation. These folds test chronological performance/stability; they do not perform model fitting or parameter selection.
 - Daily-cluster bootstrap resamples UTC dates and assumes date clusters are suitable independent units. It is not a substitute for longer market-regime or symbol-cluster analysis.
 - The report only includes trades accepted by the strict per-trade simulator. Coverage and exclusion reasons must be reviewed before interpreting performance.
-- The underlying simulator still requires complete minute-aligned quote coverage and rejects historical partial-close/stop-amendment lifecycles. Structure and strategy exit signals are not yet simulated.
+- The underlying simulator now supports arbitrary entry/exit times using exact persisted boundary quotes and a trade-close-marked final partial minute. It still requires complete intervening minutes and rejects historical partial-close/stop-amendment lifecycles. Structure and strategy exit signals are not yet simulated.
 - This is not an authorization gate. No pass/fail thresholds are invented; thresholds must be defined from the user's risk requirements before any future probation or live authorization process.
 
 ## Runtime safety
