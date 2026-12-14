@@ -14,6 +14,8 @@ def test_shipped_vps_example_config_is_valid():
     assert config.scan.minimum_coverage_fraction == 0.75
     assert config.decision.max_shortlist_symbols <= 20
     assert config.paper.max_gross_leverage <= 1
+    assert config.paper.max_concurrent_positions == 20
+    assert config.paper.max_entry_deviation_fraction == 0.0025
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
 
 
@@ -22,7 +24,7 @@ def test_quick_installer_pin_targets_the_approved_75_percent_release():
     bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
     match = re.search(r'^COMMIT_SHA="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
     assert match is not None
-    assert match.group(1) == "06fae865e8fa1f5a68fcec608f6adee26d4fe322"
+    assert match.group(1) == "f2c4e54761f31604134a11f7d10be0b7776705cd"
 
 
 def test_vps_units_have_restart_and_safety_boundaries():
