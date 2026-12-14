@@ -1034,7 +1034,7 @@ class PaperEngine:
                             or trade.quantity != existing.quantity - closed_quantity
                             or trade.partial_close_count != existing.partial_close_count + 1
                             or trade.partial_close_count != 1
-                            or entry_fee_allocated <= 0
+                            or entry_fee_allocated < 0
                             or trade.entry_fee + entry_fee_allocated != existing.entry_fee
                             or realized != gross_pnl - entry_fee_allocated - exit_fee - funding_cost
                             or trade.gross_notional != trade.entry_price * trade.quantity
@@ -1054,6 +1054,7 @@ class PaperEngine:
                             or trade.status != TradeStatus.OPEN
                             or trade.quantity != existing.quantity
                             or trade.stop_version != existing.stop_version + 1
+                            or trade.planned_stop_risk > existing.planned_stop_risk
                             or details.get("previous_stop_price") != str(existing.stop_price)
                             or details.get("new_stop_price") != str(trade.stop_price)
                             or details.get("stop_version") != trade.stop_version
