@@ -348,6 +348,7 @@ def test_storage_checkpoint_verifies_and_preserves_append_only_evidence(tmp_path
 
 
 def test_storage_checkpoint_refuses_a_broken_evidence_chain(tmp_path):
+    import sqlite3
     from nbot.runtime import checkpoint_database
 
     database = tmp_path / "checkpoint-corrupt.sqlite3"
