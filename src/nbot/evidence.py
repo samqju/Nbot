@@ -415,7 +415,7 @@ def _publish_archive_segment(root: Path, records: list[dict[str, object]]) -> di
         with temporary_path.open("wb") as raw:
             with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed:
                 for item in records:
-                    compressed.write(_archive_json(item).encode("utf-8") + b"\\n")
+                    compressed.write(_archive_json(item).encode("utf-8") + b"\n")
             raw.flush()
             os.fsync(raw.fileno())
         digest = hashlib.sha256(temporary_path.read_bytes()).hexdigest()
