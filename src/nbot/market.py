@@ -990,6 +990,7 @@ class QuoteWindowSummary:
     """Compact one-minute quote tape; raw updates are discarded after aggregation."""
 
     symbol: str
+    stream_generation: int
     window_start_ms: int
     window_end_ms: int
     first_event_time_ms: int
@@ -1017,8 +1018,9 @@ class QuoteWindowSummary:
 class _QuoteWindowAccumulator:
     WINDOW_MS = 60_000
 
-    def __init__(self, event: MarketStreamEvent) -> None:
+    def __init__(self, event: MarketStreamEvent, stream_generation: int) -> None:
         self.symbol = event.symbol
+        self.stream_generation = stream_generation
         self.window_start_ms = event.event_time_ms // self.WINDOW_MS * self.WINDOW_MS
         self.window_end_ms = self.window_start_ms + self.WINDOW_MS
         self.first_event_time_ms = event.event_time_ms
@@ -1074,6 +1076,7 @@ class _QuoteWindowAccumulator:
     def finish(self, complete: bool, reason_code: str | None) -> QuoteWindowSummary:
         return QuoteWindowSummary(
             symbol=self.symbol,
+            stream_generation=self.stream_generation,
             window_start_ms=self.window_start_ms,
             window_end_ms=self.window_end_ms,
             first_event_time_ms=self.first_event_time_ms,
@@ -1296,7 +1299,7 @@ class MarketStreamBook:
                 )
                 accumulator = None
             if accumulator is None:
-                accumulator = _QuoteWindowAccumulator(event)
+                accumulator = _QuoteWindowAccumulator(event, self._generation)
                 self._quote_windows[event.symbol] = accumulator
             else:
                 accumulator.add(event)
@@ -1329,9 +1332,7 @@ class MarketStreamBook:
                 continue
             state = self._states.get(symbol)
             complete = (
-                reason_code is None
-                and symbol not in finalize
-                and state is not None
+                state is not None
                 and state.status in {MarketStreamStatus.LIVE, MarketStreamStatus.RECONCILED}
                 and accumulator.last_event_time_ms >= accumulator.window_end_ms - self._freshness_limit_ms
                 and now_ms >= accumulator.window_end_ms
