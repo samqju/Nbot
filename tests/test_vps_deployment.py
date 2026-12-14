@@ -9,7 +9,7 @@ def test_shipped_vps_example_config_is_valid():
     config = load_config(repo_root / "config" / "nbot.example.toml")
     assert config.market.exchange == "binance"
     assert config.market.quote_asset == "USDT"
-    assert config.scan.interval_seconds == 60
+    assert config.scan.interval_seconds == 600
     assert config.decision.max_shortlist_symbols <= 20
     assert config.paper.max_gross_leverage <= 1
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
