@@ -827,6 +827,7 @@ class V6Application:
 
     def record_paper_entry_skip(
         self, cycle: ObservationCycle, decision_id: str, reason_code: str,
+        open_position_count: int | None = None,
     ) -> RecordEnvelope:
         """Persist an entry-attempt skip without rewriting the underlying market decision."""
         decision = next(
@@ -855,6 +856,8 @@ class V6Application:
                 "entry_status": "SKIPPED",
                 "reason_code": reason_code,
                 "recorded_at_ms": recorded_at_ms,
+                "open_position_count": open_position_count,
+                "max_concurrent_positions": self.config.paper.max_concurrent_positions,
             },
             config_digest=self.config_digest,
         )
