@@ -145,6 +145,19 @@ def test_entry_with_excessive_adverse_price_deviation_is_rejected():
         )
 
 
+def test_short_entry_with_excessive_adverse_price_deviation_is_rejected():
+    reference = quote(time_ms=NOW_MS)
+    execution_time = NOW_MS + 120000
+    current = quote(
+        bid="99.70", ask="99.80", time_ms=execution_time - 500,
+    )
+    with pytest.raises(PaperTradeRejected, match="ENTRY_PRICE_DEVIATION_EXCEEDED"):
+        engine().open_trade(
+            decision(side=Side.SHORT), rules(), current, Decimal("105"), execution_time,
+            decision_reference_quote=reference,
+        )
+
+
 def test_book_quantity_below_market_minimum_is_rejected():
     with pytest.raises(PaperTradeRejected, match="BELOW_MARKET_MINIMUM_QUANTITY"):
         engine().open_trade(
