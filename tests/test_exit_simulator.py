@@ -161,14 +161,54 @@ def test_replay_rejects_incomplete_quote_windows():
         compare_candidate_to_initial_stop(evidence(windows=incomplete), POLICY, maximum_quote_age_ms=30_000)
 
 
-def test_replay_rejects_unaligned_trade_boundaries():
+def test_replay_rejects_quote_updates_that_precede_the_trade_entry():
+    from dataclasses import replace
+
     ev = evidence()
-    changed = __import__("dataclasses").replace(
-        ev.opened, entry_time_ms=60_001,
-    )
-    ev = __import__("dataclasses").replace(ev, opened=changed)
-    with pytest.raises(ExitSimulationError, match="align"):
+    changed = replace(ev.opened, entry_time_ms=60_010, entry_quote_time_ms=60_000)
+    first = replace(ev.quote_windows[0], first_event_time_ms=60_001)
+    ev = replace(ev, opened=changed, quote_windows=(first, *ev.quote_windows[1:]))
+    with pytest.raises(ExitSimulationError, match="PRE_ENTRY"):
         compare_candidate_to_initial_stop(ev, POLICY, maximum_quote_age_ms=30_000)
+
+
+def test_replay_accepts_partial_entry_and_trade_close_minutes_with_exact_boundary_quotes():
+    from dataclasses import replace
+
+    ev = evidence()
+    opened = replace(ev.opened, entry_time_ms=60_015, entry_quote_time_ms=60_010)
+    first = replace(ev.quote_windows[0], first_event_time_ms=60_020)
+    final = QuoteWindow(
+        symbol="BTCUSDT", stream_generation=1,
+        window_start_ms=180_000, window_end_ms=240_000,
+        first_event_time_ms=180_020, last_event_time_ms=180_025,
+        update_count=2,
+        bid_open=D("102.8"), bid_high=D("103.2"), bid_low=D("102.7"), bid_close=D("103"),
+        ask_open=D("102.9"), ask_high=D("103.3"), ask_low=D("102.8"), ask_close=D("103.1"),
+        minimum_bid_quantity=D("2"), minimum_ask_quantity=D("2"),
+        complete=False, source_digest="trade-close-window", reason_code="TRADE_CLOSED",
+    )
+    closed = replace(
+        ev.closed,
+        exit_time_ms=180_030,
+        exit_quote_time_ms=180_028,
+        exit_bid=D("103"),
+        exit_ask=D("103.1"),
+    )
+    funding = replace(ev.funding, coverage_end_ms=180_030)
+    ev = replace(
+        ev,
+        opened=opened,
+        closed=closed,
+        quote_windows=(first, ev.quote_windows[1], final),
+        funding=funding,
+    )
+
+    result = compare_candidate_to_initial_stop(ev, POLICY, maximum_quote_age_ms=30_000)
+
+    assert result.baseline.exit_time_ms == 180_030
+    assert result.candidate.exit_time_ms == 180_030
+    assert result.baseline.exit_reference_price == D("103")
 
 
 
