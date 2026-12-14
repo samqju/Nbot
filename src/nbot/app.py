@@ -648,7 +648,11 @@ class V6Application:
             },
             config_digest=self.config_digest,
         )
-        self.evidence_store.append(record)
+        try:
+            self.evidence_store.append(record)
+        except Exception:
+            self.market_stream.restore_completed_quote_windows(ordered)
+            raise
         return record
 
     def mark_market_stream_disconnected(self) -> None:
