@@ -1,9 +1,12 @@
 """End-to-end offline evaluation over a verified sequence of V6 ledger records."""
 from __future__ import annotations
 
+import argparse
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
+import json
+import sys
 from typing import Iterable
 
 from .domain import RecordEnvelope
@@ -136,3 +139,79 @@ def evaluate_exit_policy_database(
         bootstrap_samples=bootstrap_samples,
         bootstrap_seed=bootstrap_seed,
     )
+
+
+
+def _json_safe(value: object) -> object:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI for read-only research against a verified SQLite evidence database."""
+    parser = argparse.ArgumentParser(
+        description="Compare an explicit offline exit-policy candidate with the initial-stop baseline."
+    )
+    parser.add_argument("--database", required=True)
+    parser.add_argument("--schema-version", type=int, default=1)
+    parser.add_argument("--starting-equity-usdt", type=Decimal, required=True)
+    parser.add_argument("--maximum-quote-age-ms", type=int, required=True)
+    parser.add_argument("--train-observations", type=int, required=True)
+    parser.add_argument("--test-observations", type=int, required=True)
+    parser.add_argument("--embargo-ms", type=int, required=True)
+    parser.add_argument("--bootstrap-samples", type=int, required=True)
+    parser.add_argument("--bootstrap-seed", type=int, required=True)
+    parser.add_argument("--breakeven-activation-r", type=Decimal, required=True)
+    parser.add_argument("--partial-take-profit-r", type=Decimal, required=True)
+    parser.add_argument("--partial-close-fraction", type=Decimal, required=True)
+    parser.add_argument("--trailing-activation-r", type=Decimal, required=True)
+    parser.add_argument("--trailing-distance-r", type=Decimal, required=True)
+    parser.add_argument("--max-holding-seconds", type=int, required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        parameters = ExitPolicyParameters(
+            breakeven_activation_r=args.breakeven_activation_r,
+            partial_take_profit_r=args.partial_take_profit_r,
+            partial_close_fraction=args.partial_close_fraction,
+            trailing_activation_r=args.trailing_activation_r,
+            trailing_distance_r=args.trailing_distance_r,
+            max_holding_seconds=args.max_holding_seconds,
+        )
+        run = evaluate_exit_policy_database(
+            args.database,
+            parameters,
+            schema_version=args.schema_version,
+            starting_equity_usdt=args.starting_equity_usdt,
+            maximum_quote_age_ms=args.maximum_quote_age_ms,
+            train_observations=args.train_observations,
+            test_observations=args.test_observations,
+            embargo_ms=args.embargo_ms,
+            bootstrap_samples=args.bootstrap_samples,
+            bootstrap_seed=args.bootstrap_seed,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"exit research failed safely: {exc}", file=sys.stderr)
+        return 2
+
+    output = {
+        "candidate_parameters": asdict(parameters),
+        "records_scanned": run.records_scanned,
+        "trade_ids_found": run.trade_ids_found,
+        "evidence_reconstructed_count": run.evidence_reconstructed_count,
+        "evidence_excluded_reasons": run.evidence_excluded_reasons,
+        "report": asdict(run.report),
+        "runtime_changed": False,
+        "live_trading_enabled": False,
+    }
+    print(json.dumps(_json_safe(output), indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
