@@ -163,9 +163,12 @@ class PaperTrade:
     funding_source: str | None = None
     funding_source_digest: str | None = None
     unresolved_reason: str | None = None
+    funding_accounted_through_ms: int | None = None
+    partial_close_count: int = 0
+    stop_version: int = 0
 
-    def to_record_envelope(self, event_type: str, occurred_at_ms: int) -> RecordEnvelope:
-        allowed = {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"}
+    def to_record_envelope(self, event_type: str, occurred_at_ms: int, event_details: dict[str, object] | None = None) -> RecordEnvelope:
+        allowed = {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved", "paper.trade.partially_closed", "paper.trade.stop_amended"}
         if event_type not in allowed:
             raise ValueError("unsupported paper event type")
         if type(occurred_at_ms) is not int or occurred_at_ms < 0:
@@ -213,10 +216,14 @@ class PaperTrade:
             "funding_source": self.funding_source,
             "funding_source_digest": self.funding_source_digest,
             "unresolved_reason": self.unresolved_reason,
+            "funding_accounted_through_ms": self.funding_accounted_through_ms,
+            "partial_close_count": self.partial_close_count,
+            "stop_version": self.stop_version,
+            "event_details": event_details or {},
             "execution_policy_version": self.policy_version,
         }
         return RecordEnvelope(
-            record_id=stable_id("paper-event", self.trade_id, event_type),
+            record_id=stable_id("paper-event", self.trade_id, event_type) if event_type in {"paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"} else stable_id("paper-event", self.trade_id, event_type, str(occurred_at_ms)),
             record_type=event_type,
             schema_version=1,
             occurred_at=occurred_at,
@@ -233,6 +240,8 @@ class PaperTrade:
             "paper.trade.opened": TradeStatus.OPEN,
             "paper.trade.closed": TradeStatus.CLOSED,
             "paper.trade.unresolved": TradeStatus.UNRESOLVED,
+            "paper.trade.partially_closed": TradeStatus.OPEN,
+            "paper.trade.stop_amended": TradeStatus.OPEN,
         }.get(record.record_type)
         if expected is None or status != expected or record.config_digest is None:
             raise PaperRecoveryError("paper event type, status, or config digest is invalid")
@@ -287,6 +296,9 @@ class PaperTrade:
                 funding_source=payload.get("funding_source"),
                 funding_source_digest=payload.get("funding_source_digest"),
                 unresolved_reason=payload.get("unresolved_reason"),
+                funding_accounted_through_ms=integer("funding_accounted_through_ms", True),
+                partial_close_count=int(payload.get("partial_close_count", 0)),
+                stop_version=int(payload.get("stop_version", 0)),
             )
             required_strings = (
                 trade.trade_id, trade.decision_id, trade.scan_id, trade.context_id,
@@ -391,8 +403,8 @@ class PaperEngine:
     def events(self) -> tuple[RecordEnvelope, ...]:
         return tuple(self._events)
 
-    def _emit(self, trade: PaperTrade, event_type: str, occurred_at_ms: int) -> None:
-        record = trade.to_record_envelope(event_type, occurred_at_ms)
+    def _emit(self, trade: PaperTrade, event_type: str, occurred_at_ms: int, event_details: dict[str, object] | None = None) -> None:
+        record = trade.to_record_envelope(event_type, occurred_at_ms, event_details)
         if self._event_sink is not None:
             try:
                 self._event_sink(record)
