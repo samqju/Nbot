@@ -381,8 +381,18 @@ def _simulate(
                 )
                 if side_long:
                     stop_reference = max(stop_reference, proposed)
+                    stop_touched_after_amendment = window.bid_low <= stop_reference
                 else:
                     stop_reference = min(stop_reference, proposed)
+                    stop_touched_after_amendment = window.ask_high >= stop_reference
+                if stop_touched_after_amendment:
+                    # The OHLC cannot tell whether the favorable activation
+                    # preceded the adverse move. Resolve the ambiguity against
+                    # the candidate: the newly raised stop is considered hit.
+                    exit_reference = window.bid_low if side_long else window.ask_high
+                    exit_time = window.window_end_ms
+                    exit_reason = "PROTECTIVE_STOP_AFTER_AMENDMENT"
+                    break
                 continue
             if assessment.action == ExitAction.CLOSE_TIME:
                 exit_reference = close_reference
