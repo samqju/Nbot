@@ -985,6 +985,120 @@ class MarketStreamState:
     reason_code: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class QuoteWindowSummary:
+    """Compact one-minute quote tape; raw updates are discarded after aggregation."""
+
+    symbol: str
+    window_start_ms: int
+    window_end_ms: int
+    first_event_time_ms: int
+    last_event_time_ms: int
+    first_update_id: int
+    last_update_id: int
+    update_count: int
+    bid_open: Decimal
+    bid_high: Decimal
+    bid_low: Decimal
+    bid_close: Decimal
+    ask_open: Decimal
+    ask_high: Decimal
+    ask_low: Decimal
+    ask_close: Decimal
+    minimum_spread_bps: Decimal
+    maximum_spread_bps: Decimal
+    maximum_bid_quantity: Decimal
+    maximum_ask_quantity: Decimal
+    source_digest: str
+    complete: bool
+    reason_code: str | None
+
+
+class _QuoteWindowAccumulator:
+    WINDOW_MS = 60_000
+
+    def __init__(self, event: MarketStreamEvent) -> None:
+        self.symbol = event.symbol
+        self.window_start_ms = event.event_time_ms // self.WINDOW_MS * self.WINDOW_MS
+        self.window_end_ms = self.window_start_ms + self.WINDOW_MS
+        self.first_event_time_ms = event.event_time_ms
+        self.last_event_time_ms = event.event_time_ms
+        self.first_update_id = event.update_id
+        self.last_update_id = event.update_id
+        self.update_count = 0
+        self.bid_open = self.bid_high = self.bid_low = self.bid_close = event.bid_price
+        self.ask_open = self.ask_high = self.ask_low = self.ask_close = event.ask_price
+        self.minimum_spread_bps = self.maximum_spread_bps = self._spread_bps(event)
+        self.maximum_bid_quantity = event.bid_quantity
+        self.maximum_ask_quantity = event.ask_quantity
+        self._digest = hashlib.sha256()
+        self.add(event)
+
+    @staticmethod
+    def _spread_bps(event: MarketStreamEvent) -> Decimal:
+        midpoint = (event.bid_price + event.ask_price) / Decimal("2")
+        return (event.ask_price - event.bid_price) / midpoint * Decimal("10000")
+
+    def add(self, event: MarketStreamEvent) -> None:
+        if event.symbol != self.symbol:
+            raise MarketDataError("quote-window symbol mismatch")
+        if not self.window_start_ms <= event.event_time_ms < self.window_end_ms:
+            raise MarketDataError("quote event falls outside its active minute window")
+        if self.update_count and (
+            event.event_time_ms < self.last_event_time_ms
+            or event.update_id <= self.last_update_id
+        ):
+            raise MarketDataError("quote-window updates must be strictly ordered")
+        spread = self._spread_bps(event)
+        self.bid_high = max(self.bid_high, event.bid_price)
+        self.bid_low = min(self.bid_low, event.bid_price)
+        self.bid_close = event.bid_price
+        self.ask_high = max(self.ask_high, event.ask_price)
+        self.ask_low = min(self.ask_low, event.ask_price)
+        self.ask_close = event.ask_price
+        self.minimum_spread_bps = min(self.minimum_spread_bps, spread)
+        self.maximum_spread_bps = max(self.maximum_spread_bps, spread)
+        self.maximum_bid_quantity = max(self.maximum_bid_quantity, event.bid_quantity)
+        self.maximum_ask_quantity = max(self.maximum_ask_quantity, event.ask_quantity)
+        self.last_event_time_ms = event.event_time_ms
+        self.last_update_id = event.update_id
+        self.update_count += 1
+        material = "|".join((
+            event.symbol, str(event.update_id), str(event.event_time_ms),
+            str(event.transaction_time_ms), str(event.bid_price),
+            str(event.bid_quantity), str(event.ask_price), str(event.ask_quantity),
+        )).encode("utf-8")
+        self._digest.update(len(material).to_bytes(4, "big"))
+        self._digest.update(material)
+
+    def finish(self, complete: bool, reason_code: str | None) -> QuoteWindowSummary:
+        return QuoteWindowSummary(
+            symbol=self.symbol,
+            window_start_ms=self.window_start_ms,
+            window_end_ms=self.window_end_ms,
+            first_event_time_ms=self.first_event_time_ms,
+            last_event_time_ms=self.last_event_time_ms,
+            first_update_id=self.first_update_id,
+            last_update_id=self.last_update_id,
+            update_count=self.update_count,
+            bid_open=self.bid_open,
+            bid_high=self.bid_high,
+            bid_low=self.bid_low,
+            bid_close=self.bid_close,
+            ask_open=self.ask_open,
+            ask_high=self.ask_high,
+            ask_low=self.ask_low,
+            ask_close=self.ask_close,
+            minimum_spread_bps=self.minimum_spread_bps,
+            maximum_spread_bps=self.maximum_spread_bps,
+            maximum_bid_quantity=self.maximum_bid_quantity,
+            maximum_ask_quantity=self.maximum_ask_quantity,
+            source_digest=self._digest.hexdigest(),
+            complete=complete,
+            reason_code=reason_code,
+        )
+
+
 class MarketStreamBook:
     """Shortlist stream state; REST reconciliation is mandatory after reconnect."""
 
@@ -997,6 +1111,8 @@ class MarketStreamBook:
         self._freshness_limit_ms = freshness_limit_ms
         self._active_symbols: tuple[str, ...] = ()
         self._states: dict[str, MarketStreamState] = {}
+        self._quote_windows: dict[str, _QuoteWindowAccumulator] = {}
+        self._completed_quote_windows: list[QuoteWindowSummary] = []
         self._generation = 0
 
     @property
@@ -1025,6 +1141,11 @@ class MarketStreamBook:
         normalized = tuple(sorted(symbols))
         if normalized == self._active_symbols:
             return
+        for symbol, accumulator in tuple(self._quote_windows.items()):
+            self._completed_quote_windows.append(
+                accumulator.finish(False, "SHORTLIST_CHANGED")
+            )
+        self._quote_windows.clear()
         self._generation += 1
         self._active_symbols = normalized
         self._states = {
@@ -1036,6 +1157,11 @@ class MarketStreamBook:
         }
 
     def mark_disconnected(self) -> None:
+        for accumulator in self._quote_windows.values():
+            self._completed_quote_windows.append(
+                accumulator.finish(False, "CONNECTION_DISCONNECTED")
+            )
+        self._quote_windows.clear()
         self._generation += 1
         self._states = {
             symbol: MarketStreamState(
@@ -1158,6 +1284,22 @@ class MarketStreamBook:
                 event.event_time_ms, state.duplicate_count, self._generation,
                 state.snapshot_id, None,
             )
+            window_start = event.event_time_ms // _QuoteWindowAccumulator.WINDOW_MS * _QuoteWindowAccumulator.WINDOW_MS
+            accumulator = self._quote_windows.get(event.symbol)
+            if accumulator is not None and accumulator.window_start_ms != window_start:
+                complete = (
+                    state.status in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}
+                    and accumulator.last_event_time_ms >= accumulator.window_end_ms - self._freshness_limit_ms
+                )
+                self._completed_quote_windows.append(
+                    accumulator.finish(complete, None if complete else "WINDOW_ENDED_WITH_GAP")
+                )
+                accumulator = None
+            if accumulator is None:
+                accumulator = _QuoteWindowAccumulator(event)
+                self._quote_windows[event.symbol] = accumulator
+            else:
+                accumulator.add(event)
             self._states[event.symbol] = live
             return live
         failed = MarketStreamState(
@@ -1167,6 +1309,41 @@ class MarketStreamBook:
         )
         self._states[event.symbol] = failed
         return failed
+
+    def flush_quote_windows(
+        self,
+        now_ms: int,
+        finalize_symbols: tuple[str, ...] | list[str] = (),
+        reason_code: str | None = None,
+    ) -> tuple[QuoteWindowSummary, ...]:
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("quote-window flush time must be a non-negative integer")
+        if not isinstance(finalize_symbols, (tuple, list)) or any(
+            not isinstance(item, str) or item not in self._active_symbols
+            for item in finalize_symbols
+        ):
+            raise MarketDataError("quote-window finalization symbols must be active")
+        finalize = set(finalize_symbols)
+        for symbol, accumulator in tuple(self._quote_windows.items()):
+            if accumulator.window_end_ms > now_ms and symbol not in finalize:
+                continue
+            state = self._states.get(symbol)
+            complete = (
+                reason_code is None
+                and symbol not in finalize
+                and state is not None
+                and state.status in {MarketStreamStatus.LIVE, MarketStreamStatus.RECONCILED}
+                and accumulator.last_event_time_ms >= accumulator.window_end_ms - self._freshness_limit_ms
+                and now_ms >= accumulator.window_end_ms
+            )
+            reason = None if complete else (
+                reason_code or ("WINDOW_ENDED_WITH_GAP" if now_ms >= accumulator.window_end_ms else "WINDOW_FINALIZED_EARLY")
+            )
+            self._completed_quote_windows.append(accumulator.finish(complete, reason))
+            del self._quote_windows[symbol]
+        completed = tuple(self._completed_quote_windows)
+        self._completed_quote_windows.clear()
+        return completed
 
     def quote_for(self, symbol: str, now_ms: int) -> BookQuote | None:
         state = self._states.get(symbol)
