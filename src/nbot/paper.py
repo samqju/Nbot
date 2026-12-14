@@ -1024,7 +1024,12 @@ class PaperEngine:
                             )
                             if any(not value.is_finite() for value in decimals):
                                 raise ValueError("non-finite partial-close accounting")
-                            event_time_ms = int(record.occurred_at.timestamp() * 1000)
+                            occurred_delta = record.occurred_at - datetime(1970, 1, 1, tzinfo=timezone.utc)
+                            event_time_ms = (
+                                occurred_delta.days * 86_400_000
+                                + occurred_delta.seconds * 1000
+                                + occurred_delta.microseconds // 1000
+                            )
                         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
                             raise PaperRecoveryError("partial-close accounting is malformed") from exc
                         if (
