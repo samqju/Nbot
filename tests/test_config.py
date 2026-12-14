@@ -14,17 +14,13 @@ def test_defaults_match_frozen_research_baseline():
     assert config.paper.reset_threshold_fraction == Decimal("0.70")
     assert config.paper.taker_fee_fraction == Decimal("0.0005")
     assert config.paper.adverse_slippage_fraction == Decimal("0.0002")
-    assert config.paper.per_trade_risk_fraction == Decimal("0.0025")
+    assert config.paper.per_trade_risk_fraction == Decimal("0.001")
     assert config.paper.aggregate_open_risk_fraction == Decimal("0.01")
     assert config.paper.max_gross_leverage == Decimal("1.0")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
     assert config.paper.max_position_notional_usdt == Decimal("1000")
     assert config.paper.max_trade_risk_usdt == Decimal("10")
-    assert config.paper.per_trade_risk_fraction == Decimal("0.001")
-    assert config.paper.max_position_notional_usdt == Decimal("1000")
-    assert config.paper.max_trade_risk_usdt == Decimal("10")
-    assert config.paper.per_trade_risk_fraction == Decimal("0.001")
     assert config.market.max_active_stream_symbols == 20
     assert config.decision.max_shortlist_symbols == 20
 
@@ -125,7 +121,9 @@ def test_installer_example_config_uses_the_validated_75_percent_coverage_policy(
     assert config.scan.minimum_coverage_fraction == Decimal("0.75")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
-
+    assert config.paper.max_position_notional_usdt == Decimal("1000")
+    assert config.paper.max_trade_risk_usdt == Decimal("10")
+    assert config.paper.per_trade_risk_fraction == Decimal("0.001")
 
 
 def test_legacy_five_slot_digest_ignores_only_new_entry_controls():
@@ -136,7 +134,7 @@ def test_legacy_five_slot_digest_ignores_only_new_entry_controls():
     changed_risk = AppConfig.from_mapping({
         "paper": {
             "max_concurrent_positions": 20,
-            "per_trade_risk_fraction": "0.0005",
+            "starting_equity_usdt": "12000",
         },
     })
     assert twenty_slots.legacy_five_slot_paper_digest() == five_slots.legacy_five_slot_paper_digest()
