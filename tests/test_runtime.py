@@ -57,7 +57,7 @@ def test_preflight_validates_config_and_evidence_without_market_access(tmp_path:
     config_path = tmp_path / "config.toml"
     database_path = tmp_path / "state.sqlite3"
     config_path.write_text(
-        f'[storage]\\nsqlite_path = "{database_path}"\\n',
+        f'[storage]\nsqlite_path = "{database_path}"\n',
         encoding="utf-8",
     )
     ok, message = preflight(config_path)
