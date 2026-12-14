@@ -119,3 +119,22 @@ def test_installer_example_config_uses_the_validated_75_percent_coverage_policy(
     assert config.scan.minimum_coverage_fraction == Decimal("0.75")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
+
+
+
+def test_legacy_five_slot_digest_ignores_only_new_entry_controls():
+    twenty_slots = AppConfig()
+    five_slots = AppConfig.from_mapping({
+        "paper": {"max_concurrent_positions": 5},
+    })
+    changed_risk = AppConfig.from_mapping({
+        "paper": {
+            "max_concurrent_positions": 20,
+            "per_trade_risk_fraction": "0.002",
+        },
+    })
+    assert twenty_slots.legacy_five_slot_paper_digest() == five_slots.legacy_five_slot_paper_digest()
+    assert (
+        twenty_slots.legacy_five_slot_paper_digest()
+        != changed_risk.legacy_five_slot_paper_digest()
+    )
