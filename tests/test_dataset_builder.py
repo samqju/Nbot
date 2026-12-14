@@ -7,7 +7,7 @@ from nbot.domain import DecisionStatus
 from nbot.evidence import EvidenceStore
 from nbot.domain import RecordEnvelope
 
-from test_outcomes import NOW_MS, CONFIG_DIGEST, append_sources, decision, make_trade
+from test_outcomes import NOW_MS, CONFIG_DIGEST, append_sources, decision, make_trade, make_partial_closed_trade
 
 
 def builder(store):
@@ -119,3 +119,21 @@ def test_dataset_builder_can_replay_verified_archive_and_live_suffix(tmp_path):
         ).build(NOW_MS + 60000)
         assert second.manifest.dataset_id == archived_result.manifest.dataset_id
         assert second.manifest.source_population_digest == archived_result.manifest.source_population_digest
+
+
+
+def test_dataset_builder_includes_partial_close_pnl_in_mature_label(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "partial-dataset.sqlite3"))) as store:
+        opened, partial_record, closed = make_partial_closed_trade(store)
+        result = builder(store).build(NOW_MS + 120000)
+        assert len(result.rows) == 1, result.outcomes[0].reason_codes
+        row = result.rows[0]
+        expected_pnl = (
+            Decimal(partial_record.payload["event_details"]["realized_net_pnl"])
+            + closed.net_pnl
+        )
+        assert row.net_pnl_usdt == expected_pnl
+        assert row.entry_gross_notional == opened.gross_notional
+        assert row.planned_stop_risk == opened.planned_stop_risk
+        assert result.manifest.actual_trade_count == 1
+        assert result.manifest.mature_trade_count == 1

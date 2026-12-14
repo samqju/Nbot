@@ -11,7 +11,7 @@ from nbot.evidence import EvidenceStore
 from nbot.market import BookQuote, MarketSymbol
 from nbot.outcomes import OutcomeProjectionError, OutcomeProjector
 from nbot.paper import (
-    ExitReason, FundingEvidence, PaperEngine, PaperExecutionPolicy,
+    ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy,
 )
 
 
@@ -184,6 +184,116 @@ def make_trade(store, status="closed", include_funding=True, selected=True, muta
     return closed
 
 
+
+
+def make_partial_closed_trade(store, amend_stop=True):
+    item = decision()
+    append_sources(store, item, include_funding=False)
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "test-policy-v1"
+    )
+    engine = PaperEngine(PaperConfig(), policy, CONFIG_DIGEST, event_sink=store.append)
+    opened = engine.open_trade(item, symbol(), quote(), Decimal("95"), NOW_MS)
+    units = int(opened.quantity / Decimal("0.001"))
+    close_quantity = Decimal(units // 2) * Decimal("0.001")
+    funding_event = FundingEvent(
+        "BTCUSDT", NOW_MS + 30000, Decimal("0.001"), Decimal("100")
+    )
+    partial_time = NOW_MS + 60000
+    store.append(RecordEnvelope(
+        "partial-funding-record", "market.funding_history", 1,
+        datetime.fromtimestamp(partial_time / 1000, timezone.utc),
+        {
+            "symbol": "BTCUSDT", "coverage_start_ms": NOW_MS - 1000,
+            "coverage_end_ms": partial_time, "source": "public-funding-history",
+            "source_digest": FUNDING_DIGEST,
+            "events": [{
+                "funding_time_ms": funding_event.funding_time_ms,
+                "funding_rate": str(funding_event.funding_rate),
+                "mark_price": str(funding_event.mark_price),
+            }],
+        }, CONFIG_DIGEST,
+    ))
+    partial_quote = quote(
+        bid="102", ask="102.1", time_ms=partial_time - 500,
+    )
+    store.append(RecordEnvelope(
+        "partial-exit-snapshot", "market.snapshot", 1,
+        datetime.fromtimestamp(partial_quote.time_ms / 1000, timezone.utc),
+        {
+            "snapshot_id": "partial-exit-snapshot", "exchange_time_ms": partial_quote.time_ms,
+            "observations": [{
+                "symbol": "BTCUSDT",
+                "quote": {
+                    "bid_price": str(partial_quote.bid_price),
+                    "bid_quantity": str(partial_quote.bid_quantity),
+                    "ask_price": str(partial_quote.ask_price),
+                    "ask_quantity": str(partial_quote.ask_quantity),
+                    "time_ms": partial_quote.time_ms,
+                },
+            }],
+        }, CONFIG_DIGEST,
+    ))
+    partial_funding = FundingEvidence(
+        "BTCUSDT", NOW_MS - 1000, partial_time, (funding_event,),
+        "public-funding-history", FUNDING_DIGEST,
+    )
+    remaining = engine.partially_close_trade(
+        opened.trade_id, close_quantity, partial_quote, partial_time, partial_funding,
+    )
+    partial_record = next(
+        record for record in reversed(tuple(store.iter_records()))
+        if record.record_type == "paper.trade.partially_closed"
+    )
+    if amend_stop:
+        remaining = engine.amend_protective_stop(
+            opened.trade_id, Decimal("97"),
+            quote(bid="103", ask="103.1", time_ms=NOW_MS + 90000),
+            NOW_MS + 90500,
+        )
+    final_time = NOW_MS + 120000
+    final_quote = quote(bid="103", ask="103.1", time_ms=final_time - 500)
+    store.append(RecordEnvelope(
+        "final-exit-snapshot", "market.snapshot", 1,
+        datetime.fromtimestamp(final_quote.time_ms / 1000, timezone.utc),
+        {
+            "snapshot_id": "final-exit-snapshot", "exchange_time_ms": final_quote.time_ms,
+            "observations": [{
+                "symbol": "BTCUSDT",
+                "quote": {
+                    "bid_price": str(final_quote.bid_price),
+                    "bid_quantity": str(final_quote.bid_quantity),
+                    "ask_price": str(final_quote.ask_price),
+                    "ask_quantity": str(final_quote.ask_quantity),
+                    "time_ms": final_quote.time_ms,
+                },
+            }],
+        }, CONFIG_DIGEST,
+    ))
+    final_digest = "g" * 64
+    store.append(RecordEnvelope(
+        "final-funding-record", "market.funding_history", 1,
+        datetime.fromtimestamp(final_time / 1000, timezone.utc),
+        {
+            "symbol": "BTCUSDT", "coverage_start_ms": NOW_MS - 1000,
+            "coverage_end_ms": final_time, "source": "public-funding-history",
+            "source_digest": final_digest,
+            "events": [{
+                "funding_time_ms": funding_event.funding_time_ms,
+                "funding_rate": str(funding_event.funding_rate),
+                "mark_price": str(funding_event.mark_price),
+            }],
+        }, CONFIG_DIGEST,
+    ))
+    final_funding = FundingEvidence(
+        "BTCUSDT", NOW_MS - 1000, final_time, (funding_event,),
+        "public-funding-history", final_digest,
+    )
+    closed = engine.close_trade(
+        opened.trade_id, final_quote, final_time, final_funding, ExitReason.TIME,
+    )
+    return opened, partial_record, closed
+
 def projector(store):
     return OutcomeProjector(store)
 
@@ -339,3 +449,17 @@ def test_conflicting_paper_lifecycle_is_excluded(tmp_path):
         outcome = projector(store).project(NOW_MS + 60000)[0]
         assert outcome.status.value == "EXCLUDED"
         assert "PAPER_LIFECYCLE_CONFLICT" in outcome.reason_codes
+
+
+def test_partial_close_and_stop_amendment_project_full_trade_pnl_and_initial_risk(tmp_path):
+    with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "partial-outcome.sqlite3"))) as store:
+        opened, partial_record, closed = make_partial_closed_trade(store)
+        outcome = projector(store).project(NOW_MS + 120000)[0]
+        partial_pnl = Decimal(partial_record.payload["event_details"]["realized_net_pnl"])
+        assert outcome.status.value == "MATURE", outcome.reason_codes
+        assert outcome.net_pnl_usdt == partial_pnl + closed.net_pnl
+        assert outcome.entry_gross_notional == opened.gross_notional
+        assert outcome.planned_stop_risk == opened.planned_stop_risk
+        assert outcome.net_return_fraction == outcome.net_pnl_usdt / opened.gross_notional
+        assert outcome.net_r_multiple == outcome.net_pnl_usdt / opened.planned_stop_risk
+        assert partial_record.record_id in outcome.source_record_ids
