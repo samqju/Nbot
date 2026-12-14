@@ -538,7 +538,10 @@ class PaperEngine:
         if self._equity <= 0:
             raise PaperTradeRejected("NON_POSITIVE_VIRTUAL_EQUITY")
 
-        per_trade_budget = self._equity * self._config.per_trade_risk_fraction
+        per_trade_budget = min(
+            self._equity * self._config.per_trade_risk_fraction,
+            self._config.max_trade_risk_usdt,
+        )
         aggregate_remaining = (
             self._equity * self._config.aggregate_open_risk_fraction - self._active_risk()
         )
@@ -553,14 +556,22 @@ class PaperEngine:
 
         quantity_by_risk = risk_budget / risk_per_unit
         quantity_by_gross = gross_remaining / entry_price
-        raw_quantity = min(quantity_by_risk, quantity_by_gross, available_quote_quantity)
+        quantity_by_position_cap = self._config.max_position_notional_usdt / entry_price
+        raw_quantity = min(
+            quantity_by_risk, quantity_by_gross,
+            quantity_by_position_cap, available_quote_quantity,
+        )
         quantity = _round_quantity(raw_quantity, step)
         if quantity < minimum_quantity:
             raise PaperTradeRejected("BELOW_MARKET_MINIMUM_QUANTITY")
 
         gross_notional = entry_price * quantity
         planned_stop_risk = risk_per_unit * quantity
-        if planned_stop_risk > risk_budget or gross_notional > gross_remaining:
+        if (
+            planned_stop_risk > risk_budget
+            or gross_notional > gross_remaining
+            or gross_notional > self._config.max_position_notional_usdt
+        ):
             raise PaperTradeRejected("ROUNDED_SIZE_EXCEEDS_RISK_OR_EXPOSURE")
         entry_fee = gross_notional * fee_rate
         trade_id = stable_id(
