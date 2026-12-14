@@ -501,13 +501,15 @@ class BinancePublicMarketAdapter:
                         raise MarketDataError(f"{item.symbol}.24h high/low range is inconsistent")
                     if ticker.quote_volume < 0:
                         raise MarketDataError(f"{item.symbol}.quoteVolume cannot be negative")
+                    # 24h ticker closeTime is the rolling-window close/last-trade
+                    # timestamp, not a per-symbol feed heartbeat. Quiet symbols
+                    # can legitimately have an old value here while the REST
+                    # response itself is current. Keep future-time validation,
+                    # but use the timestamped bookTicker quote for execution
+                    # freshness.
                     age_ms = exchange_time_ms - ticker.close_time_ms
                     if age_ms < -1000:
                         raise MarketDataError(f"{item.symbol}.closeTime is ahead of exchange time")
-                    if age_ms > self._config.freshness_limit_seconds * 1000:
-                        stale_count += 1
-                        status = DataStatus.STALE
-                        reasons.append("TICKER_STALE")
                 except MarketDataError as exc:
                     invalid_count += 1
                     status = DataStatus.INVALID

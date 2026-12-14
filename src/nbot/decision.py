@@ -10,7 +10,7 @@ from .context import ContextQuality, MarketContext, Regime
 from .dataset import _digest
 from .domain import DataStatus, DecisionStatus, Side
 from .identity import stable_id
-from .market import CoverageStatus, MarketSnapshot
+from .market import MarketSnapshot
 from .structure import StructureEvidence
 
 
@@ -148,9 +148,8 @@ def _build_baseline_decision_cycle(
     decisions: list[Decision] = []
     candidates: list[tuple[str, Side, Decimal, Decimal, Decimal]] = []
     observations = {item.symbol: item for item in snapshot.observations}
-    coverage_complete = (
-        snapshot.coverage.status == CoverageStatus.COMPLETE
-        and snapshot.coverage.expected_count == len(snapshot.eligible_symbols)
+    coverage_shape_valid = (
+        snapshot.coverage.expected_count == len(snapshot.eligible_symbols)
         and len(observations) == len(snapshot.eligible_symbols)
     )
     context_complete = (
@@ -163,7 +162,7 @@ def _build_baseline_decision_cycle(
         price_change = observation.ticker.price_change_percent if observation and observation.ticker else None
         quote_volume = observation.ticker.quote_volume if observation and observation.ticker else None
         base_reason = None
-        if not coverage_complete:
+        if not coverage_shape_valid:
             base_reason = "MARKET_COVERAGE_INCOMPLETE"
         elif not context_complete:
             base_reason = "CONTEXT_UNAVAILABLE_OR_MISMATCHED"
@@ -233,9 +232,8 @@ def _build_structure_decision_cycle(
     decisions: list[Decision] = []
     candidates: list[tuple[str, Side, Decimal, Decimal | None, Decimal | None, tuple[str, ...], str, tuple[str, ...]]] = []
     observations = {item.symbol: item for item in snapshot.observations}
-    coverage_complete = (
-        snapshot.coverage.status == CoverageStatus.COMPLETE
-        and snapshot.coverage.expected_count == len(snapshot.eligible_symbols)
+    coverage_shape_valid = (
+        snapshot.coverage.expected_count == len(snapshot.eligible_symbols)
         and len(observations) == len(snapshot.eligible_symbols)
     )
     context_complete = (
@@ -253,7 +251,7 @@ def _build_structure_decision_cycle(
         quote_volume = observation.ticker.quote_volume if observation and observation.ticker else None
         evidence = structure_evidence.get(symbol)
         base_reason = None
-        if not coverage_complete:
+        if not coverage_shape_valid:
             base_reason = "MARKET_COVERAGE_INCOMPLETE"
         elif not context_complete:
             base_reason = "CONTEXT_UNAVAILABLE_OR_MISMATCHED"

@@ -5,8 +5,9 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 
+from .domain import DataStatus
 from .identity import stable_id
-from .market import CoverageStatus, MarketSnapshot
+from .market import MarketSnapshot
 
 
 class Regime(StrEnum):
@@ -72,32 +73,47 @@ def _directional_regime(value: Decimal, threshold: Decimal) -> Regime:
 def classify_market_context(
     snapshot: MarketSnapshot,
     policy: ContextPolicy = ContextPolicy(),
+    minimum_coverage_fraction: Decimal = Decimal("0.75"),
 ) -> MarketContext:
-    """Classify BTC and the broad eligible market from one complete immutable snapshot."""
+    """Classify BTC and broad-market context from fresh, symbol-valid observations.
+
+    Coverage is measured against the full eligible universe. A partial snapshot
+    is usable only when it meets the configured minimum and BTC itself is fresh.
+    Individual stale/missing symbols remain excluded from breadth and decisions.
+    """
+    if not isinstance(minimum_coverage_fraction, Decimal):
+        raise ValueError("minimum_coverage_fraction must be Decimal")
+    if not minimum_coverage_fraction.is_finite() or not Decimal("0") < minimum_coverage_fraction <= Decimal("1"):
+        raise ValueError("minimum_coverage_fraction must be in (0, 1]")
+
+    observations = {item.symbol: item for item in snapshot.observations}
+    expected = snapshot.coverage.expected_count
+    valid = snapshot.coverage.valid_count
+    coverage_fraction = Decimal(valid) / Decimal(expected) if expected > 0 else Decimal("0")
     reasons: list[str] = []
-    if snapshot.coverage.status != CoverageStatus.COMPLETE:
-        reasons.append("MARKET_COVERAGE_INCOMPLETE")
-        quality = ContextQuality.UNSCORABLE
+
+    btc = observations.get("BTCUSDT")
+    if btc is None or btc.status != DataStatus.COMPLETE or btc.ticker is None or btc.quote is None:
+        reasons.append("BTC_CONTEXT_UNAVAILABLE")
         btc_regime = Regime.NEUTRAL
-        broad_regime = Regime.NEUTRAL
         btc_change = None
+    else:
+        btc_change = btc.ticker.price_change_percent
+        btc_regime = _directional_regime(btc_change, policy.btc_direction_threshold_pct)
+
+    if expected <= 0 or coverage_fraction < minimum_coverage_fraction:
+        reasons.append("MARKET_COVERAGE_BELOW_MINIMUM")
+        broad_regime = Regime.NEUTRAL
         positive = negative = flat = 0
         breadth = None
     else:
-        observations = {item.symbol: item for item in snapshot.observations}
-        btc = observations.get("BTCUSDT")
-        if btc is None or btc.ticker is None:
-            reasons.append("BTC_CONTEXT_UNAVAILABLE")
-            btc_regime = Regime.NEUTRAL
-            btc_change = None
-        else:
-            btc_change = btc.ticker.price_change_percent
-            btc_regime = _directional_regime(btc_change, policy.btc_direction_threshold_pct)
-
         market_changes = [
             item.ticker.price_change_percent
             for item in snapshot.observations
-            if item.symbol != "BTCUSDT" and item.ticker is not None
+            if item.symbol != "BTCUSDT"
+            and item.status == DataStatus.COMPLETE
+            and item.ticker is not None
+            and item.quote is not None
         ]
         positive = sum(value > 0 for value in market_changes)
         negative = sum(value < 0 for value in market_changes)
@@ -117,7 +133,11 @@ def classify_market_context(
             else:
                 broad_regime = Regime.SIDEWAYS
 
-        quality = ContextQuality.COMPLETE if not reasons else ContextQuality.PARTIAL
+    quality = ContextQuality.UNSCORABLE if "MARKET_COVERAGE_BELOW_MINIMUM" in reasons else (
+        ContextQuality.PARTIAL if reasons else ContextQuality.COMPLETE
+    )
+    if "BTC_CONTEXT_UNAVAILABLE" in reasons:
+        quality = ContextQuality.UNSCORABLE
 
     context_id = stable_id(
         "market-context",
@@ -125,6 +145,7 @@ def classify_market_context(
         policy.version,
         str(policy.btc_direction_threshold_pct),
         str(policy.broad_market_breadth_threshold),
+        str(minimum_coverage_fraction),
     )
     return MarketContext(
         context_id=context_id,

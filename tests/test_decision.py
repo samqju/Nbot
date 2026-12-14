@@ -117,13 +117,13 @@ def test_low_quote_volume_rejects_both_sides():
     assert all(item.reason_codes == ("BELOW_MINIMUM_QUOTE_VOLUME",) for item in eth)
 
 
-def test_partial_coverage_makes_every_direction_unscorable():
+def test_partial_coverage_above_threshold_does_not_block_fresh_symbols():
     snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "-2"})
     partial = replace(snapshot, coverage=replace(snapshot.coverage, status=CoverageStatus.PARTIAL))
     result = build_decision_cycle(partial, make_context(partial), DecisionConfig())
-    assert result.shortlist == ()
-    assert result.unscorable_count == 4
-    assert all(item.reason_codes == ("MARKET_COVERAGE_INCOMPLETE",) for item in result.decisions)
+    assert len(result.shortlist) == 2
+    assert result.unscorable_count == 0
+    assert any(item.status == DecisionStatus.SELECTED for item in result.decisions)
 
 
 def test_context_from_another_snapshot_is_rejected():
@@ -172,3 +172,29 @@ def test_context_quality_must_be_complete():
     result = build_decision_cycle(snapshot, incomplete, DecisionConfig())
     assert result.shortlist == ()
     assert result.unscorable_count == 4
+
+
+def test_stale_symbol_stays_unscorable_when_75_percent_market_coverage_passes():
+    snapshot = make_snapshot({
+        "BTCUSDT": "2", "ETHUSDT": "-2", "XRPUSDT": "1.5", "SOLUSDT": "-1.0",
+    })
+    observations = tuple(
+        replace(item, status=DataStatus.STALE, reason_code="BOOK_QUOTE_STALE")
+        if item.symbol == "SOLUSDT" else item
+        for item in snapshot.observations
+    )
+    partial = replace(
+        snapshot,
+        observations=observations,
+        coverage=replace(
+            snapshot.coverage, status=CoverageStatus.PARTIAL, valid_count=3
+        ),
+    )
+    result = build_decision_cycle(partial, make_context(partial), DecisionConfig())
+    stale = [item for item in result.decisions if item.symbol == "SOLUSDT"]
+    fresh = [item for item in result.decisions if item.symbol != "SOLUSDT"]
+    assert len(stale) == 2
+    assert all(item.status == DecisionStatus.UNSCORABLE for item in stale)
+    assert all(item.reason_codes == ("MARKET_DATA_STALE",) for item in stale)
+    assert len(fresh) == 6
+    assert all(item.status != DecisionStatus.UNSCORABLE for item in fresh)
