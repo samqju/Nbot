@@ -117,6 +117,11 @@ mv "$STAGE" "$ROOT"
 "$PYTHON_BIN" -m venv --upgrade "$ROOT/.venv"
 "$ROOT/.venv/bin/python" -m pip install "$ROOT[test]"
 
+# The service runs as nbot, while promotion and pip installation run as root.
+# Give the service group read/traverse access without granting it write access.
+chown -R root:nbot "$ROOT"
+chmod 0750 "$ROOT"
+
 for unit in "${UNITS[@]}"; do
   install -o root -g root -m 0644 "$ROOT/deploy/$unit" "/etc/systemd/system/$unit"
 done
@@ -126,8 +131,8 @@ systemctl daemon-reload
 systemctl disable nbot.service >/dev/null 2>&1 || true
 systemctl disable nbot-healthcheck.timer >/dev/null 2>&1 || true
 
-echo "Verifying promoted installation and existing database..."
-"$ROOT/.venv/bin/python" -m nbot --config "$CONFIG" --preflight
+echo "Verifying promoted installation and existing database as the service account..."
+runuser -u nbot -- "$ROOT/.venv/bin/python" -m nbot --config "$CONFIG" --preflight
 systemctl is-active --quiet nbot.service && fail "Service unexpectedly started."
 SWAPPED=0
 trap - ERR
