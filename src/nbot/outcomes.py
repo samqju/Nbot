@@ -203,8 +203,17 @@ class OutcomeProjector:
                     if quote_reason:
                         lifecycle_error = quote_reason
                         break
+                    try:
+                        quote_bid = Decimal(str(details["quote_bid"]))
+                        quote_ask = Decimal(str(details["quote_ask"]))
+                    except (KeyError, TypeError, ValueError, ArithmeticError):
+                        lifecycle_error = "STOP_AMENDMENT_QUOTE_FIELDS_INVALID"
+                        break
                     if not isinstance(details, Mapping) or (
                         lifecycle_record.schema_version != 2
+                        or not quote_bid.is_finite() or not quote_ask.is_finite()
+                        or quote_bid <= 0 or quote_ask <= quote_bid
+                        or int(details.get("quote_time_ms", 0)) <= current.entry_quote_time_ms
                         or updated.status.value != "OPEN"
                         or updated.quantity != current.quantity
                         or updated.entry_fee != current.entry_fee
@@ -216,8 +225,8 @@ class OutcomeProjector:
                         or details.get("previous_stop_price") != str(current.stop_price)
                         or details.get("new_stop_price") != str(updated.stop_price)
                         or details.get("stop_version") != updated.stop_version
-                        or updated.side.value == "LONG" and updated.stop_price >= Decimal(str(details.get("quote_bid")))
-                        or updated.side.value == "SHORT" and updated.stop_price <= Decimal(str(details.get("quote_ask")))
+                        or (updated.side.value == "LONG" and updated.stop_price >= quote_bid)
+                        or (updated.side.value == "SHORT" and updated.stop_price <= quote_ask)
                         or (
                             updated.side.value == "LONG"
                             and updated.stop_price <= current.stop_price
