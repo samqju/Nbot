@@ -137,7 +137,8 @@ class DatasetBuilder:
         paper_groups: dict[str, list] = defaultdict(list)
         for record in records:
             if record.record_type in {
-                "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
+                "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved",
+                "paper.trade.partially_closed", "paper.trade.stop_amended",
             }:
                 trade_id = record.payload.get("trade_id")
                 if not isinstance(trade_id, str) or not trade_id:
