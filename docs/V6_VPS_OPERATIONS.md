@@ -49,7 +49,7 @@ sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml -
 systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 ```
 
-When no opportunities are shortlisted and no positions are open, the service still waits for the configured scan interval before starting another scan. The wait checks shutdown signals frequently. The WebSocket receiver also waits on incoming data and shutdown concurrently, so an idle connection cannot hold graceful shutdown open. The heartbeat advances after each successful scan/supervision window and reports simulated equity, open positions, reset count, and safe-hold status. The health file is not a substitute for external monitoring.
+When no opportunities are shortlisted and no positions are open, the service still waits for the configured scan interval before starting another scan. The wait checks shutdown signals frequently. The WebSocket receiver also waits on incoming data and shutdown concurrently, so an idle connection cannot hold graceful shutdown open. The heartbeat is refreshed independently every `operations.health_interval_seconds` (30 seconds by default), including while a scan or WebSocket supervision window is running. It reports the current runtime stage and the last completed cycle's simulated equity, open positions, reset count, and safe-hold status. A stage lasting more than 15 minutes is treated as stalled even if the process heartbeat continues. The health file is not a substitute for external monitoring.
 
 ## Backups
 
@@ -62,7 +62,19 @@ sudo systemctl stop nbot
 sudo systemctl disable nbot
 ```
 
-Before updates, stop the service and create a verified backup. Deploy only a reviewed commit, reinstall package, run one-shot preflight, then start the service. Do not update a running process in place. Record the deployed Git commit.
+For a safe in-place update of the existing system installation, first create and verify a database backup, then stop Nbot. The following commands update application files from the reviewed V6 branch, preserve `/etc/nbot/config.toml` and `/var/lib/nbot/`, reinstall the Python package, run the one-shot preflight and database integrity check, and start the service again:
+
+```bash
+sudo /opt/nbot/deploy/backup.sh
+sudo ls -lh /var/backups/nbot/
+sudo systemctl stop nbot
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
+sudo systemctl status nbot --no-pager
+sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --check --health-file /var/lib/nbot/health.json
+sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
+```
+
+Do not run the installer while the service is active. Do not delete `/var/lib/nbot/`, `/etc/nbot/`, or `/var/backups/nbot/`. Record the deployed Git commit. If preflight fails, leave the service stopped and restore only after investigating; do not reinstall from scratch.
 
 ## VPS acceptance / soak checklist
 
