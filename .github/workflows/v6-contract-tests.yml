@@ -5,6 +5,7 @@ on:
     branches:
       - work/v6-clean-architecture
       - fix/vps-upgrade-venv-relocation
+      - fix/market-coverage-75pct
   workflow_dispatch:
 
 permissions:
