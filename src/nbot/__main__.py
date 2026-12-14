@@ -5,6 +5,7 @@ import argparse
 import logging
 import sys
 
+from .evidence import archive_evidence_database, restore_evidence_archive, verify_evidence_archive
 from .runtime import check_health, checkpoint_database, load_config, network_preflight, preflight, restore_database, run_service, verify_database
 
 
@@ -16,6 +17,10 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="check the latest service heartbeat")
     parser.add_argument("--verify-db", action="store_true", help="verify the configured SQLite database")
     parser.add_argument("--checkpoint-db", action="store_true", help="verify evidence then safely checkpoint the SQLite WAL without deleting records")
+    parser.add_argument("--archive-evidence", help="append new evidence records to a verifiable archive directory")
+    parser.add_argument("--verify-archive", help="verify all evidence archive segments in a directory")
+    parser.add_argument("--restore-archive", help="restore a verified evidence archive to a new SQLite database")
+    parser.add_argument("--restore-archive-to", help="new database path for --restore-archive; existing files are never overwritten")
     parser.add_argument("--preflight", action="store_true", help="validate config and evidence integrity without network access")
     parser.add_argument("--network-preflight", action="store_true", help="verify public Binance futures REST access without placing orders")
     parser.add_argument("--restore-db", help="verified backup SQLite file to restore to a new destination")
@@ -32,6 +37,27 @@ def main() -> int:
         return 0 if ok else 1
     if args.network_preflight:
         ok, message = network_preflight(args.config)
+        print(message)
+        return 0 if ok else 1
+    if args.verify_archive:
+        ok, message = verify_evidence_archive(args.verify_archive)
+        print(message)
+        return 0 if ok else 1
+    if args.restore_archive:
+        if not args.restore_archive_to:
+            parser.error("--restore-archive-to is required with --restore-archive")
+        ok, message = restore_evidence_archive(args.restore_archive, args.restore_archive_to)
+        print(message)
+        return 0 if ok else 1
+    if args.restore_archive_to:
+        parser.error("--restore-archive-to requires --restore-archive")
+    if args.archive_evidence:
+        try:
+            config = load_config(args.config)
+        except Exception as exc:
+            print(f"configuration error: {exc}", file=sys.stderr)
+            return 2
+        ok, message = archive_evidence_database(config.storage.sqlite_path, args.archive_evidence)
         print(message)
         return 0 if ok else 1
     if args.restore_db:
