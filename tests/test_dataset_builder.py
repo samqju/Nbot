@@ -126,7 +126,7 @@ def test_dataset_builder_includes_partial_close_pnl_in_mature_label(tmp_path):
     with EvidenceStore(StorageConfig(sqlite_path=str(tmp_path / "partial-dataset.sqlite3"))) as store:
         opened, partial_record, closed = make_partial_closed_trade(store)
         result = builder(store).build(NOW_MS + 120000)
-        assert len(result.rows) == 1
+        assert len(result.rows) == 1, result.outcomes[0].reason_codes
         row = result.rows[0]
         expected_pnl = (
             Decimal(partial_record.payload["event_details"]["realized_net_pnl"])
