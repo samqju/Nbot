@@ -242,10 +242,24 @@ class OutcomeProjector:
                     ("INVALID_PAPER_TERMINAL_EVENT",), terminal_record.payload,
                 ))
                 continue
-            if not self._same_trade(opened, terminal):
+            if (
+                not self._same_trade(opened, terminal)
+                or terminal.quantity != current.quantity
+                or terminal.stop_price != current.stop_price
+                or terminal.entry_fee != current.entry_fee
+                or terminal.gross_notional != current.gross_notional
+                or terminal.planned_stop_risk != current.planned_stop_risk
+                or terminal.partial_close_count != current.partial_close_count
+                or terminal.stop_version != current.stop_version
+                or terminal.initial_stop_price != current.initial_stop_price
+                or (
+                    terminal.status.value == "UNRESOLVED"
+                    and terminal.funding_accounted_through_ms != current.funding_accounted_through_ms
+                )
+            ):
                 outcomes.append(self._excluded(
                     trade_id, opened.decision_id, source_records, (), build_as_of_ms,
-                    ("PAPER_LIFECYCLE_IDENTITY_MISMATCH",), terminal_record.payload,
+                    ("PAPER_LIFECYCLE_STATE_MISMATCH",), terminal_record.payload,
                 ))
                 continue
             if terminal.status.value == "CLOSED":
@@ -284,7 +298,7 @@ class OutcomeProjector:
                 continue
             assert funding is not None
             source_records.append(funding)
-            accounting_reason = self._verify_closed_accounting(terminal, funding)
+            accounting_reason = self._verify_closed_accounting(terminal, funding, funding_start_ms)
             if accounting_reason:
                 outcomes.append(self._excluded(
                     trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
@@ -295,16 +309,17 @@ class OutcomeProjector:
             source_ids = tuple(sorted({item.record_id for item in source_records}))
             source_digest = _digest([_record_content(by_id[item]) for item in source_ids])
             assert terminal.exit_time_ms is not None
-            gross_notional = terminal.gross_notional
-            planned_risk = terminal.planned_stop_risk
+            gross_notional = opened.gross_notional
+            planned_risk = opened.planned_stop_risk
             if gross_notional <= 0 or planned_risk <= 0:
                 outcomes.append(self._excluded(
                     trade_id, terminal.decision_id, source_records, (), build_as_of_ms,
                     ("INVALID_LABEL_DENOMINATOR",), terminal_record.payload,
                 ))
                 continue
-            net_pnl = terminal.net_pnl
-            assert net_pnl is not None
+            net_pnl = partial_realized + (terminal.net_pnl or Decimal("0"))
+            if terminal.net_pnl is None:
+                raise OutcomeProjectionError("closed paper trade has no final net P&L")
             observed_at = max(_record_time_ms(item) for item in source_records)
             outcomes.append(OutcomeRecord(
                 outcome_id=OutcomeRecord.identity(
@@ -783,28 +798,31 @@ class OutcomeProjector:
         return linked, reasons
 
     @staticmethod
-    def _same_trade(opened: PaperTrade, terminal: PaperTrade) -> bool:
+    def _same_trade(opened: PaperTrade, updated: PaperTrade) -> bool:
+        # These fields define the immutable entry identity. Quantity, current
+        # stop, remaining fees/notional/risk are intentionally mutable.
         return all((
-            opened.trade_id == terminal.trade_id,
-            opened.decision_id == terminal.decision_id,
-            opened.scan_id == terminal.scan_id,
-            opened.context_id == terminal.context_id,
-            opened.symbol == terminal.symbol,
-            opened.side == terminal.side,
-            opened.quantity == terminal.quantity,
-            opened.entry_bid == terminal.entry_bid,
-            opened.entry_ask == terminal.entry_ask,
-            opened.entry_bid_quantity == terminal.entry_bid_quantity,
-            opened.entry_ask_quantity == terminal.entry_ask_quantity,
-            opened.entry_price == terminal.entry_price,
-            opened.stop_price == terminal.stop_price,
-            opened.entry_fee == terminal.entry_fee,
-            opened.gross_notional == terminal.gross_notional,
-            opened.planned_stop_risk == terminal.planned_stop_risk,
-            opened.entry_time_ms == terminal.entry_time_ms,
-            opened.entry_quote_time_ms == terminal.entry_quote_time_ms,
-            opened.execution_policy_digest == terminal.execution_policy_digest,
-            opened.config_digest == terminal.config_digest,
+            opened.trade_id == updated.trade_id,
+            opened.decision_id == updated.decision_id,
+            opened.scan_id == updated.scan_id,
+            opened.context_id == updated.context_id,
+            opened.symbol == updated.symbol,
+            opened.side == updated.side,
+            opened.entry_bid == updated.entry_bid,
+            opened.entry_ask == updated.entry_ask,
+            opened.entry_bid_quantity == updated.entry_bid_quantity,
+            opened.entry_ask_quantity == updated.entry_ask_quantity,
+            opened.entry_price == updated.entry_price,
+            opened.initial_stop_price == updated.initial_stop_price,
+            opened.price_tick_size == updated.price_tick_size,
+            opened.market_quantity_step_size == updated.market_quantity_step_size,
+            opened.market_minimum_quantity == updated.market_minimum_quantity,
+            opened.taker_fee_fraction == updated.taker_fee_fraction,
+            opened.adverse_slippage_fraction == updated.adverse_slippage_fraction,
+            opened.entry_time_ms == updated.entry_time_ms,
+            opened.entry_quote_time_ms == updated.entry_quote_time_ms,
+            opened.execution_policy_digest == updated.execution_policy_digest,
+            opened.config_digest == updated.config_digest,
         ))
 
     def _funding_source(self, trade: PaperTrade, records):
