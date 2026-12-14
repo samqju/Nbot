@@ -172,6 +172,56 @@ def disk_usage_percent(path: str | Path) -> float:
     return (usage.used / usage.total) * 100.0
 
 
+def checkpoint_database(path: str | Path) -> tuple[bool, str]:
+    """Safely truncate SQLite's reclaimable WAL after verifying the immutable ledger.
+
+    This never deletes evidence rows or compacts/re-writes the evidence database.
+    A busy checkpoint is reported as deferred so active readers/writers are not
+    interrupted; operators can retry during a quieter period.
+    """
+    database = Path(path).expanduser()
+    if not database.is_file():
+        return False, f"database does not exist: {database}"
+    store = None
+    try:
+        connection = sqlite3.connect(
+            f"file:{database}?mode=rw", uri=True, timeout=5
+        )
+        try:
+            schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            connection.close()
+        if schema_version < 1:
+            return False, "database has no initialized Nbot schema"
+        store = EvidenceStore(StorageConfig(
+            sqlite_path=str(database),
+            schema_version=schema_version,
+        ))
+        report = store.verify_integrity()
+        if store.safe_hold or not report.ok:
+            return False, "storage maintenance refused: " + (
+                report.error or "evidence store is on safe hold"
+            )
+        result = store._connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        busy, log_frames, checkpointed_frames = (int(result[0]), int(result[1]), int(result[2]))
+        if busy:
+            return False, (
+                "WAL checkpoint deferred because SQLite is busy; "
+                f"log_frames={log_frames}; checkpointed_frames={checkpointed_frames}"
+            )
+        return True, (
+            "WAL checkpoint completed; "
+            f"evidence_records={report.records_checked}; "
+            f"log_frames={log_frames}; checkpointed_frames={checkpointed_frames}. "
+            "No evidence records were deleted."
+        )
+    except (sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
+        return False, f"storage maintenance failed safely: {exc}"
+    finally:
+        if store is not None:
+            store.close()
+
+
 def verify_database(path: str | Path) -> tuple[bool, str]:
     db = Path(path).expanduser()
     if not db.exists():
