@@ -1,6 +1,7 @@
 from dataclasses import replace
 import asyncio
 import json
+from decimal import Decimal
 from datetime import datetime, timezone
 
 import pytest
@@ -61,10 +62,10 @@ def snapshot():
     ).capture_snapshot()
 
 
-def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2"):
+def payload(name="BTCUSDT", update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2", bid_qty="10", ask_qty="10"):
     return {
         "e": "bookTicker", "u": update, "E": event_time, "T": tx_time,
-        "s": name, "b": bid, "B": "10", "a": ask, "A": "10",
+        "s": name, "b": bid, "B": bid_qty, "a": ask, "A": ask_qty,
     }
 
 
@@ -345,3 +346,88 @@ def test_websocket_client_stops_promptly_when_connection_is_idle():
         assert disconnected == [None]
 
     asyncio.run(scenario())
+
+
+
+def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
+    manager = reconciled_book()
+    manager.ingest_payload(
+        payload(update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2"),
+        NOW_MS + 1000,
+    )
+    manager.ingest_payload(
+        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000, bid="100.5", ask="100.6", bid_qty="5", ask_qty="6"),
+        NOW_MS + 30000,
+    )
+    manager.ingest_payload(
+        payload(update=102, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000, bid="101", ask="101.2"),
+        NOW_MS + 59000,
+    )
+    # The boundary is exact: the previous minute is now complete and is emitted.
+    windows = manager.flush_quote_windows(NOW_MS + 60000)
+    assert len(windows) == 1
+    window = windows[0]
+    assert window.symbol == "BTCUSDT"
+    assert window.window_start_ms == NOW_MS
+    assert window.window_end_ms == NOW_MS + 60000
+    assert window.update_count == 3
+    assert window.first_update_id == 100
+    assert window.last_update_id == 102
+    assert window.bid_open == Decimal("100.1")
+    assert window.bid_high == Decimal("101")
+    assert window.bid_low == Decimal("100.1")
+    assert window.bid_close == Decimal("101")
+    assert window.ask_high == Decimal("101.2")
+    assert window.minimum_bid_quantity == Decimal("5")
+    assert window.maximum_bid_quantity == Decimal("10")
+    assert window.minimum_ask_quantity == Decimal("6")
+    assert window.maximum_ask_quantity == Decimal("10")
+    assert window.complete
+    assert window.reason_code is None
+    assert len(window.source_digest) == 64
+
+
+def test_disconnect_flushes_partial_quote_window_with_incomplete_marker():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    manager.mark_disconnected()
+    windows = manager.flush_quote_windows(NOW_MS + 2000)
+    assert len(windows) == 1
+    assert not windows[0].complete
+    assert windows[0].reason_code == "CONNECTION_DISCONNECTED"
+
+
+
+def test_completed_quote_windows_can_be_requeued_after_evidence_write_failure():
+    manager = reconciled_book()
+    manager.ingest_payload(
+        payload(update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000),
+        NOW_MS + 1000,
+    )
+    manager.ingest_payload(
+        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000),
+        NOW_MS + 30000,
+    )
+    manager.ingest_payload(
+        payload(update=102, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000),
+        NOW_MS + 59000,
+    )
+    first = manager.flush_quote_windows(NOW_MS + 60000)
+    assert len(first) == 1
+    manager.restore_completed_quote_windows(first)
+    retried = manager.flush_quote_windows(NOW_MS + 60000)
+    assert retried == first
+
+
+
+def test_quote_window_flushed_too_late_is_marked_incomplete():
+    manager = reconciled_book()
+    for update, offset in ((100, 1000), (101, 30000), (102, 59000)):
+        manager.ingest_payload(
+            payload(update=update, event_time=NOW_MS + offset, tx_time=NOW_MS + offset),
+            NOW_MS + offset,
+        )
+    windows = manager.flush_quote_windows(NOW_MS + 120000)
+    assert len(windows) == 1
+    assert not windows[0].complete
+    assert windows[0].reason_code == "WINDOW_ENDED_WITH_GAP"

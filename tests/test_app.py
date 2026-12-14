@@ -859,3 +859,83 @@ def test_app_partial_close_and_stop_amendment_persist_quote_sources_and_recover(
         assert recovered.initial_stop_price == trade.initial_stop_price
     finally:
         store.close()
+
+
+
+def test_app_persists_batched_wss_quote_windows_and_flushes_on_trade_close(tmp_path):
+    app, store, _ = make_app(tmp_path / "stream-window-evidence.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        trade = app.open_selected_paper_trade(
+            cycle, selected.decision_id,
+            Decimal("95") if selected.side.value == "LONG" else Decimal("105"),
+            policy(),
+        )
+        app.activate_stream_shortlist(cycle)
+
+        def stream_quote(update, event_time, bid, ask):
+            return {
+                "e": "bookTicker", "u": update, "E": event_time, "T": event_time,
+                "s": trade.symbol, "b": bid, "B": "100", "a": ask, "A": "100",
+            }
+
+        app.ingest_market_stream_event(
+            stream_quote(100, NOW_MS + 1000, "100.1", "100.2"), NOW_MS + 1000,
+        )
+        app.ingest_market_stream_event(
+            stream_quote(101, NOW_MS + 30000, "100.5", "100.6"), NOW_MS + 30000,
+        )
+        app.ingest_market_stream_event(
+            stream_quote(102, NOW_MS + 59000, "101", "101.2"), NOW_MS + 59000,
+        )
+        assert not any(
+            item.record_type == "market.stream_quote_window"
+            for item in store.iter_records()
+        )
+        complete_record = app.flush_stream_quote_windows(NOW_MS + 60000)
+        assert complete_record is not None
+        complete_window = complete_record.payload["windows"][0]
+        assert complete_window["symbol"] == trade.symbol
+        assert complete_window["update_count"] == 3
+        assert complete_window["bid_high"] == "101"
+        assert complete_window["complete"] is True
+
+        app.ingest_market_stream_event(
+            stream_quote(103, NOW_MS + 61000, "102", "102.1"), NOW_MS + 61000,
+        )
+        app.ingest_market_stream_event(
+            stream_quote(104, NOW_MS + 61500, "102.2", "102.3"), NOW_MS + 61500,
+        )
+        close_time = NOW_MS + 62000
+        quote_type = type(next(
+            item.quote for item in cycle.snapshot.observations
+            if item.symbol == trade.symbol
+        ))
+        closed = app.close_paper_trade(
+            trade.trade_id,
+            quote_type(
+                symbol=trade.symbol, bid_price=Decimal("102.2"), bid_quantity=Decimal("100"),
+                ask_price=Decimal("102.3"), ask_quantity=Decimal("100"),
+                time_ms=NOW_MS + 61500,
+            ),
+            close_time,
+            FundingEvidence(
+                trade.symbol, trade.entry_time_ms - 1000, close_time, (),
+                "test-funding-feed", "e" * 64,
+            ),
+            ExitReason.TIME,
+            policy(),
+        )
+        assert closed.status.value == "CLOSED"
+        window_records = [
+            item for item in store.iter_records()
+            if item.record_type == "market.stream_quote_window"
+        ]
+        assert len(window_records) == 2
+        final_window = window_records[-1].payload["windows"][0]
+        assert final_window["complete"] is False
+        assert final_window["reason_code"] == "TRADE_CLOSED"
+        assert final_window["update_count"] == 2
+    finally:
+        store.close()

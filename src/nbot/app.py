@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
 
-from .clock import as_utc
+from .clock import as_utc, utc_now
 from .config import AppConfig
 from .context import ContextPolicy, MarketContext, classify_market_context
 from .decision import Decision, DecisionCycleResult, build_decision_cycle
@@ -577,9 +577,11 @@ class V6Application:
         if not symbols:
             self.market_stream.set_active_symbols(())
             self.trade_stream.set_active_symbols(())
+            self.flush_stream_quote_windows(self.market_adapter.current_time_ms())
             return False
         self.market_stream.set_active_symbols(symbols)
         self.trade_stream.set_active_symbols(symbols)
+        self.flush_stream_quote_windows(self.market_adapter.current_time_ms())
         if cycle.snapshot.exchange_time_ms is None:
             return False
         return self.market_stream.reconcile(
@@ -587,9 +589,81 @@ class V6Application:
             self.market_adapter.current_time_ms(),
         )
 
+    def flush_stream_quote_windows(
+        self,
+        now_ms: int,
+        finalize_symbols: tuple[str, ...] | list[str] = (),
+        reason_code: str | None = None,
+    ) -> RecordEnvelope | None:
+        """Persist compact completed quote windows; raw WSS updates stay in bounded RAM only."""
+        windows = self.market_stream.flush_quote_windows(
+            now_ms, finalize_symbols=finalize_symbols, reason_code=reason_code,
+        )
+        if not windows:
+            return None
+        ordered = tuple(sorted(
+            windows, key=lambda item: (item.window_start_ms, item.symbol),
+        ))
+        record_id = stable_id(
+            "v6-evidence", "market.stream_quote_window.batch",
+            *(
+                f"{item.symbol}:{item.window_start_ms}:{item.stream_generation}:{item.source_digest}:{int(item.complete)}"
+                for item in ordered
+            ),
+        )
+        record = RecordEnvelope(
+            record_id=record_id,
+            record_type="market.stream_quote_window",
+            schema_version=1,
+            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=now_ms),
+            payload={
+                "as_of_ms": now_ms,
+                "window_count": len(ordered),
+                "windows": [{
+                    "symbol": item.symbol,
+                    "stream_generation": item.stream_generation,
+                    "window_start_ms": item.window_start_ms,
+                    "window_end_ms": item.window_end_ms,
+                    "first_event_time_ms": item.first_event_time_ms,
+                    "last_event_time_ms": item.last_event_time_ms,
+                    "first_update_id": item.first_update_id,
+                    "last_update_id": item.last_update_id,
+                    "update_count": item.update_count,
+                    "bid_open": str(item.bid_open),
+                    "bid_high": str(item.bid_high),
+                    "bid_low": str(item.bid_low),
+                    "bid_close": str(item.bid_close),
+                    "ask_open": str(item.ask_open),
+                    "ask_high": str(item.ask_high),
+                    "ask_low": str(item.ask_low),
+                    "ask_close": str(item.ask_close),
+                    "minimum_spread_bps": str(item.minimum_spread_bps),
+                    "maximum_spread_bps": str(item.maximum_spread_bps),
+                    "minimum_bid_quantity": str(item.minimum_bid_quantity),
+                    "maximum_bid_quantity": str(item.maximum_bid_quantity),
+                    "minimum_ask_quantity": str(item.minimum_ask_quantity),
+                    "maximum_ask_quantity": str(item.maximum_ask_quantity),
+                    "source_digest": item.source_digest,
+                    "complete": item.complete,
+                    "reason_code": item.reason_code,
+                } for item in ordered],
+            },
+            config_digest=self.config_digest,
+        )
+        try:
+            self.evidence_store.append(record)
+        except Exception:
+            self.market_stream.restore_completed_quote_windows(ordered)
+            raise
+        return record
+
     def mark_market_stream_disconnected(self) -> None:
         self.market_stream.mark_disconnected()
         self.trade_stream.mark_disconnected()
+        self.flush_stream_quote_windows(
+            int(utc_now().timestamp() * 1000),
+            reason_code="CONNECTION_DISCONNECTED",
+        )
 
     def ingest_market_stream_event(self, payload: object, now_ms: int):
         """Update bounded in-memory stream state; raw WSS ticks are intentionally not persisted."""
@@ -598,10 +672,14 @@ class V6Application:
         try:
             if payload.get("e") == "bookTicker":
                 event = MarketStreamBook.parse_payload(payload)
-                return self.market_stream.ingest(event, now_ms)
+                state = self.market_stream.ingest(event, now_ms)
+                self.flush_stream_quote_windows(now_ms)
+                return state
             if payload.get("e") == "aggTrade":
                 event = AggregateTradeTracker.parse_payload(payload, now_ms)
-                return self.trade_stream.ingest(event, now_ms)
+                state = self.trade_stream.ingest(event, now_ms)
+                self.flush_stream_quote_windows(now_ms)
+                return state
             raise MarketDataError("unsupported market stream event type")
         except Exception:
             self.mark_market_stream_disconnected()
@@ -715,10 +793,19 @@ class V6Application:
                 on_quote(state.quote, received_at_ms)
             return state
 
-        await stream_client.run(
-            symbols, on_event, on_reconnect, on_disconnect, stop_event,
-            max_reconnects=max_reconnects,
-        )
+        try:
+            await stream_client.run(
+                symbols, on_event, on_reconnect, on_disconnect, stop_event,
+                max_reconnects=max_reconnects,
+            )
+        finally:
+            if stop_event.is_set():
+                self.flush_stream_quote_windows(
+                    current_time_ms(), finalize_symbols=tuple(symbols),
+                    reason_code="STREAM_STOPPED",
+                )
+            else:
+                self.mark_market_stream_disconnected()
 
     def paper_engine(self, policy: PaperExecutionPolicy) -> PaperEngine:
         """Return the app-owned paper book, restoring it from evidence on first use."""
@@ -1036,6 +1123,9 @@ class V6Application:
                 raise
         else:
             self._persist_funding_evidence(funding, exit_time_ms)
+        self.flush_stream_quote_windows(
+            exit_time_ms, finalize_symbols=(trade.symbol,), reason_code="TRADE_CLOSED",
+        )
         self.evidence_store.append(
             self._paper_execution_quote_record(trade_id, quote, exit_time_ms, "final-close")
         )
