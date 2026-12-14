@@ -35,8 +35,8 @@ class PortfolioMetrics:
     expectancy_usdt_per_trade: Decimal
     profit_factor: Decimal | None
     win_rate: Decimal
-    max_drawdown_usdt: Decimal
-    max_drawdown_fraction: Decimal
+    max_realized_drawdown_usdt: Decimal
+    max_realized_drawdown_fraction: Decimal
     fifth_percentile_trade_pnl_usdt: Decimal
     worst_five_percent_average_pnl_usdt: Decimal
     average_holding_seconds: Decimal
@@ -120,8 +120,8 @@ def _metrics(
         expectancy_usdt_per_trade=total / Decimal(count),
         profit_factor=profit_factor,
         win_rate=Decimal(sum(1 for value in pnls if value > 0)) / Decimal(count),
-        max_drawdown_usdt=maximum_drawdown,
-        max_drawdown_fraction=maximum_drawdown_fraction,
+        max_realized_drawdown_usdt=maximum_drawdown,
+        max_realized_drawdown_fraction=maximum_drawdown_fraction,
         fifth_percentile_trade_pnl_usdt=pnls[tail_index],
         worst_five_percent_average_pnl_usdt=worst_average,
         average_holding_seconds=sum(holding_seconds, D0) / Decimal(count),
