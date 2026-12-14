@@ -111,3 +111,23 @@ Do not run the installer while the service is active. Do not delete `/var/lib/nb
 6. 24–72 hour soak with no unexplained data gaps, crash loops, disk exhaustion or evidence integrity errors.
 
 The runtime automatically opens selected paper opportunities only when a fresh symbol-specific REST book quote is available and the existing structural stop/risk rules pass. It continuously monitors protective stops using WSS while positions remain open, including during market scans. If a stop cannot be safely reconciled—including unavailable funding evidence or stale quotes—the account enters safe hold rather than inventing an exit. The current automated exit policy is protective-stop based; no take-profit or time-based exit policy is enabled. Raw WSS ticks are not written to SQLite.
+
+
+### Archive-aware dataset replay
+
+Dataset and outcome construction can now consume a verified archive prefix plus the live database suffix. The dataset builder accepts an optional `archive_dir` argument; when supplied, it verifies the archive and reconciles every archived record against the corresponding immutable live record before replaying it. Records appended after the archive snapshot are then read from the live ledger in sequence order. For example:
+
+```python
+from nbot.dataset_builder import DatasetBuilder
+from nbot.evidence import EvidenceStore
+
+with EvidenceStore(config.storage) as store:
+    result = DatasetBuilder(
+        store,
+        code_revision="the-reviewed-source-revision",
+        config_digest=config.digest,
+        archive_dir="/mnt/nbot-archive/evidence",
+    ).build(build_as_of_ms)
+```
+
+The archive is therefore a checked replay source, not an untrusted replacement for the live ledger. If the live prefix is missing, has diverged, or has a sequence gap, replay stops with an error. This intentionally means that archive-backed replay does **not yet permit ledger pruning**: the live database must still contain the full prefix. A future checkpointed-ledger migration must define and verify the retained chain anchor before replay can support a pruned live database.
