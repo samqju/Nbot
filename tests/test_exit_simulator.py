@@ -169,3 +169,28 @@ def test_replay_rejects_unaligned_trade_boundaries():
     ev = __import__("dataclasses").replace(ev, opened=changed)
     with pytest.raises(ExitSimulationError, match="align"):
         compare_candidate_to_initial_stop(ev, POLICY, maximum_quote_age_ms=30_000)
+
+
+
+def test_same_minute_trailing_stop_activation_and_touch_resolves_as_stop():
+    trailing_only = ExitPolicyParameters(
+        breakeven_activation_r=D("99"),
+        partial_take_profit_r=D("99"),
+        partial_close_fraction=D("0.5"),
+        trailing_activation_r=D("1.5"),
+        trailing_distance_r=D("1"),
+        max_holding_seconds=3600,
+    )
+    one_bar = (
+        window(60_000, bid_open="100", bid_high="110", bid_low="99.5", bid_close="105",
+               ask_open="100.1", ask_high="110.1", ask_low="99.6", ask_close="105.1"),
+        window(120_000, bid_open="105", bid_high="105.5", bid_low="104", bid_close="105",
+               ask_open="105.1", ask_high="105.6", ask_low="104.1", ask_close="105.1"),
+    )
+    result = compare_candidate_to_initial_stop(
+        evidence(windows=one_bar), trailing_only, maximum_quote_age_ms=30_000,
+    )
+
+    assert result.baseline.exit_reason == "INITIAL_STOP_ONLY"
+    assert result.candidate.exit_reason == "PROTECTIVE_STOP_AFTER_AMENDMENT"
+    assert result.candidate.exit_reference_price == D("99.5")
