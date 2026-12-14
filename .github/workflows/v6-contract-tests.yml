@@ -22,7 +22,13 @@ jobs:
           cache: pip
       - name: Install package and test dependencies
         run: python -m pip install -e ".[test]"
+      - name: Verify dependency consistency
+        run: python -m pip check
       - name: Compile package and tests
-        run: python -m compileall -q src tests
-      - name: Run focused contract tests
+        run: python -m compileall -q src tests scripts
+      - name: Validate deployment shell scripts
+        run: bash -n deploy/upgrade.sh deploy/rollback.sh deploy/quick-install.sh deploy/install.sh
+      - name: Run full test suite
         run: python -m pytest -q
+      - name: Benchmark evidence append throughput
+        run: python scripts/benchmark_evidence_append.py

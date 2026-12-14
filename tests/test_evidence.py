@@ -8,6 +8,7 @@ from nbot.domain import RecordEnvelope
 from nbot.evidence import (
     EvidenceConflictError, EvidenceSafeHoldError, EvidenceStore,
     archive_evidence_database, restore_evidence_archive, verify_evidence_archive,
+    _hash_record,
 )
 
 
@@ -228,3 +229,84 @@ def test_archive_backed_replay_refuses_live_prefix_divergence(tmp_path):
             assert "divergence" in str(exc) or "hash-chain" in str(exc)
         else:
             raise AssertionError("divergent archive/live evidence must be rejected")
+
+
+def test_append_does_not_rescan_entire_chain_for_each_record(tmp_path, monkeypatch):
+    with make_store(tmp_path / "evidence.sqlite3") as store:
+        calls = 0
+        original = store._check_chain
+
+        def counted_check():
+            nonlocal calls
+            calls += 1
+            return original()
+
+        monkeypatch.setattr(store, "_check_chain", counted_check)
+        for index in range(250):
+            store.append(make_record(f"bulk-{index}"))
+        assert calls == 0
+        assert store.verify_integrity().ok
+        assert calls == 1
+
+
+def test_append_detects_tampered_ledger_tail_and_enters_safe_hold(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("tail"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        store._connection.execute(
+            "UPDATE evidence_records SET payload_json='{}' WHERE record_id='tail'"
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("after-tail-tamper"))
+        assert store.safe_hold
+
+
+def test_append_detects_tampered_existing_duplicate_record(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("duplicate"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        store._connection.execute(
+            "UPDATE evidence_records SET payload_json='{}' WHERE record_id='duplicate'"
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("duplicate"))
+        assert store.safe_hold
+
+
+def test_append_detects_coherently_rewritten_tail_with_wrong_predecessor(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("first"))
+        store.append(make_record("tail"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        row = store._connection.execute(
+            "SELECT record_id, record_type, schema_version, occurred_at, payload_json, config_digest "
+            "FROM evidence_records WHERE record_id='tail'"
+        ).fetchone()
+        fields = dict(row)
+        wrong_previous = "f" * 64
+        wrong_hash = _hash_record(wrong_previous, fields)
+        store._connection.execute(
+            "UPDATE evidence_records SET previous_hash=?, record_hash=? WHERE record_id='tail'",
+            (wrong_previous, wrong_hash),
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("after-fork"))
+        assert store.safe_hold
+
+
+def test_append_detects_tampered_immediate_predecessor_hash(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("first"))
+        store.append(make_record("tail"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        store._connection.execute(
+            "UPDATE evidence_records SET record_hash=? WHERE record_id='first'",
+            ("e" * 64,),
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("after-predecessor-tamper"))
+        assert store.safe_hold
