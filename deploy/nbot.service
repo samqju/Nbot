@@ -15,7 +15,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --health-file /var/lib/nbot/health.json
 Restart=on-failure
 RestartSec=15
-TimeoutStopSec=30
+TimeoutStopSec=1800
 KillSignal=SIGTERM
 UMask=0027
 
