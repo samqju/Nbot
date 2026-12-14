@@ -629,6 +629,185 @@ class PaperEngine:
         self._trades[trade_id] = trade
         return trade
 
+
+    def partially_close_trade(
+        self,
+        trade_id: str,
+        close_quantity: Decimal,
+        quote: BookQuote,
+        exit_time_ms: int,
+        funding: FundingEvidence,
+    ) -> PaperTrade:
+        """Realise one partial close and persist the remaining position atomically."""
+        if self._safe_hold:
+            raise PaperSafeHoldError("paper book is on safe hold")
+        trade = self._trades.get(trade_id)
+        if trade is None:
+            raise PaperTradeRejected("UNKNOWN_TRADE")
+        if trade.status != TradeStatus.OPEN:
+            raise PaperTradeRejected("TRADE_NOT_OPEN")
+        if trade.partial_close_count >= 1:
+            raise PaperTradeRejected("PARTIAL_CLOSE_ALREADY_TAKEN")
+        if not isinstance(close_quantity, Decimal) or not close_quantity.is_finite():
+            raise PaperTradeRejected("INVALID_PARTIAL_CLOSE_QUANTITY")
+        if close_quantity <= 0 or close_quantity >= trade.quantity:
+            raise PaperTradeRejected("PARTIAL_CLOSE_MUST_LEAVE_REMAINDER")
+        if close_quantity % trade.market_quantity_step_size != 0:
+            raise PaperTradeRejected("PARTIAL_CLOSE_QUANTITY_STEP_MISMATCH")
+        remaining_quantity = trade.quantity - close_quantity
+        if remaining_quantity < trade.market_minimum_quantity:
+            raise PaperTradeRejected("PARTIAL_REMAINDER_BELOW_MARKET_MINIMUM")
+        if type(exit_time_ms) is not int or exit_time_ms <= trade.entry_time_ms:
+            raise PaperTradeRejected("INVALID_EXIT_TIME")
+        try:
+            self._validate_quote(quote, trade.symbol, exit_time_ms)
+        except PaperTradeRejected as exc:
+            return self._mark_unresolved(trade, exit_time_ms, exc.reason_code)
+        if quote.time_ms <= trade.entry_quote_time_ms:
+            return self._mark_unresolved(trade, exit_time_ms, "EXIT_QUOTE_NOT_NEWER_THAN_ENTRY")
+        if not isinstance(funding, FundingEvidence):
+            return self._mark_unresolved(trade, exit_time_ms, "FUNDING_EVIDENCE_UNAVAILABLE")
+        funding_start = trade.funding_accounted_through_ms or trade.entry_time_ms
+        if (
+            funding.symbol != trade.symbol
+            or funding.coverage_start_ms > funding_start
+            or funding.coverage_end_ms < exit_time_ms
+        ):
+            return self._mark_unresolved(trade, exit_time_ms, "FUNDING_COVERAGE_INCOMPLETE")
+        available_exit_quantity = quote.bid_quantity if trade.side == Side.LONG else quote.ask_quantity
+        if available_exit_quantity < close_quantity:
+            return self._mark_unresolved(trade, exit_time_ms, "INSUFFICIENT_EXIT_BOOK_QUANTITY")
+
+        direction_sign = Decimal("1") if trade.side == Side.LONG else Decimal("-1")
+        funding_cost = sum((
+            trade.quantity * event.mark_price * event.funding_rate * direction_sign
+            for event in funding.events
+            if funding_start < event.funding_time_ms <= exit_time_ms
+        ), Decimal("0"))
+        if trade.side == Side.LONG:
+            exit_price = _round_to_tick(
+                quote.bid_price * (Decimal("1") - self._policy.adverse_slippage_fraction),
+                trade.price_tick_size, ROUND_DOWN,
+            )
+            gross_pnl = (exit_price - trade.entry_price) * close_quantity
+        else:
+            exit_price = _round_to_tick(
+                quote.ask_price * (Decimal("1") + self._policy.adverse_slippage_fraction),
+                trade.price_tick_size, ROUND_UP,
+            )
+            gross_pnl = (trade.entry_price - exit_price) * close_quantity
+        entry_fee_allocated = trade.entry_fee * close_quantity / trade.quantity
+        exit_fee = exit_price * close_quantity * self._policy.taker_fee_fraction
+        net_pnl = gross_pnl - entry_fee_allocated - exit_fee - funding_cost
+        remaining_entry_fee = trade.entry_fee - entry_fee_allocated
+
+        stop_exit_estimate = (
+            _round_to_tick(trade.stop_price * (Decimal("1") - self._policy.adverse_slippage_fraction),
+                           trade.price_tick_size, ROUND_DOWN)
+            if trade.side == Side.LONG else
+            _round_to_tick(trade.stop_price * (Decimal("1") + self._policy.adverse_slippage_fraction),
+                           trade.price_tick_size, ROUND_UP)
+        )
+        risk_per_unit = (
+            trade.entry_price - stop_exit_estimate + trade.entry_price * trade.taker_fee_fraction
+            + stop_exit_estimate * trade.taker_fee_fraction
+            if trade.side == Side.LONG else
+            stop_exit_estimate - trade.entry_price + trade.entry_price * trade.taker_fee_fraction
+            + stop_exit_estimate * trade.taker_fee_fraction
+        )
+        remaining = replace(
+            trade,
+            quantity=remaining_quantity,
+            gross_notional=trade.entry_price * remaining_quantity,
+            planned_stop_risk=max(Decimal("0"), risk_per_unit) * remaining_quantity,
+            entry_fee=remaining_entry_fee,
+            funding_accounted_through_ms=exit_time_ms,
+            partial_close_count=trade.partial_close_count + 1,
+        )
+        details = {
+            "quantity_closed": str(close_quantity),
+            "quantity_remaining": str(remaining_quantity),
+            "exit_price": str(exit_price),
+            "exit_quote_time_ms": quote.time_ms,
+            "exit_bid": str(quote.bid_price),
+            "exit_ask": str(quote.ask_price),
+            "entry_fee_allocated": str(entry_fee_allocated),
+            "exit_fee": str(exit_fee),
+            "gross_pnl": str(gross_pnl),
+            "funding_cost": str(funding_cost),
+            "realized_net_pnl": str(net_pnl),
+            "funding_coverage_source": funding.source,
+            "funding_source_digest": funding.source_digest,
+        }
+        self._emit(remaining, "paper.trade.partially_closed", exit_time_ms, details)
+        self._trades[trade_id] = remaining
+        self._equity += net_pnl
+        self._maybe_reset_account(exit_time_ms)
+        return remaining
+
+    def amend_protective_stop(
+        self,
+        trade_id: str,
+        new_stop_price: Decimal,
+        quote: BookQuote,
+        reference_time_ms: int,
+    ) -> PaperTrade:
+        """Persist a strictly more protective stop; loosening is never permitted."""
+        if self._safe_hold:
+            raise PaperSafeHoldError("paper book is on safe hold")
+        trade = self._trades.get(trade_id)
+        if trade is None:
+            raise PaperTradeRejected("UNKNOWN_TRADE")
+        if trade.status != TradeStatus.OPEN:
+            raise PaperTradeRejected("TRADE_NOT_OPEN")
+        self._validate_quote(quote, trade.symbol, reference_time_ms)
+        stop = _require_positive_decimal(new_stop_price, "stop_price")
+        if trade.side == Side.LONG:
+            stop = _round_to_tick(stop, trade.price_tick_size, ROUND_UP)
+            if stop <= trade.stop_price:
+                raise PaperTradeRejected("STOP_AMENDMENT_NOT_MORE_PROTECTIVE")
+            if stop >= quote.bid_price:
+                raise PaperTradeRejected("LONG_STOP_NOT_BELOW_EXECUTABLE_BID")
+            stop_exit = _round_to_tick(
+                stop * (Decimal("1") - self._policy.adverse_slippage_fraction),
+                trade.price_tick_size, ROUND_DOWN,
+            )
+            risk_per_unit = (
+                trade.entry_price - stop_exit
+                + trade.entry_price * trade.taker_fee_fraction
+                + stop_exit * trade.taker_fee_fraction
+            )
+        else:
+            stop = _round_to_tick(stop, trade.price_tick_size, ROUND_DOWN)
+            if stop >= trade.stop_price:
+                raise PaperTradeRejected("STOP_AMENDMENT_NOT_MORE_PROTECTIVE")
+            if stop <= quote.ask_price:
+                raise PaperTradeRejected("SHORT_STOP_NOT_ABOVE_EXECUTABLE_ASK")
+            stop_exit = _round_to_tick(
+                stop * (Decimal("1") + self._policy.adverse_slippage_fraction),
+                trade.price_tick_size, ROUND_UP,
+            )
+            risk_per_unit = (
+                stop_exit - trade.entry_price
+                + trade.entry_price * trade.taker_fee_fraction
+                + stop_exit * trade.taker_fee_fraction
+            )
+        amended = replace(
+            trade,
+            stop_price=stop,
+            planned_stop_risk=max(Decimal("0"), risk_per_unit) * trade.quantity,
+            stop_version=trade.stop_version + 1,
+        )
+        details = {
+            "previous_stop_price": str(trade.stop_price),
+            "new_stop_price": str(stop),
+            "quote_time_ms": quote.time_ms,
+            "stop_version": amended.stop_version,
+        }
+        self._emit(amended, "paper.trade.stop_amended", reference_time_ms, details)
+        self._trades[trade_id] = amended
+        return amended
+
     def close_trade(
         self,
         trade_id: str,
@@ -663,7 +842,7 @@ class PaperEngine:
             return self._mark_unresolved(trade, exit_time_ms, "INSUFFICIENT_EXIT_BOOK_QUANTITY")
         if (
             funding.symbol != trade.symbol
-            or funding.coverage_start_ms > trade.entry_time_ms
+            or funding.coverage_start_ms > (trade.funding_accounted_through_ms or trade.entry_time_ms)
             or funding.coverage_end_ms < exit_time_ms
         ):
             return self._mark_unresolved(trade, exit_time_ms, "FUNDING_COVERAGE_INCOMPLETE")
@@ -671,7 +850,7 @@ class PaperEngine:
         funding_cost = Decimal("0")
         direction_sign = Decimal("1") if trade.side == Side.LONG else Decimal("-1")
         for event in funding.events:
-            if trade.entry_time_ms < event.funding_time_ms <= exit_time_ms:
+            if (trade.funding_accounted_through_ms or trade.entry_time_ms) < event.funding_time_ms <= exit_time_ms:
                 funding_cost += trade.quantity * event.mark_price * event.funding_rate * direction_sign
 
         if trade.side == Side.LONG:
@@ -708,6 +887,7 @@ class PaperEngine:
             exit_reason=exit_reason,
             funding_source=funding.source,
             funding_source_digest=funding.source_digest,
+            funding_accounted_through_ms=exit_time_ms,
         )
         self._emit(closed, "paper.trade.closed", exit_time_ms)
         self._trades[trade_id] = closed
