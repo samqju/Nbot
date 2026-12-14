@@ -7,7 +7,7 @@ from pathlib import Path
 from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, _ContinuousStreamSupervisor, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -244,3 +244,56 @@ def test_network_preflight_rejects_untrustworthy_public_snapshot(tmp_path, monke
     ok, message = network_preflight(config_path)
     assert not ok
     assert "no trustworthy exchange time" in message
+
+
+
+def test_continuous_stream_supervisor_keeps_stream_separate_and_restarts_on_position_change(monkeypatch):
+    import asyncio
+    import threading
+    import time
+    from types import SimpleNamespace
+    import nbot.runtime as runtime
+
+    started = threading.Event()
+    runs = []
+    closed_stores = []
+
+    class FakeStore:
+        safe_hold = False
+
+        def close(self):
+            closed_stores.append(True)
+
+    class FakeApp:
+        def __init__(self, _config, _store):
+            self.engine = SimpleNamespace(
+                open_trades=(SimpleNamespace(symbol="BTCUSDT"),),
+                safe_hold=False,
+            )
+
+        def paper_engine(self, _policy):
+            return self.engine
+
+        async def run_market_stream(self, _cycle, stop_event, on_quote=None):
+            runs.append(threading.get_ident())
+            started.set()
+            while not stop_event.is_set():
+                await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(runtime, "EvidenceStore", lambda _config: FakeStore())
+    monkeypatch.setattr(runtime, "V6Application", FakeApp)
+    supervisor = _ContinuousStreamSupervisor(object(), object())
+    supervisor.start()
+    try:
+        supervisor.update_cycle(object())
+        assert started.wait(2)
+        first_count = len(runs)
+        supervisor.update_cycle(object(), refresh_subscriptions=True)
+        deadline = time.monotonic() + 4
+        while len(runs) <= first_count and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(runs) > first_count
+        assert len(set(runs)) == 1
+    finally:
+        supervisor.close()
+    assert closed_stores
