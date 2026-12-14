@@ -165,13 +165,13 @@ def test_decision_ids_repeat_for_identical_inputs_and_change_with_policy_version
     assert first.decisions[0].decision_id != changed.decisions[0].decision_id
 
 
-def test_context_quality_must_be_complete():
+def test_usable_partial_context_does_not_block_fresh_symbols():
     snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "1"})
     context = make_context(snapshot)
-    incomplete = replace(context, quality=ContextQuality.PARTIAL)
-    result = build_decision_cycle(snapshot, incomplete, DecisionConfig())
-    assert result.shortlist == ()
-    assert result.unscorable_count == 4
+    partial = replace(context, quality=ContextQuality.PARTIAL)
+    result = build_decision_cycle(snapshot, partial, DecisionConfig())
+    assert len(result.shortlist) == 2
+    assert result.unscorable_count == 0
 
 
 def test_stale_symbol_stays_unscorable_when_75_percent_market_coverage_passes():
