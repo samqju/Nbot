@@ -353,7 +353,7 @@ def test_market_adapter_uses_public_get_endpoints_only(tmp_path):
         store.close()
 
 
-def test_application_stream_is_limited_to_shortlist_and_reconciles_after_disconnect(tmp_path):
+def test_application_stream_is_limited_to_open_positions_and_reconciles_after_disconnect(tmp_path):
     app, store, _ = make_app(tmp_path / "stream-app.sqlite3")
     try:
         cycle = app.run_observation_cycle()
@@ -394,6 +394,9 @@ def test_application_rejects_stale_rest_snapshot_for_stream_reconciliation(tmp_p
     app, store, _ = make_app(tmp_path / "stale-stream-app.sqlite3")
     try:
         cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
         stale_snapshot = replace(
             cycle.snapshot,
             exchange_time_ms=NOW_MS - 120000,
@@ -406,7 +409,7 @@ def test_application_rejects_stale_rest_snapshot_for_stream_reconciliation(tmp_p
         store.close()
 
 
-def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp_path):
+def test_application_runs_open_position_stream_with_rest_reconciliation_callback(tmp_path):
     app, store, _ = make_app(tmp_path / "app-stream-run.sqlite3")
     class FakeStreamClient:
         async def run(self, symbols, on_event, on_reconnect, on_disconnect, stop_event, max_reconnects=None):
@@ -441,8 +444,8 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
         ))
         assert app.market_stream.ready
         assert app.trade_stream.ready
-        assert len(app.market_stream.active_symbols) == len(cycle.decisions.shortlist)
-        assert len(received_quotes) == len(cycle.decisions.shortlist)
+        assert app.market_stream.active_symbols == (selected.symbol,)
+        assert len(received_quotes) == 1
         assert all(received_at == NOW_MS + 1000 for _, received_at in received_quotes)
     finally:
         store.close()

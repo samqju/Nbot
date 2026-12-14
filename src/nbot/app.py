@@ -566,8 +566,16 @@ class V6Application:
         )
 
     def activate_stream_shortlist(self, cycle: ObservationCycle) -> bool:
-        """Restrict stream state to the persisted unique shortlist and reconcile via REST."""
-        symbols = [item.symbol for item in cycle.decisions.shortlist]
+        """Restrict stream state to open paper positions and reconcile via REST."""
+        symbols = list(dict.fromkeys(
+            trade.symbol for trade in (
+                self._paper_engine.open_trades if self._paper_engine is not None else ()
+            )
+        ))[:20]
+        if not symbols:
+            self.market_stream.set_active_symbols(())
+            self.trade_stream.set_active_symbols(())
+            return False
         self.market_stream.set_active_symbols(symbols)
         self.trade_stream.set_active_symbols(symbols)
         if cycle.snapshot.exchange_time_ms is None:
@@ -646,7 +654,7 @@ class V6Application:
         now_ms_fn=None,
         on_quote=None,
     ) -> None:
-        """Run shortlist bookTicker streams; every reconnect first captures and reconciles a REST snapshot."""
+        """Run open-position bookTicker streams; reconnects reconcile a REST snapshot."""
         # WSS is reserved exclusively for existing open paper positions.
         # Candidate entries use one-shot REST bookTicker requests instead.
         open_symbols = (
