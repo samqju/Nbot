@@ -8,10 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
-from typing import Literal
 
 from .exit_policy import ExitAction, ExitPolicyParameters
-from .exit_replay import ExitReplayEvidenceError, ExitReplayTradeEvidence
+from .exit_replay import ExitReplayTradeEvidence
 from .paper import FundingEvent, PaperTrade
 from .quote_replay import QuoteReplayError, validate_quote_coverage
 
