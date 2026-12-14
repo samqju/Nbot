@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import time
 
-from .clock import as_utc
+from .clock import as_utc, utc_now
 from .config import AppConfig
 from .context import ContextPolicy, MarketContext, classify_market_context
 from .decision import Decision, DecisionCycleResult, build_decision_cycle
