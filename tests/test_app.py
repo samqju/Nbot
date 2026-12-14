@@ -6,6 +6,8 @@ from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
 from nbot.app import V6Application
+from nbot.context import ContextQuality
+from nbot.decision import build_decision_cycle
 from nbot.dataset_builder import DatasetBuilder
 from nbot.m3 import M3Engine
 from nbot.domain import RecordEnvelope
@@ -180,6 +182,37 @@ def test_cycle_persists_snapshot_context_all_decisions_then_shortlist(tmp_path):
         assert all(item.config_digest == config.digest() for item in records)
         assert cycle.decisions.shortlist
         assert len({item.symbol for item in cycle.decisions.shortlist}) == len(cycle.decisions.shortlist)
+    finally:
+        store.close()
+
+
+def test_structural_decisions_accept_matching_partial_context_but_reject_digest_mismatch(tmp_path):
+    app, store, config = make_app(tmp_path / "partial-context.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        partial_context = replace(cycle.context, quality=ContextQuality.PARTIAL)
+        structure_by_symbol = {item.symbol: item for item in cycle.structure_evidence}
+        decision_time = cycle.decisions.decisions[0].decision_time
+
+        result = build_decision_cycle(
+            cycle.snapshot, partial_context, config.decision,
+            structure_by_symbol, decision_time=decision_time,
+        )
+        assert result.unscorable_count == 0
+        assert result.shortlist
+        assert len({item.symbol for item in result.shortlist}) == len(result.shortlist)
+
+        mismatched_context = replace(partial_context, source_digest="f" * 64)
+        mismatched = build_decision_cycle(
+            cycle.snapshot, mismatched_context, config.decision,
+            structure_by_symbol, decision_time=decision_time,
+        )
+        assert mismatched.shortlist == ()
+        assert mismatched.unscorable_count == len(cycle.snapshot.eligible_symbols) * 2
+        assert all(
+            item.reason_codes == ("CONTEXT_UNAVAILABLE_OR_MISMATCHED",)
+            for item in mismatched.decisions
+        )
     finally:
         store.close()
 
