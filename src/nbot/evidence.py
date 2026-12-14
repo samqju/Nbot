@@ -257,6 +257,104 @@ class EvidenceStore:
             )
 
 
+    def iter_records_with_archive(self, archive_dir: str | Path) -> Iterator[RecordEnvelope]:
+        """Replay a verified archive prefix followed by the live database suffix.
+
+        Until a separately versioned pruning/checkpoint migration exists, the live
+        database must still contain the archived prefix. Each archived envelope is
+        compared to its corresponding live row before it is yielded. This makes
+        archives useful as a verified replay source without pretending that a
+        pruned ledger is already supported.
+        """
+        valid, message = verify_evidence_archive(archive_dir)
+        if not valid:
+            raise EvidenceError("evidence archive is not verified: " + message)
+        manifest = json.loads(
+            (Path(archive_dir).expanduser() / "manifest.json").read_text(encoding="utf-8")
+        )
+        archived_count = int(manifest["total_records"])
+        live_rows = self._connection.execute(
+            """SELECT sequence, record_id, record_type, schema_version, occurred_at,
+                      payload_json, config_digest, previous_hash, record_hash
+               FROM evidence_records ORDER BY sequence"""
+        )
+        live_iter = iter(live_rows)
+        previous_hash = _GENESIS_HASH
+        archived_seen = 0
+        for segment in manifest["segments"]:
+            with gzip.open(
+                Path(archive_dir).expanduser() / segment["file"],
+                "rt", encoding="utf-8",
+            ) as stream:
+                for line in stream:
+                    item = json.loads(line)
+                    row = next(live_iter, None)
+                    sequence = item["sequence"]
+                    if row is None or int(row["sequence"]) != sequence:
+                        raise EvidenceError(
+                            f"live database does not retain archived prefix at sequence {sequence}; "
+                            "pruning requires a separately verified checkpoint migration"
+                        )
+                    fields = item["fields"]
+                    live_fields = {
+                        "record_id": row["record_id"],
+                        "record_type": row["record_type"],
+                        "schema_version": row["schema_version"],
+                        "occurred_at": row["occurred_at"],
+                        "payload_json": row["payload_json"],
+                        "config_digest": row["config_digest"],
+                    }
+                    if (
+                        fields != live_fields
+                        or item["previous_hash"] != previous_hash
+                        or row["previous_hash"] != previous_hash
+                        or item["record_hash"] != row["record_hash"]
+                        or item["record_hash"] != _hash_record(previous_hash, fields)
+                    ):
+                        raise EvidenceError(
+                            f"archive/live evidence divergence at sequence {sequence}"
+                        )
+                    yield RecordEnvelope(
+                        record_id=fields["record_id"],
+                        record_type=fields["record_type"],
+                        schema_version=fields["schema_version"],
+                        occurred_at=as_utc(datetime.fromisoformat(fields["occurred_at"])),
+                        payload=json.loads(fields["payload_json"]),
+                        config_digest=fields["config_digest"],
+                    )
+                    previous_hash = item["record_hash"]
+                    archived_seen += 1
+        if archived_seen != archived_count:
+            raise EvidenceError("archive replay count does not match its manifest")
+        expected_sequence = archived_count + 1
+        for row in live_iter:
+            if int(row["sequence"]) != expected_sequence:
+                raise EvidenceError(
+                    f"live evidence sequence gap after archived prefix at {expected_sequence}"
+                )
+            fields = {
+                "record_id": row["record_id"],
+                "record_type": row["record_type"],
+                "schema_version": row["schema_version"],
+                "occurred_at": row["occurred_at"],
+                "payload_json": row["payload_json"],
+                "config_digest": row["config_digest"],
+            }
+            if row["previous_hash"] != previous_hash or row["record_hash"] != _hash_record(previous_hash, fields):
+                raise EvidenceError(
+                    f"live evidence hash-chain mismatch after archive at sequence {expected_sequence}"
+                )
+            yield RecordEnvelope(
+                record_id=fields["record_id"],
+                record_type=fields["record_type"],
+                schema_version=fields["schema_version"],
+                occurred_at=as_utc(datetime.fromisoformat(fields["occurred_at"])),
+                payload=json.loads(fields["payload_json"]),
+                config_digest=fields["config_digest"],
+            )
+            previous_hash = row["record_hash"]
+            expected_sequence += 1
+
     def get_candle_cache(self, symbol: str, interval: str) -> dict[str, object] | None:
         """Return the latest bounded working snapshot for a symbol/interval."""
         row = self._connection.execute(
