@@ -23,12 +23,12 @@ def test_shipped_vps_example_config_is_valid():
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
 
 
-def test_quick_installer_pin_targets_the_approved_75_percent_release():
+def test_quick_installer_pin_targets_the_audited_v6_main_release():
     repo_root = Path(__file__).resolve().parents[1]
     bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
     match = re.search(r'^COMMIT_SHA="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
     assert match is not None
-    assert match.group(1) == "1c3b5960a195d0ede7a89e482fccba617b03d052"
+    assert match.group(1) == "197f2ad603b815350166ae352263d75c9b1a0422"
 
 
 def test_vps_units_have_restart_and_safety_boundaries():
@@ -93,3 +93,10 @@ def test_one_command_bootstrap_is_non_destructive_and_fails_on_dependency_errors
     assert "python3.12 python3.11 python3" in user_installer
     assert "Do not run user installation as root" in user_installer
     assert "Keeping existing" in user_installer
+
+
+
+def test_offline_exit_research_command_is_registered_for_installation():
+    repo_root = Path(__file__).resolve().parents[1]
+    project = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'nbot-exit-research = "nbot.exit_research:main"' in project
