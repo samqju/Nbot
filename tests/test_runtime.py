@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from nbot.config import StorageConfig
+from nbot.domain import RecordEnvelope
 from nbot.evidence import EvidenceStore
 from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
@@ -43,10 +44,18 @@ def test_database_verify_and_online_backup(tmp_path: Path):
     source = tmp_path / "source.sqlite3"
     backup = tmp_path / "backup" / "copy.sqlite3"
     store = EvidenceStore(StorageConfig(sqlite_path=str(source)))
+    store.append(RecordEnvelope(
+        record_id="backup-test-record",
+        record_type="market.snapshot",
+        schema_version=1,
+        occurred_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        payload={"symbol": "BTCUSDT"},
+        config_digest="a" * 64,
+    ))
     store.close()
     ok, message = verify_database(source)
     assert ok
-    assert "0 evidence records" in message
+    assert "1 evidence records" in message
     backup_database(source, backup)
     ok, message = verify_database(backup)
     assert ok
@@ -156,3 +165,31 @@ def test_observation_schedule_rejects_invalid_intervals_and_exchange_times():
         seconds_until_next_boundary(1, 60)
     with pytest.raises(ValueError):
         seconds_until_next_boundary(1, 600, -1)
+
+
+
+def test_backup_rejects_valid_sqlite_with_broken_evidence_chain(tmp_path: Path):
+    import sqlite3
+    import pytest
+
+    source = tmp_path / "corrupt-source.sqlite3"
+    backup = tmp_path / "backup" / "corrupt-copy.sqlite3"
+    store = EvidenceStore(StorageConfig(sqlite_path=str(source)))
+    store.append(RecordEnvelope(
+        record_id="tamper-test-record",
+        record_type="market.snapshot",
+        schema_version=1,
+        occurred_at=datetime(2026, 12, 14, tzinfo=timezone.utc),
+        payload={"symbol": "BTCUSDT"},
+        config_digest="a" * 64,
+    ))
+    store.close()
+
+    connection = sqlite3.connect(source)
+    connection.execute("DROP TRIGGER evidence_records_no_update")
+    connection.execute("UPDATE evidence_records SET payload_json='{}'")
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(RuntimeError, match="evidence-chain verification failed"):
+        backup_database(source, backup)
