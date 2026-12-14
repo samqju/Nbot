@@ -268,10 +268,10 @@ class AppConfig:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def legacy_five_slot_paper_digest(self) -> str:
-        """Return the pre-entry-guard digest for a five-slot paper account.
+        """Return the exact pre-cap paper digest for a legacy five-slot account.
 
-        This narrowly supports recovery of positions opened before the 20-slot
-        and entry-deviation settings were introduced. All other effective
+        Only settings introduced or changed by the newer entry-cap policy are
+        normalized back to their historical values. All unrelated effective
         configuration values remain part of the digest.
         """
         def normalize(value: Any) -> Any:
