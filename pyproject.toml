@@ -9,6 +9,9 @@ description = "A clean, evidence-first USDT futures research and paper-trading s
 requires-python = ">=3.11"
 dependencies = ["websockets>=13.0"]
 
+[project.scripts]
+nbot-exit-research = "nbot.exit_research:main"
+
 [project.optional-dependencies]
 test = ["pytest>=8.0"]
 
