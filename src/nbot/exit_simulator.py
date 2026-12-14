@@ -170,8 +170,11 @@ def _prepare_trade_windows(
     assert terminal.exit_time_ms is not None
     entry_ms = trade.entry_time_ms
     exit_ms = terminal.exit_time_ms
-    if trade.entry_quote_time_ms > entry_ms or entry_ms - trade.entry_quote_time_ms > maximum_quote_age_ms:
-        raise ExitSimulationError("ENTRY_QUOTE_STALE")
+    if (
+        trade.entry_quote_time_ms > entry_ms + 1000
+        or entry_ms - trade.entry_quote_time_ms > maximum_quote_age_ms
+    ):
+        raise ExitSimulationError("ENTRY_QUOTE_STALE_OR_FUTURE")
     first_start = entry_ms // 60_000 * 60_000
     last_start = (exit_ms - 1) // 60_000 * 60_000
     expected_starts = tuple(range(first_start, last_start + 1, 60_000))
@@ -287,7 +290,7 @@ def _simulate(
     if (
         terminal.exit_quote_time_ms is None
         or terminal.exit_quote_time_ms <= trade.entry_quote_time_ms
-        or terminal.exit_quote_time_ms > terminal.exit_time_ms
+        or terminal.exit_quote_time_ms > terminal.exit_time_ms + 1000
         or terminal.exit_bid is None or terminal.exit_ask is None
         or terminal.exit_bid_quantity is None or terminal.exit_ask_quantity is None
         or terminal.exit_bid <= 0 or terminal.exit_ask < terminal.exit_bid
