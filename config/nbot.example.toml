@@ -17,7 +17,7 @@ max_active_stream_symbols = 20
 
 [scan]
 interval_seconds = 600
-minimum_coverage_fraction = "1.0"
+minimum_coverage_fraction = "0.75"
 
 [decision]
 max_shortlist_symbols = 20
