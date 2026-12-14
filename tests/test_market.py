@@ -124,15 +124,15 @@ def test_missing_symbol_makes_snapshot_partial_not_complete():
     assert snapshot.observations[1].status == DataStatus.UNAVAILABLE
 
 
-def test_stale_symbol_is_reported_and_not_counted_valid():
+def test_old_24h_ticker_close_time_does_not_mark_fresh_book_quote_stale():
     fake = FakeTransport(tickers=[
         ticker("BTCUSDT", closeTime=NOW_MS - 60000),
         ticker("ETHUSDT"),
     ])
     snapshot = adapter(fake).capture_snapshot()
-    assert snapshot.coverage.status == CoverageStatus.PARTIAL
-    assert snapshot.coverage.stale_count == 1
-    assert snapshot.observations[0].status == DataStatus.STALE
+    assert snapshot.coverage.status == CoverageStatus.COMPLETE
+    assert snapshot.coverage.valid_count == 2
+    assert snapshot.observations[0].status == DataStatus.COMPLETE
 
 
 def test_duplicate_ticker_symbol_is_invalid():
