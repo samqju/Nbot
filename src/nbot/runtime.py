@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import signal
+import shutil
 import sqlite3
 import threading
 import time
@@ -157,6 +158,18 @@ def preflight(config_path: str | Path) -> tuple[bool, str]:
     finally:
         if store is not None:
             store.close()
+
+
+def disk_usage_percent(path: str | Path) -> float:
+    """Return usage percentage for the filesystem holding the evidence database."""
+    target = Path(path).expanduser()
+    probe = target if target.exists() else target.parent
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    usage = shutil.disk_usage(probe)
+    if usage.total <= 0:
+        raise RuntimeError("filesystem reports an invalid total capacity")
+    return (usage.used / usage.total) * 100.0
 
 
 def verify_database(path: str | Path) -> tuple[bool, str]:
@@ -358,10 +371,26 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                 wait_seconds = seconds_until_next_boundary(
                     exchange_time_ms, interval, time.monotonic() - started_monotonic
                 )
+                disk_percent = disk_usage_percent(config.storage.sqlite_path)
+                disk_critical = disk_percent >= 85.0
+                if disk_percent >= 70.0:
+                    LOG.warning(
+                        "evidence filesystem usage is elevated: %.1f%%; "
+                        "historical evidence will not be deleted automatically",
+                        disk_percent,
+                    )
+                if disk_critical:
+                    LOG.error(
+                        "evidence filesystem usage reached %.1f%%; "
+                        "new paper entries are disabled until space is recovered",
+                        disk_percent,
+                    )
                 if not once:
                     # Candidate entry checks run once per completed scan using
                     # fresh REST quotes. WSS never creates new positions.
-                    for decision in cycle.decisions.shortlist:
+                    # At the critical disk threshold, preserve existing
+                    # supervision but do not create additional paper risk.
+                    for decision in (() if disk_critical else cycle.decisions.shortlist):
                         try:
                             trade = app.open_selected_paper_trade(
                                 cycle, decision.decision_id, None, policy
@@ -399,6 +428,8 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     "decisions": len(cycle.decisions.decisions),
                     "shortlist": len(cycle.decisions.shortlist),
                     "paper_equity_usdt": str(engine.equity),
+                    "disk_usage_percent": round(disk_usage_percent(config.storage.sqlite_path), 2),
+                    "disk_critical": disk_usage_percent(config.storage.sqlite_path) >= 85.0,
                     "paper_open_positions": len(engine.open_trades),
                     "paper_reset_count": engine.reset_count,
                     "paper_reset_pending": engine.reset_pending,
