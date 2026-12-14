@@ -548,7 +548,9 @@ class V6Application:
         snapshot = self.market_adapter.capture_snapshot()
         self.evidence_store.append(self._snapshot_record(snapshot))
 
-        context = classify_market_context(\n            snapshot, self.context_policy, self.config.scan.minimum_coverage_fraction\n        )
+        context = classify_market_context(
+            snapshot, self.context_policy, self.config.scan.minimum_coverage_fraction
+        )
         self.evidence_store.append(self._context_record(context))
 
         candle_snapshots, structure_by_symbol, decision_time = self._capture_predecision_evidence(snapshot)
