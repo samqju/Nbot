@@ -31,17 +31,17 @@ python -m nbot --config ./config.toml --once
 For an unattended VPS (recommended), run this one command. It asks for administrator permission and installs Nbot as a restricted, unprivileged service:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | sudo bash -s -- system
 ```
 
 A no-sudo user installation is available with:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | bash
 ```
 
 The no-sudo mode uses systemd user services; continuous operation after logout/reboot requires systemd lingering to be enabled by the VPS administrator. Use system mode if you want the VPS to run Nbot continuously without depending on a logged-in user.
 
-Both installers perform a real public-data preflight and database check. Existing configuration and paper-trading evidence are preserved on reinstallation. Review the generated config before leaving the service running. See [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md) for service checks, logs, backups, and limitations.
+Both installers perform a real public-data preflight and database check. Existing configuration and paper-trading evidence are preserved on reinstallation. For a fresh deployment on a disposable VPS, stop the service and remove the configured SQLite database plus its `-wal` and `-shm` sidecars before running the installer; the system-mode default database path is `/var/lib/nbot/nbot.sqlite3`. The installer preserves the existing config. Review it before leaving the service running. See [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md) for the exact clean-install steps, service checks, logs, backups, and limitations.
 
-No exchange credentials are required. Nbot does not place exchange orders. A passing test suite or successful installation does not establish profitability or production reliability.
+After paper evidence has accumulated, the installed `nbot-exit-research` command can evaluate explicitly supplied exit-policy candidates against the initial-stop baseline. It verifies the evidence hash chain and reads SQLite in read-only mode; see [V6 Exit Research Runner](V6_EXIT_RESEARCH_RUNNER.md). No exchange credentials are required. Nbot does not place exchange orders. A passing test suite or successful installation does not establish profitability or production reliability.
