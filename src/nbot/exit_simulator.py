@@ -194,6 +194,10 @@ def _simulate(
         or terminal.exit_bid <= 0 or terminal.exit_ask < terminal.exit_bid
         or terminal.exit_bid_quantity < trade.market_minimum_quantity
         or terminal.exit_ask_quantity < trade.market_minimum_quantity
+        or (
+            terminal.exit_bid_quantity < trade.quantity if trade.side.value == "LONG"
+            else terminal.exit_ask_quantity < trade.quantity
+        )
     ):
         raise ExitSimulationError("terminal executable quote evidence is incomplete or invalid")
     if trade.entry_time_ms % 60_000 or terminal.exit_time_ms % 60_000:
