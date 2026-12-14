@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+import gzip
 import hashlib
 import json
+import os
 import sqlite3
+import tempfile
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Iterator
@@ -302,3 +305,249 @@ class EvidenceStore:
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         self.close()
+
+
+_ARCHIVE_FORMAT = "nbot-evidence-archive"
+_ARCHIVE_VERSION = 1
+
+
+def _archive_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def verify_evidence_archive(archive_dir: str | Path) -> tuple[bool, str]:
+    """Verify every archived segment, record hash, and cross-segment chain link."""
+    root = Path(archive_dir).expanduser()
+    manifest_path = root / "manifest.json"
+    if not manifest_path.is_file():
+        return False, f"archive manifest does not exist: {manifest_path}"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or manifest.get("format") != _ARCHIVE_FORMAT:
+            return False, "unsupported evidence archive manifest"
+        if manifest.get("version") != _ARCHIVE_VERSION:
+            return False, "unsupported evidence archive version"
+        segments = manifest.get("segments")
+        if not isinstance(segments, list):
+            return False, "archive manifest segments must be a list"
+        expected_sequence = 1
+        previous_hash = _GENESIS_HASH
+        total = 0
+        for segment in segments:
+            if not isinstance(segment, dict):
+                return False, "invalid archive segment metadata"
+            filename = segment.get("file")
+            if not isinstance(filename, str) or Path(filename).name != filename:
+                return False, "invalid archive segment filename"
+            path = root / filename
+            if not path.is_file():
+                return False, f"archive segment is missing: {filename}"
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            if digest != segment.get("sha256"):
+                return False, f"archive segment checksum mismatch: {filename}"
+            if segment.get("start_sequence") != expected_sequence:
+                return False, f"archive sequence gap before {filename}"
+            if segment.get("first_previous_hash") != previous_hash:
+                return False, f"archive predecessor anchor mismatch: {filename}"
+            count = 0
+            first_sequence = None
+            last_sequence = None
+            with gzip.open(path, "rt", encoding="utf-8") as stream:
+                for line in stream:
+                    if not line.strip():
+                        return False, f"blank record line in {filename}"
+                    item = json.loads(line)
+                    if not isinstance(item, dict):
+                        return False, f"invalid record envelope in {filename}"
+                    sequence = item.get("sequence")
+                    fields = item.get("fields")
+                    prior = item.get("previous_hash")
+                    record_hash = item.get("record_hash")
+                    if type(sequence) is not int or sequence != expected_sequence:
+                        return False, f"non-contiguous sequence in {filename}"
+                    if not isinstance(fields, dict) or prior != previous_hash:
+                        return False, f"invalid record predecessor at sequence {sequence}"
+                    expected_hash = _hash_record(previous_hash, fields)
+                    if record_hash != expected_hash:
+                        return False, f"record hash mismatch at sequence {sequence}"
+                    if set(fields) != {
+                        "record_id", "record_type", "schema_version",
+                        "occurred_at", "payload_json", "config_digest",
+                    }:
+                        return False, f"invalid record fields at sequence {sequence}"
+                    if not isinstance(fields.get("payload_json"), str):
+                        return False, f"invalid payload encoding at sequence {sequence}"
+                    json.loads(fields["payload_json"])
+                    if first_sequence is None:
+                        first_sequence = sequence
+                    last_sequence = sequence
+                    previous_hash = record_hash
+                    expected_sequence += 1
+                    count += 1
+            if count != segment.get("record_count"):
+                return False, f"archive record count mismatch: {filename}"
+            if count == 0 or first_sequence != segment.get("start_sequence") or last_sequence != segment.get("end_sequence"):
+                return False, f"archive sequence bounds mismatch: {filename}"
+            if previous_hash != segment.get("last_record_hash"):
+                return False, f"archive final hash mismatch: {filename}"
+            total += count
+        if manifest.get("total_records") != total:
+            return False, "archive total record count mismatch"
+        if manifest.get("last_sequence") != total:
+            return False, "archive manifest last sequence mismatch"
+        if manifest.get("last_record_hash") != previous_hash:
+            return False, "archive manifest final hash mismatch"
+        return True, f"archive verified; segments={len(segments)}; records={total}; last_hash={previous_hash}"
+    except (OSError, ValueError, TypeError, KeyError, gzip.BadGzipFile, EOFError) as exc:
+        return False, f"archive verification failed: {exc}"
+
+
+def archive_evidence_database(database_path: str | Path, archive_dir: str | Path) -> tuple[bool, str]:
+    """Append newly committed evidence to immutable, independently verifiable archive segments.
+
+    This operation never deletes or modifies live evidence. The archive manifest is
+    published atomically only after the compressed segment has been written and hashed.
+    """
+    database = Path(database_path).expanduser()
+    root = Path(archive_dir).expanduser()
+    if not database.is_file():
+        return False, f"evidence database does not exist: {database}"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        manifest_path = root / "manifest.json"
+        if manifest_path.exists():
+            valid, message = verify_evidence_archive(root)
+            if not valid:
+                return False, "existing archive is invalid; refusing to extend it: " + message
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        else:
+            manifest = {
+                "format": _ARCHIVE_FORMAT,
+                "version": _ARCHIVE_VERSION,
+                "schema_version": None,
+                "segments": [],
+                "total_records": 0,
+                "last_sequence": 0,
+                "last_record_hash": _GENESIS_HASH,
+            }
+
+        connection = sqlite3.connect(
+            f"file:{database}?mode=ro", uri=True, timeout=10
+        )
+        connection.row_factory = sqlite3.Row
+        temporary_segment = None
+        try:
+            connection.execute("BEGIN")
+            schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if schema_version < 1:
+                return False, "evidence database has no initialized schema"
+            if manifest["schema_version"] not in (None, schema_version):
+                return False, "archive schema version does not match evidence database"
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                return False, f"SQLite integrity check failed: {integrity}"
+
+            previous_hash = _GENESIS_HASH
+            checked = 0
+            archived_sequence = int(manifest["last_sequence"])
+            archived_hash = manifest["last_record_hash"]
+            new_rows = []
+            cursor = connection.execute(
+                """SELECT sequence, record_id, record_type, schema_version, occurred_at,
+                          payload_json, config_digest, previous_hash, record_hash
+                   FROM evidence_records ORDER BY sequence"""
+            )
+            for row in cursor:
+                checked += 1
+                if int(row["sequence"]) != checked:
+                    return False, f"evidence sequence gap at {row['sequence']}"
+                if row["previous_hash"] != previous_hash:
+                    return False, f"evidence predecessor mismatch at sequence {checked}"
+                fields = {
+                    "record_id": row["record_id"],
+                    "record_type": row["record_type"],
+                    "schema_version": row["schema_version"],
+                    "occurred_at": row["occurred_at"],
+                    "payload_json": row["payload_json"],
+                    "config_digest": row["config_digest"],
+                }
+                if row["record_hash"] != _hash_record(previous_hash, fields):
+                    return False, f"evidence hash mismatch at sequence {checked}"
+                if checked == archived_sequence and row["record_hash"] != archived_hash:
+                    return False, "live database does not match the archive's last verified anchor"
+                if checked > archived_sequence:
+                    new_rows.append({
+                        "sequence": checked,
+                        "fields": fields,
+                        "previous_hash": previous_hash,
+                        "record_hash": row["record_hash"],
+                    })
+                previous_hash = row["record_hash"]
+
+            if archived_sequence > checked:
+                return False, "archive is ahead of the live evidence database"
+            if archived_sequence and checked < archived_sequence:
+                return False, "live database is missing previously archived evidence"
+            if not new_rows:
+                return True, f"archive already current; records={checked}; no new segment required"
+            if int(manifest["total_records"]) != archived_sequence:
+                return False, "archive manifest count does not match its sequence anchor"
+
+            start_sequence = new_rows[0]["sequence"]
+            end_sequence = new_rows[-1]["sequence"]
+            previous_anchor = new_rows[0]["previous_hash"]
+            filename = f"segment-{start_sequence:020d}-{end_sequence:020d}.jsonl.gz"
+            final_path = root / filename
+            if final_path.exists():
+                return False, f"refusing to overwrite existing archive segment: {filename}"
+            handle = tempfile.NamedTemporaryFile(
+                mode="wb", prefix=filename + ".", suffix=".tmp", dir=root, delete=False
+            )
+            temporary_segment = Path(handle.name)
+            handle.close()
+            with temporary_segment.open("wb") as raw:
+                with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as compressed:
+                    for item in new_rows:
+                        line = _archive_json(item).encode("utf-8") + b"\n"
+                        compressed.write(line)
+                raw.flush()
+                os.fsync(raw.fileno())
+            segment_hash = hashlib.sha256(temporary_segment.read_bytes()).hexdigest()
+            os.replace(temporary_segment, final_path)
+            temporary_segment = None
+
+            segment_meta = {
+                "file": filename,
+                "sha256": segment_hash,
+                "start_sequence": start_sequence,
+                "end_sequence": end_sequence,
+                "record_count": len(new_rows),
+                "first_previous_hash": previous_anchor,
+                "last_record_hash": new_rows[-1]["record_hash"],
+            }
+            updated = {
+                "format": _ARCHIVE_FORMAT,
+                "version": _ARCHIVE_VERSION,
+                "schema_version": schema_version,
+                "segments": list(manifest["segments"]) + [segment_meta],
+                "total_records": checked,
+                "last_sequence": end_sequence,
+                "last_record_hash": new_rows[-1]["record_hash"],
+            }
+            manifest_temp = root / "manifest.json.tmp"
+            with manifest_temp.open("w", encoding="utf-8") as stream:
+                stream.write(_archive_json(updated))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(manifest_temp, manifest_path)
+            return True, (
+                f"archive updated; added={len(new_rows)}; total={checked}; "
+                f"segment={filename}; final_hash={new_rows[-1]['record_hash']}"
+            )
+        finally:
+            connection.rollback()
+            connection.close()
+            if temporary_segment is not None and temporary_segment.exists():
+                temporary_segment.unlink()
+    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        return False, f"archive failed safely: {exc}"
