@@ -36,7 +36,9 @@ adverse_slippage_fraction = "0.0002"
 quote_freshness_limit_ms = 30000
 max_concurrent_positions = 20
 max_entry_deviation_fraction = "0.0025"
-per_trade_risk_fraction = "0.0025"
+max_position_notional_usdt = "1000"
+max_trade_risk_usdt = "10"
+per_trade_risk_fraction = "0.001"
 aggregate_open_risk_fraction = "0.01"
 max_gross_leverage = "1.0"
 
