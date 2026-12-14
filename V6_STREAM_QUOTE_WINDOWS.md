@@ -20,7 +20,7 @@ Each symbol window records:
 - First/last update IDs and number of accepted updates.
 - Bid and ask open/high/low/close.
 - Minimum/maximum quoted spread in basis points.
-- Maximum observed bid/ask displayed depth.
+- Minimum and maximum observed bid/ask displayed depth.
 - Ordered source digest, stream generation, complete flag, and reason code.
 
 The batch record has a deterministic identity derived from the included symbol windows. It remains covered by the existing append-only evidence hash chain.
