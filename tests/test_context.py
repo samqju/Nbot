@@ -129,7 +129,7 @@ def test_partial_coverage_at_or_above_75_percent_uses_fresh_symbols():
         ),
     )
     context = classify_market_context(partial)
-    assert context.quality == ContextQuality.COMPLETE
+    assert context.quality == ContextQuality.PARTIAL
     assert context.btc_regime == Regime.BULLISH
     assert context.positive_symbols == 2
     assert context.negative_symbols == 0
