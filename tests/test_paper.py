@@ -202,14 +202,14 @@ def test_duplicate_symbol_position_is_rejected():
 
 def test_aggregate_open_risk_limit_blocks_additional_positions():
     book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
-    for index in range(4):
+    for index in range(9):
         name = f"ALT{index}USDT"
         book.open_trade(
             decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
         )
     with pytest.raises(PaperTradeRejected, match="AGGREGATE_OPEN_RISK_LIMIT"):
         book.open_trade(
-            decision(name="ALT4USDT"), rules("ALT4USDT"), quote("ALT4USDT"),
+            decision(name="ALT9USDT"), rules("ALT9USDT"), quote("ALT9USDT"),
             Decimal("50"), NOW_MS,
         )
 
