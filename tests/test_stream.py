@@ -1,6 +1,7 @@
 from dataclasses import replace
 import asyncio
 import json
+from decimal import Decimal
 from datetime import datetime, timezone
 
 import pytest
@@ -345,3 +346,45 @@ def test_websocket_client_stops_promptly_when_connection_is_idle():
         assert disconnected == [None]
 
     asyncio.run(scenario())
+
+
+
+def test_quote_window_aggregates_wss_ticks_and_flushes_at_minute_boundary():
+    manager = reconciled_book()
+    manager.ingest_payload(
+        payload(update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000, bid="100.1", ask="100.2"),
+        NOW_MS + 1000,
+    )
+    manager.ingest_payload(
+        payload(update=101, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000, bid="101", ask="101.2"),
+        NOW_MS + 59000,
+    )
+    assert manager.flush_quote_windows(NOW_MS + 60000) == ()
+    # The boundary is exact: the previous minute is now complete and is emitted.
+    windows = manager.flush_quote_windows(NOW_MS + 60001)
+    assert len(windows) == 1
+    window = windows[0]
+    assert window.symbol == "BTCUSDT"
+    assert window.window_start_ms == NOW_MS
+    assert window.window_end_ms == NOW_MS + 60000
+    assert window.update_count == 2
+    assert window.first_update_id == 100
+    assert window.last_update_id == 101
+    assert window.bid_open == Decimal("100.1")
+    assert window.bid_high == Decimal("101")
+    assert window.bid_low == Decimal("100.1")
+    assert window.bid_close == Decimal("101")
+    assert window.ask_high == Decimal("101.2")
+    assert window.complete
+    assert window.reason_code is None
+    assert len(window.source_digest) == 64
+
+
+def test_disconnect_flushes_partial_quote_window_with_incomplete_marker():
+    manager = reconciled_book()
+    manager.ingest_payload(payload(), NOW_MS + 1000)
+    manager.mark_disconnected()
+    windows = manager.flush_quote_windows(NOW_MS + 2000)
+    assert len(windows) == 1
+    assert not windows[0].complete
+    assert windows[0].reason_code == "CONNECTION_DISCONNECTED"
