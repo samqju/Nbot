@@ -37,3 +37,10 @@ A slot-full event is an execution-capacity outcome, not a market-decision outcom
 ## Rollout
 
 This change is delivered on a separate branch and pull request. Merge only after the full CI suite passes. The installed VPS configuration is not changed by this repository PR; apply the approved configuration through the documented backup-and-restart procedure only after the change is merged and its immutable release pin is updated.
+
+
+## Existing-position upgrade compatibility
+
+The previous release binds active paper positions to the complete application configuration digest. Adding the entry-deviation control and increasing the slot limit changes that digest even though neither change alters the accounting of an already-open position.
+
+The runtime therefore accepts one narrowly derived legacy digest: the current effective configuration with the historical five-slot value restored and the new entry-only deviation field omitted. This permits recovery only when every other effective configuration value and the execution-cost policy remain unchanged. Any other mismatch continues to trigger safe hold. Existing trade records retain their original config digest; newly opened positions use the new digest. A regression test verifies both the permitted migration and rejection of an unapproved digest mismatch.

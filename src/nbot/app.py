@@ -724,7 +724,8 @@ class V6Application:
         """Return the app-owned paper book, restoring it from evidence on first use."""
         if self._paper_engine is None:
             self._paper_engine = PaperEngine.restore_from_store(
-                self.config.paper, policy, self.config_digest, self.evidence_store
+                self.config.paper, policy, self.config_digest, self.evidence_store,
+                compatible_config_digests=(self.config.legacy_five_slot_paper_digest(),),
             )
             self._paper_policy_digest = policy.digest
         elif self._paper_policy_digest != policy.digest:

@@ -262,3 +262,27 @@ class AppConfig:
 
         payload = json.dumps(normalize(self), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def legacy_five_slot_paper_digest(self) -> str:
+        """Return the pre-entry-guard digest for a five-slot paper account.
+
+        This narrowly supports recovery of positions opened before the 20-slot
+        and entry-deviation settings were introduced. All other effective
+        configuration values remain part of the digest.
+        """
+        def normalize(value: Any) -> Any:
+            if isinstance(value, Decimal):
+                return str(value)
+            if isinstance(value, tuple):
+                return list(value)
+            if isinstance(value, dict):
+                return {key: normalize(item) for key, item in value.items()}
+            if hasattr(value, "__dataclass_fields__"):
+                return normalize(asdict(value))
+            return value
+
+        payload = normalize(self)
+        payload["paper"].pop("max_entry_deviation_fraction", None)
+        payload["paper"]["max_concurrent_positions"] = 5
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

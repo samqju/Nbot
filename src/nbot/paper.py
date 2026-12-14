@@ -728,8 +728,15 @@ class PaperEngine:
         return True
 
     @classmethod
-    def restore_from_store(cls, config: PaperConfig, policy: PaperExecutionPolicy, config_digest: str, evidence_store) -> "PaperEngine":
-        """Rebuild the virtual book only from a verified append-only evidence history."""
+    def restore_from_store(
+        cls,
+        config: PaperConfig,
+        policy: PaperExecutionPolicy,
+        config_digest: str,
+        evidence_store,
+        compatible_config_digests: tuple[str, ...] = (),
+    ) -> "PaperEngine":
+        """Rebuild the virtual book only from verified evidence and explicit config compatibility."""
         engine = cls(config, policy, config_digest, event_sink=evidence_store.append)
         report = evidence_store.verify_integrity()
         if not report.ok or evidence_store.safe_hold:
@@ -791,8 +798,12 @@ class PaperEngine:
                 raise
             raise PaperRecoveryError("paper evidence replay failed") from exc
 
+        accepted_config_digests = {config_digest, *compatible_config_digests}
         for trade in engine.open_trades:
-            if trade.config_digest != config_digest or trade.execution_policy_digest != policy.digest:
+            if (
+                trade.config_digest not in accepted_config_digests
+                or trade.execution_policy_digest != policy.digest
+            ):
                 engine._safe_hold = True
         # Recover a crash between the final close event and its reset event.
         if not engine._safe_hold and engine.reset_pending and not engine.open_trades:
