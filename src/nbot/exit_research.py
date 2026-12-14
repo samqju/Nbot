@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Iterable
 
 from .domain import RecordEnvelope
-from .evidence import EvidenceStore
+from .evidence import EvidenceStore, read_verified_evidence_records
 from .exit_policy import ExitPolicyParameters
 from .exit_portfolio import PortfolioEvaluationReport, evaluate_exit_policy_portfolio
 from .exit_replay_batch import build_trade_replay_evidence_batch
@@ -96,6 +96,37 @@ def evaluate_exit_policy_store(
         )
     return evaluate_exit_policy_records(
         store.iter_records(),
+        parameters,
+        starting_equity_usdt=starting_equity_usdt,
+        maximum_quote_age_ms=maximum_quote_age_ms,
+        train_observations=train_observations,
+        test_observations=test_observations,
+        embargo_ms=embargo_ms,
+        bootstrap_samples=bootstrap_samples,
+        bootstrap_seed=bootstrap_seed,
+    )
+
+
+
+def evaluate_exit_policy_database(
+    database_path: str,
+    parameters: ExitPolicyParameters,
+    *,
+    schema_version: int,
+    starting_equity_usdt: Decimal,
+    maximum_quote_age_ms: int,
+    train_observations: int,
+    test_observations: int,
+    embargo_ms: int,
+    bootstrap_samples: int,
+    bootstrap_seed: int,
+) -> ExitPolicyResearchRun:
+    """Evaluate a database through a read-only connection after full hash-chain verification."""
+    records = read_verified_evidence_records(
+        database_path, schema_version=schema_version,
+    )
+    return evaluate_exit_policy_records(
+        records,
         parameters,
         starting_equity_usdt=starting_equity_usdt,
         maximum_quote_age_ms=maximum_quote_age_ms,
