@@ -163,3 +163,103 @@ def test_funding_adapter_rejects_duplicate_or_out_of_range_events():
 
     with pytest.raises(ExitReplayEvidenceError, match="funding-history"):
         funding_evidence_from_record(record)
+
+from dataclasses import replace
+from datetime import timedelta
+from nbot.config import PaperConfig
+from nbot.context import Regime
+from nbot.decision import Decision
+from nbot.domain import DecisionStatus, Side
+from nbot.market import BookQuote, MarketSymbol
+from nbot.paper import ExitReason, FundingEvidence, PaperEngine, PaperExecutionPolicy
+from nbot.exit_replay import build_trade_replay_evidence
+
+
+def test_build_trade_replay_evidence_joins_exact_closed_trade_sources():
+    now_ms = 1_765_000_000_000
+    decision_time = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
+    item = Decision(
+        decision_id="decision-replay-1",
+        scan_id="scan-replay-1",
+        decision_time=decision_time,
+        exchange_time_ms=now_ms,
+        symbol="BTCUSDT",
+        side=Side.LONG,
+        status=DecisionStatus.SELECTED,
+        score=D("1"),
+        rank=1,
+        reason_codes=("TEST_FIXTURE",),
+        context_id="context-replay-1",
+        btc_regime=Regime.BULLISH,
+        broad_market_regime=Regime.BULLISH,
+        price_change_percent=D("1"),
+        quote_volume_usdt=D("100000"),
+        source_digest="d" * 64,
+        policy_version="test-v1",
+    )
+    market_symbol = MarketSymbol(
+        symbol="BTCUSDT",
+        base_asset="BTC",
+        quote_asset="USDT",
+        margin_asset="USDT",
+        onboard_date_ms=now_ms - 100_000,
+        delivery_date_ms=now_ms + 100_000_000,
+        price_tick_size=D("0.01"),
+        quantity_step_size=D("0.001"),
+        minimum_quantity=D("0.001"),
+        market_quantity_step_size=D("0.001"),
+        market_minimum_quantity=D("0.001"),
+    )
+    entry_quote = BookQuote(
+        "BTCUSDT", D("100"), D("100"), D("100.1"), D("100"), now_ms - 1_000,
+    )
+    exit_time_ms = now_ms + 60_000
+    exit_quote = BookQuote(
+        "BTCUSDT", D("101"), D("100"), D("101.1"), D("100"), exit_time_ms - 1_000,
+    )
+    funding = FundingEvidence(
+        "BTCUSDT", now_ms - 1_000, exit_time_ms, (),
+        "test-public-funding", "f" * 64,
+    )
+    emitted = []
+    policy = PaperExecutionPolicy(D("0.0005"), D("0.0002"), 30_000, "test-policy-v1")
+    engine = PaperEngine(PaperConfig(), policy, "c" * 64, event_sink=emitted.append)
+    opened = engine.open_trade(item, market_symbol, entry_quote, D("95"), now_ms)
+    open_record = emitted.pop()
+    closed = engine.close_trade(
+        opened.trade_id, exit_quote, exit_time_ms, funding, ExitReason.TIME,
+    )
+    close_record = emitted.pop()
+
+    first_start = now_ms // 60_000 * 60_000
+    second_start = first_start + 60_000
+    quote_record = envelope("market.stream_quote_window", {
+        "as_of_ms": exit_time_ms,
+        "window_count": 2,
+        "windows": [raw_window(start=first_start), raw_window(start=second_start)],
+    })
+    funding_record = envelope("market.funding_history", {
+        "symbol": "BTCUSDT",
+        "coverage_start_ms": now_ms - 1_000,
+        "coverage_end_ms": exit_time_ms,
+        "source": "test-public-funding",
+        "source_digest": "f" * 64,
+        "events": [],
+    })
+    evidence = build_trade_replay_evidence(
+        [open_record, quote_record, funding_record, close_record],
+        trade_id=opened.trade_id,
+    )
+
+    assert evidence.opened.trade_id == opened.trade_id
+    assert evidence.closed.exit_time_ms == closed.exit_time_ms
+    assert evidence.funding.source_digest == "f" * 64
+    assert len(evidence.quote_windows) == 2
+
+
+def test_build_trade_replay_evidence_rejects_unresolved_lifecycle():
+    with pytest.raises(ExitReplayEvidenceError, match="PAPER_TRADE_UNRESOLVED"):
+        build_trade_replay_evidence(
+            [envelope("paper.trade.unresolved", {"trade_id": "t", "status": "UNRESOLVED"})],
+            trade_id="t",
+        )
