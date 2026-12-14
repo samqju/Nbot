@@ -560,15 +560,40 @@ def test_paper_entry_does_not_require_a_shortlist_stream(tmp_path):
         store.close()
 
 
-def test_paper_entry_rejects_stale_rest_quote_instead_of_reusing_old_snapshot_time(tmp_path, monkeypatch):
+def test_paper_entry_rejects_stale_execution_quote(tmp_path, monkeypatch):
     app, store, _ = make_app(tmp_path / "stale-entry.sqlite3")
     try:
         cycle = app.run_observation_cycle()
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        observation = next(item for item in cycle.snapshot.observations if item.symbol == selected.symbol)
         monkeypatch.setattr(app.market_adapter, "current_time_ms", lambda: NOW_MS + 120000)
-        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
-        with pytest.raises(PaperTradeRejected, match="QUOTE_NOT_ALIGNED_TO_DECISION_SNAPSHOT"):
-            app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+        monkeypatch.setattr(
+            app.market_adapter, "fetch_book_quote",
+            lambda _symbol: replace(observation.quote, time_ms=NOW_MS - 60000),
+        )
+        with pytest.raises(PaperTradeRejected, match="QUOTE_STALE"):
+            app.open_selected_paper_trade(cycle, selected.decision_id, None, policy())
+    finally:
+        store.close()
+
+
+def test_paper_entry_accepts_fresh_quote_after_slow_scan_when_price_is_stable(tmp_path, monkeypatch):
+    app, store, _ = make_app(tmp_path / "slow-entry-fresh-quote.sqlite3")
+    try:
+        cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        observation = next(item for item in cycle.snapshot.observations if item.symbol == selected.symbol)
+        monkeypatch.setattr(app.market_adapter, "current_time_ms", lambda: NOW_MS + 120000)
+        monkeypatch.setattr(
+            app.market_adapter, "fetch_book_quote",
+            lambda _symbol: replace(observation.quote, time_ms=NOW_MS + 119500),
+        )
+        trade = app.open_selected_paper_trade(
+            cycle, selected.decision_id, None, policy()
+        )
+        assert trade.status.value == "OPEN"
+        assert trade.entry_time_ms == NOW_MS + 120000
+        assert trade.entry_quote_time_ms == NOW_MS + 119500
     finally:
         store.close()
 
