@@ -86,3 +86,36 @@ def test_dataset_manifest_counts_unscorable_decisions_without_creating_labels(tm
         assert result.manifest.unscorable_decision_count == 1
         assert result.manifest.mature_trade_count == 0
         assert result.rows == ()
+
+
+
+def test_dataset_builder_can_replay_verified_archive_and_live_suffix(tmp_path):
+    database = tmp_path / "archive-dataset.sqlite3"
+    archive = tmp_path / "archive-dataset"
+    with EvidenceStore(StorageConfig(sqlite_path=str(database))) as store:
+        make_trade(store)
+        ok, message = __import__(
+            "nbot.evidence", fromlist=["archive_evidence_database"]
+        ).archive_evidence_database(database, archive)
+        assert ok, message
+
+        archived_result = DatasetBuilder(
+            store,
+            code_revision="test-revision-1",
+            config_digest=CONFIG_DIGEST,
+            archive_dir=str(archive),
+        ).build(NOW_MS + 60000)
+        assert len(archived_result.rows) == 1
+        assert archived_result.manifest.mature_trade_count == 1
+
+        # Outcome and dataset records are appended after the archive snapshot.
+        # A subsequent archive-backed build must combine the verified archived
+        # prefix with this live suffix without duplicating any record.
+        second = DatasetBuilder(
+            store,
+            code_revision="test-revision-1",
+            config_digest=CONFIG_DIGEST,
+            archive_dir=str(archive),
+        ).build(NOW_MS + 60000)
+        assert second.manifest.dataset_id == archived_result.manifest.dataset_id
+        assert second.manifest.source_population_digest == archived_result.manifest.source_population_digest
