@@ -102,3 +102,16 @@ At the start of each session:
 3. Inspect the tree for unplanned files and prohibited historical references.
 4. Continue only the next milestone task.
 5. Update this ledger with exact commit and test evidence before ending the session.
+
+
+## Paper entry revalidation and capacity change (2026-12-14)
+
+- User approved raising the paper-position slot ceiling from 5 to 20 and fixing the execution-quote/decision-snapshot age conflict.
+- The binding risk limits remain unchanged: 0.25% initial-stop risk per position, 1.00% aggregate open initial-stop risk, and 1.0x gross notional exposure.
+- Fresh execution quote age is now validated independently from the original decision snapshot age. The original decision-time executable quote and structure-derived stop remain the reference; adverse entry movement above 0.25% is rejected, and the stop must still be valid against the current executable side.
+- Capacity-full candidates are recorded as immutable `paper.entry.skipped` events with reason `MAX_CONCURRENT_POSITIONS`; their original market decisions remain SELECTED and are not training losses.
+- Branch: `fix/paper-entry-revalidation-20-slots`; pull request #63: https://github.com/samqju/Nbot/pull/63.
+- CI status at ledger update: pending; no local test execution is claimed. Record the final workflow result and exact tested head SHA before merge.
+- VPS configuration and immutable installer pin are intentionally unchanged until this PR is merged and a new release pin is reviewed.
+
+**Next action:** complete CI/regression review for PR #63; fix any failures before merge.
