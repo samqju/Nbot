@@ -132,8 +132,8 @@ def test_dataset_builder_includes_partial_close_pnl_in_mature_label(tmp_path):
             Decimal(partial_record.payload["event_details"]["realized_net_pnl"])
             + closed.net_pnl
         )
-        assert row.outcome.net_pnl_usdt == expected_pnl
-        assert row.outcome.entry_gross_notional == opened.gross_notional
-        assert row.outcome.planned_stop_risk == opened.planned_stop_risk
+        assert row.net_pnl_usdt == expected_pnl
+        assert row.entry_gross_notional == opened.gross_notional
+        assert row.planned_stop_risk == opened.planned_stop_risk
         assert result.manifest.actual_trade_count == 1
         assert result.manifest.mature_trade_count == 1
