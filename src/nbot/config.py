@@ -89,12 +89,14 @@ class MarketConfig:
 
 @dataclass(frozen=True, slots=True)
 class ScanConfig:
-    interval_seconds: int = 600
+    interval_seconds: int = 6000
     minimum_coverage_fraction: Decimal = Decimal("1.0")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "minimum_coverage_fraction", _decimal(self.minimum_coverage_fraction, "minimum_coverage_fraction"))
-        _integer(self.interval_seconds, "scan interval_seconds", 1)
+        _integer(self.interval_seconds, "scan interval_seconds", 300)
+        if self.interval_seconds % 300 != 0:
+            raise ConfigurationError("scan interval_seconds must be a multiple of the 5-minute candle interval")
         if not Decimal("0") < self.minimum_coverage_fraction <= Decimal("1"):
             raise ConfigurationError("minimum_coverage_fraction must be in (0, 1]")
 
