@@ -117,7 +117,7 @@ POLICY = ExitPolicyParameters(
 
 
 def test_candidate_replay_accounts_partial_close_and_remaining_position():
-    result = compare_candidate_to_initial_stop(evidence(), POLICY)
+    result = compare_candidate_to_initial_stop(evidence(), POLICY, maximum_quote_age_ms=30_000)
 
     assert result.baseline.trade_id == "replay-trade-1"
     assert result.candidate.partial_close_count == 1
@@ -135,7 +135,7 @@ def test_initial_stop_baseline_uses_stop_first_when_both_barriers_touch():
         window(120_000, bid_open="105", bid_high="106", bid_low="104", bid_close="105",
                ask_open="105.1", ask_high="106.1", ask_low="104.1", ask_close="105.1"),
     )
-    result = compare_candidate_to_initial_stop(evidence(windows=both), POLICY)
+    result = compare_candidate_to_initial_stop(evidence(windows=both), POLICY, maximum_quote_age_ms=30_000)
 
     assert result.baseline.exit_reason == "PROTECTIVE_STOP"
     assert result.candidate.exit_reason == "PROTECTIVE_STOP"
@@ -158,7 +158,7 @@ def test_replay_rejects_incomplete_quote_windows():
         ),
     )
     with pytest.raises(ExitSimulationError, match="QUOTE_WINDOW_INCOMPLETE"):
-        compare_candidate_to_initial_stop(evidence(windows=incomplete), POLICY)
+        compare_candidate_to_initial_stop(evidence(windows=incomplete), POLICY, maximum_quote_age_ms=30_000)
 
 
 def test_replay_rejects_unaligned_trade_boundaries():
@@ -168,4 +168,4 @@ def test_replay_rejects_unaligned_trade_boundaries():
     )
     ev = __import__("dataclasses").replace(ev, opened=changed)
     with pytest.raises(ExitSimulationError, match="align"):
-        compare_candidate_to_initial_stop(ev, POLICY)
+        compare_candidate_to_initial_stop(ev, POLICY, maximum_quote_age_ms=30_000)
