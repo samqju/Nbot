@@ -63,7 +63,7 @@ class QuoteWindow:
             raise QuoteReplayError("ask OHLC values are inconsistent")
         if self.minimum_bid_quantity <= 0 or self.minimum_ask_quantity <= 0:
             raise QuoteReplayError("minimum displayed depth must be positive")
-        if any(a <= b for a, b in ((self.bid_open, self.ask_open),
+        if any(a >= b for a, b in ((self.bid_open, self.ask_open),
                                    (self.bid_high, self.ask_high),
                                    (self.bid_low, self.ask_low),
                                    (self.bid_close, self.ask_close))):
