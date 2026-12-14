@@ -282,7 +282,7 @@ def test_continuous_stream_supervisor_keeps_stream_separate_and_restarts_on_posi
 
     monkeypatch.setattr(runtime, "EvidenceStore", lambda _config: FakeStore())
     monkeypatch.setattr(runtime, "V6Application", FakeApp)
-    supervisor = _ContinuousStreamSupervisor(object(), object())
+    supervisor = _ContinuousStreamSupervisor(SimpleNamespace(storage=object()), object())
     supervisor.start()
     try:
         supervisor.update_cycle(object())
