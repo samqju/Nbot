@@ -820,3 +820,80 @@ def restore_evidence_archive(archive_dir: str | Path, destination: str | Path) -
             candidate = Path(str(temporary) + suffix)
             if candidate.exists():
                 candidate.unlink()
+
+
+
+def read_verified_evidence_records(
+    path: str | Path,
+    *,
+    schema_version: int = 1,
+) -> tuple[RecordEnvelope, ...]:
+    """Read and verify a ledger through SQLite read-only mode; never initializes or writes it."""
+    database = Path(path).expanduser()
+    if not database.is_file():
+        raise EvidenceError(f"evidence database does not exist: {database}")
+    if type(schema_version) is not int or schema_version < 1:
+        raise EvidenceError("expected evidence schema version must be positive")
+    connection = sqlite3.connect(
+        database.resolve().as_uri() + "?mode=ro",
+        uri=True,
+        timeout=5,
+    )
+    connection.row_factory = sqlite3.Row
+    try:
+        sqlite_result = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        if sqlite_result != "ok":
+            raise EvidenceError(f"SQLite integrity check failed: {sqlite_result}")
+        actual_schema = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        if actual_schema != schema_version:
+            raise EvidenceError(
+                f"evidence schema version {actual_schema} does not match expected {schema_version}"
+            )
+        previous_hash = _GENESIS_HASH
+        expected_sequence = 1
+        records: list[RecordEnvelope] = []
+        rows = connection.execute(
+            """SELECT sequence, record_id, record_type, schema_version, occurred_at,
+                      payload_json, config_digest, previous_hash, record_hash
+               FROM evidence_records ORDER BY sequence"""
+        )
+        for row in rows:
+            sequence = int(row["sequence"])
+            if sequence != expected_sequence:
+                raise EvidenceError(
+                    f"evidence sequence gap: expected {expected_sequence}, found {sequence}"
+                )
+            fields = {
+                "record_id": row["record_id"],
+                "record_type": row["record_type"],
+                "schema_version": row["schema_version"],
+                "occurred_at": row["occurred_at"],
+                "payload_json": row["payload_json"],
+                "config_digest": row["config_digest"],
+            }
+            if row["previous_hash"] != previous_hash:
+                raise EvidenceError(f"hash-chain predecessor mismatch at sequence {sequence}")
+            expected_hash = _hash_record(previous_hash, fields)
+            if row["record_hash"] != expected_hash:
+                raise EvidenceError(f"record hash mismatch at sequence {sequence}")
+            try:
+                occurred_at = as_utc(datetime.fromisoformat(row["occurred_at"]))
+                payload = json.loads(row["payload_json"])
+                record = RecordEnvelope(
+                    record_id=row["record_id"],
+                    record_type=row["record_type"],
+                    schema_version=row["schema_version"],
+                    occurred_at=occurred_at,
+                    payload=payload,
+                    config_digest=row["config_digest"],
+                )
+            except (DomainError, TypeError, ValueError, KeyError) as exc:
+                raise EvidenceError(f"invalid evidence envelope at sequence {sequence}") from exc
+            records.append(record)
+            previous_hash = row["record_hash"]
+            expected_sequence += 1
+        return tuple(records)
+    except sqlite3.Error as exc:
+        raise EvidenceError(f"read-only evidence verification failed: {exc}") from exc
+    finally:
+        connection.close()
