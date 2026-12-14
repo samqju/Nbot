@@ -391,3 +391,25 @@ def test_disconnect_flushes_partial_quote_window_with_incomplete_marker():
     assert len(windows) == 1
     assert not windows[0].complete
     assert windows[0].reason_code == "CONNECTION_DISCONNECTED"
+
+
+
+def test_completed_quote_windows_can_be_requeued_after_evidence_write_failure():
+    manager = reconciled_book()
+    manager.ingest_payload(
+        payload(update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000),
+        NOW_MS + 1000,
+    )
+    manager.ingest_payload(
+        payload(update=101, event_time=NOW_MS + 30000, tx_time=NOW_MS + 30000),
+        NOW_MS + 30000,
+    )
+    manager.ingest_payload(
+        payload(update=102, event_time=NOW_MS + 59000, tx_time=NOW_MS + 59000),
+        NOW_MS + 59000,
+    )
+    first = manager.flush_quote_windows(NOW_MS + 60000)
+    assert len(first) == 1
+    manager.restore_completed_quote_windows(first)
+    retried = manager.flush_quote_windows(NOW_MS + 60000)
+    assert retried == first
