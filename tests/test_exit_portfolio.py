@@ -1,5 +1,4 @@
 from dataclasses import replace
-from datetime import datetime, timezone
 from decimal import Decimal as D
 
 import pytest
@@ -83,11 +82,11 @@ def make_evidence(index, *, incomplete=False, trade_id=None):
             first_event_time_ms=window_start + 1,
             last_event_time_ms=window_start + 59_999,
             update_count=20,
-            bid_open=D("100"),
+            bid_open=D(low),
             bid_high=D(high),
             bid_low=D(low),
             bid_close=D(close),
-            ask_open=D("100.1"),
+            ask_open=D(low) + D("0.1"),
             ask_high=D(high) + D("0.1"),
             ask_low=D(low) + D("0.1"),
             ask_close=D(close) + D("0.1"),
