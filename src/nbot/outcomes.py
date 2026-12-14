@@ -18,7 +18,8 @@ class OutcomeProjectionError(RuntimeError):
 
 
 def _record_time_ms(record) -> int:
-    return int(record.occurred_at.astimezone(timezone.utc).timestamp() * 1000)
+    delta = record.occurred_at.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
 def _decision_time_ms(value: object) -> int:
@@ -255,6 +256,199 @@ class OutcomeProjector:
         if not self._store.verify_integrity().ok or self._store.safe_hold:
             raise OutcomeProjectionError("evidence integrity failed after outcome projection")
         return tuple(outcomes)
+
+    @staticmethod
+    def _partial_quote_source(event_record, trade: PaperTrade, records):
+        details = event_record.payload.get("event_details")
+        if not isinstance(details, Mapping):
+            return None, "PARTIAL_CLOSE_DETAILS_MISSING"
+        try:
+            quote_time = int(details["exit_quote_time_ms"])
+            bid = Decimal(str(details["exit_bid"]))
+            ask = Decimal(str(details["exit_ask"]))
+            close_quantity = Decimal(str(details["quantity_closed"]))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return None, "PARTIAL_CLOSE_QUOTE_FIELDS_INVALID"
+        matches = []
+        for record in records:
+            payload = record.payload
+            receive_time = _record_time_ms(record)
+            if record.record_type == "market.stream_quote":
+                if payload.get("symbol") != trade.symbol:
+                    continue
+                if receive_time > _record_time_ms(event_record):
+                    continue
+                if quote_time not in (payload.get("event_time_ms"), payload.get("transaction_time_ms")):
+                    continue
+                candidate = (
+                    payload.get("bid_price"), payload.get("bid_quantity"),
+                    payload.get("ask_price"), payload.get("ask_quantity"),
+                )
+            elif record.record_type == "market.snapshot":
+                candidate = None
+                if receive_time > _record_time_ms(event_record):
+                    continue
+                for observation in payload.get("observations", []):
+                    if not isinstance(observation, Mapping) or observation.get("symbol") != trade.symbol:
+                        continue
+                    quote = observation.get("quote")
+                    if not isinstance(quote, Mapping) or quote.get("time_ms") != quote_time:
+                        continue
+                    candidate = (
+                        quote.get("bid_price"), quote.get("bid_quantity"),
+                        quote.get("ask_price"), quote.get("ask_quantity"),
+                    )
+                    break
+                if candidate is None:
+                    continue
+            else:
+                continue
+            try:
+                if (
+                    Decimal(str(candidate[0])) == bid
+                    and Decimal(str(candidate[2])) == ask
+                    and Decimal(str(candidate[1])) >= close_quantity
+                    and Decimal(str(candidate[3])) > 0
+                ):
+                    matches.append((receive_time, record.record_id, record))
+            except (TypeError, ValueError, ArithmeticError):
+                continue
+        if not matches:
+            return None, "PARTIAL_CLOSE_QUOTE_SOURCE_MISSING_OR_INSUFFICIENT"
+        matches.sort(key=lambda item: (item[0], item[1]))
+        return matches[0][2], None
+
+    @staticmethod
+    def _verify_partial_close(
+        current: PaperTrade, updated: PaperTrade, event_record, funding_records,
+    ):
+        details = event_record.payload.get("event_details")
+        if not isinstance(details, Mapping) or event_record.schema_version != 2:
+            return "PARTIAL_CLOSE_EVENT_SCHEMA_OR_DETAILS_INVALID", None, None
+        try:
+            event_time_ms = _record_time_ms(event_record)
+            close_quantity = Decimal(str(details["quantity_closed"]))
+            remaining_quantity = Decimal(str(details["quantity_remaining"]))
+            exit_price = Decimal(str(details["exit_price"]))
+            bid = Decimal(str(details["exit_bid"]))
+            ask = Decimal(str(details["exit_ask"]))
+            quote_time_ms = int(details["exit_quote_time_ms"])
+            entry_fee_allocated = Decimal(str(details["entry_fee_allocated"]))
+            exit_fee = Decimal(str(details["exit_fee"]))
+            gross_pnl = Decimal(str(details["gross_pnl"]))
+            funding_cost = Decimal(str(details["funding_cost"]))
+            realized = Decimal(str(details["realized_net_pnl"]))
+            decimals = (
+                close_quantity, remaining_quantity, exit_price, bid, ask,
+                entry_fee_allocated, exit_fee, gross_pnl, funding_cost, realized,
+            )
+            if any(not value.is_finite() for value in decimals):
+                raise ValueError("non-finite partial close accounting")
+            funding_source = details["funding_coverage_source"]
+            funding_digest = details["funding_source_digest"]
+            if not isinstance(funding_source, str) or not funding_source:
+                raise ValueError("funding source missing")
+            if not isinstance(funding_digest, str) or not funding_digest:
+                raise ValueError("funding digest missing")
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return "PARTIAL_CLOSE_ACCOUNTING_FIELDS_INVALID", None, None
+
+        funding_start = current.funding_accounted_through_ms or current.entry_time_ms
+        matches = [
+            record for record in funding_records
+            if record.payload.get("symbol") == current.symbol
+            and record.payload.get("source") == funding_source
+            and record.payload.get("source_digest") == funding_digest
+            and record.payload.get("coverage_start_ms", event_time_ms + 1) <= funding_start
+            and record.payload.get("coverage_end_ms", -1) >= event_time_ms
+        ]
+        if len(matches) != 1:
+            return "PARTIAL_CLOSE_FUNDING_SOURCE_MISSING_OR_AMBIGUOUS", None, None
+        funding_record = matches[0]
+        funding_payload = funding_record.payload
+        try:
+            funding_events = funding_payload.get("events", [])
+            times = [int(item["funding_time_ms"]) for item in funding_events]
+            if times != sorted(set(times)):
+                return "PARTIAL_CLOSE_FUNDING_EVENTS_NOT_ORDERED", None, None
+            sign = Decimal("1") if current.side.value == "LONG" else Decimal("-1")
+            expected_funding = Decimal("0")
+            for item in funding_events:
+                when = int(item["funding_time_ms"])
+                if funding_start < when <= event_time_ms:
+                    mark = Decimal(str(item["mark_price"]))
+                    rate = Decimal(str(item["funding_rate"]))
+                    if not mark.is_finite() or not rate.is_finite() or mark <= 0:
+                        return "PARTIAL_CLOSE_FUNDING_EVENT_INVALID", None, None
+                    expected_funding += current.quantity * mark * rate * sign
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return "PARTIAL_CLOSE_FUNDING_EVENT_INVALID", None, None
+
+        if (
+            event_time_ms <= current.entry_time_ms
+            or quote_time_ms > event_time_ms
+            or bid <= 0 or ask <= bid
+            or close_quantity <= 0 or close_quantity >= current.quantity
+            or close_quantity % current.market_quantity_step_size != 0
+            or remaining_quantity != current.quantity - close_quantity
+            or updated.quantity != remaining_quantity
+            or updated.status.value != "OPEN"
+            or updated.partial_close_count != current.partial_close_count + 1
+            or updated.partial_close_count != 1
+            or updated.stop_version != current.stop_version
+            or updated.stop_price != current.stop_price
+            or updated.initial_stop_price != current.initial_stop_price
+            or updated.entry_fee + entry_fee_allocated != current.entry_fee
+            or entry_fee_allocated != current.entry_fee * close_quantity / current.quantity
+            or updated.gross_notional != updated.entry_price * remaining_quantity
+            or updated.funding_accounted_through_ms != event_time_ms
+            or funding_cost != expected_funding
+        ):
+            return "PARTIAL_CLOSE_POSITION_TRANSITION_INVALID", None, None
+
+        if current.side.value == "LONG":
+            expected_exit = (
+                bid * (Decimal("1") - current.adverse_slippage_fraction)
+                / current.price_tick_size
+            ).to_integral_value(rounding=ROUND_DOWN) * current.price_tick_size
+            expected_gross = (expected_exit - current.entry_price) * close_quantity
+        else:
+            expected_exit = (
+                ask * (Decimal("1") + current.adverse_slippage_fraction)
+                / current.price_tick_size
+            ).to_integral_value(rounding=ROUND_UP) * current.price_tick_size
+            expected_gross = (current.entry_price - expected_exit) * close_quantity
+        expected_exit_fee = expected_exit * close_quantity * current.taker_fee_fraction
+        expected_net = expected_gross - entry_fee_allocated - expected_exit_fee - expected_funding
+        if (
+            exit_price != expected_exit
+            or gross_pnl != expected_gross
+            or exit_fee != expected_exit_fee
+            or realized != expected_net
+        ):
+            return "PARTIAL_CLOSE_ACCOUNTING_RECONCILIATION_FAILED", None, None
+
+        stop_exit = (
+            (updated.stop_price * (Decimal("1") - updated.adverse_slippage_fraction)
+             / updated.price_tick_size).to_integral_value(rounding=ROUND_DOWN)
+            * updated.price_tick_size
+            if updated.side.value == "LONG" else
+            (updated.stop_price * (Decimal("1") + updated.adverse_slippage_fraction)
+             / updated.price_tick_size).to_integral_value(rounding=ROUND_UP)
+            * updated.price_tick_size
+        )
+        risk_per_unit = (
+            updated.entry_price - stop_exit
+            + updated.entry_price * updated.taker_fee_fraction
+            + stop_exit * updated.taker_fee_fraction
+            if updated.side.value == "LONG" else
+            stop_exit - updated.entry_price
+            + updated.entry_price * updated.taker_fee_fraction
+            + stop_exit * updated.taker_fee_fraction
+        )
+        if updated.planned_stop_risk != max(Decimal("0"), risk_per_unit) * remaining_quantity:
+            return "PARTIAL_CLOSE_REMAINING_RISK_INVALID", None, None
+        return None, funding_record, realized
 
     @staticmethod
     def _quote_source_records(trade: PaperTrade, records, *, include_exit: bool):
