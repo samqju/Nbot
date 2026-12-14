@@ -168,8 +168,19 @@ def _simulate(
     terminal = evidence.closed
     if type(maximum_quote_age_ms) is not int or maximum_quote_age_ms <= 0:
         raise ValueError("maximum_quote_age_ms must be a positive integer")
-    if trade.partial_close_count or trade.stop_version:
+    if trade.partial_close_count or trade.stop_version or terminal.partial_close_count or terminal.stop_version:
         raise ExitSimulationError("intermediate lifecycle events are not supported")
+    if (
+        trade.status.value != "OPEN" or terminal.status.value != "CLOSED"
+        or trade.trade_id != terminal.trade_id
+        or trade.symbol != terminal.symbol or trade.side != terminal.side
+        or trade.decision_id != terminal.decision_id
+        or trade.config_digest != terminal.config_digest
+        or trade.execution_policy_digest != terminal.execution_policy_digest
+        or trade.initial_stop_price != terminal.initial_stop_price
+        or trade.quantity != terminal.quantity
+    ):
+        raise ExitSimulationError("opening and terminal trade identities do not match")
     if trade.planned_stop_risk <= 0 or trade.quantity <= 0:
         raise ExitSimulationError("trade has invalid original risk or quantity")
     if terminal.exit_time_ms is None:
@@ -181,7 +192,8 @@ def _simulate(
         or terminal.exit_bid is None or terminal.exit_ask is None
         or terminal.exit_bid_quantity is None or terminal.exit_ask_quantity is None
         or terminal.exit_bid <= 0 or terminal.exit_ask < terminal.exit_bid
-        or terminal.exit_bid_quantity <= 0 or terminal.exit_ask_quantity <= 0
+        or terminal.exit_bid_quantity < trade.market_minimum_quantity
+        or terminal.exit_ask_quantity < trade.market_minimum_quantity
     ):
         raise ExitSimulationError("terminal executable quote evidence is incomplete or invalid")
     if trade.entry_time_ms % 60_000 or terminal.exit_time_ms % 60_000:
@@ -199,8 +211,12 @@ def _simulate(
         for window in evidence.quote_windows
     ):
         raise ExitSimulationError("QUOTE_WINDOW_LAST_UPDATE_STALE")
-    if evidence.funding.symbol != trade.symbol:
-        raise ExitSimulationError("funding symbol mismatch")
+    if (
+        evidence.funding.symbol != trade.symbol
+        or evidence.funding.source != terminal.funding_source
+        or evidence.funding.source_digest != terminal.funding_source_digest
+    ):
+        raise ExitSimulationError("funding source identity does not match terminal trade")
     if (
         evidence.funding.coverage_start_ms > (trade.funding_accounted_through_ms or trade.entry_time_ms)
         or evidence.funding.coverage_end_ms < terminal.exit_time_ms
