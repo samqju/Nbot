@@ -7,7 +7,7 @@ from pathlib import Path
 from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -193,3 +193,54 @@ def test_backup_rejects_valid_sqlite_with_broken_evidence_chain(tmp_path: Path):
 
     with pytest.raises(RuntimeError, match="evidence-chain verification failed"):
         backup_database(source, backup)
+
+
+
+def test_disk_usage_monitor_reports_existing_filesystem(tmp_path):
+    percent = disk_usage_percent(tmp_path / "not-created-yet" / "nbot.sqlite3")
+    assert 0 <= percent <= 100
+
+
+def test_network_preflight_checks_public_snapshot_without_creating_evidence(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import nbot.runtime as runtime
+
+    config_path = tmp_path / "config.toml"
+    database_path = tmp_path / "state.sqlite3"
+    config_path.write_text(
+        f'[storage]\nsqlite_path = "{database_path}"\n',
+        encoding="utf-8",
+    )
+
+    class FakeAdapter:
+        def __init__(self, _config):
+            pass
+
+        def capture_snapshot(self):
+            return SimpleNamespace(exchange_time_ms=123456789, eligible_symbols=("BTCUSDT", "ETHUSDT"))
+
+    monkeypatch.setattr(runtime, "BinancePublicMarketAdapter", FakeAdapter)
+    ok, message = network_preflight(config_path)
+    assert ok
+    assert "eligible_symbols=2" in message
+    assert not database_path.exists()
+
+
+def test_network_preflight_rejects_untrustworthy_public_snapshot(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import nbot.runtime as runtime
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text("[market]\nexchange = 'binance'\n", encoding="utf-8")
+
+    class FakeAdapter:
+        def __init__(self, _config):
+            pass
+
+        def capture_snapshot(self):
+            return SimpleNamespace(exchange_time_ms=None, eligible_symbols=("BTCUSDT",))
+
+    monkeypatch.setattr(runtime, "BinancePublicMarketAdapter", FakeAdapter)
+    ok, message = network_preflight(config_path)
+    assert not ok
+    assert "no trustworthy exchange time" in message
