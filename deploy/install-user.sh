@@ -102,8 +102,11 @@ WantedBy=timers.target
 EOF
 
 echo "Checking configuration, public market-data access, and database..."
-"$BASE/.venv/bin/python" -m nbot --config "$CONFIG/config.toml" --health-file "$STATE/health.json" --once
-"$BASE/.venv/bin/python" -m nbot --config "$CONFIG/config.toml" --verify-db
+"$BASE/.venv/bin/python" -m nbot --config "$CONFIG/config.toml" --preflight
+"$BASE/.venv/bin/python" -m nbot --config "$CONFIG/config.toml" --network-preflight
+if [[ -f "$STATE/nbot.sqlite3" ]]; then
+  "$BASE/.venv/bin/python" -m nbot --config "$CONFIG/config.toml" --verify-db
+fi
 
 if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
   echo "Preflight passed and Nbot is installed, but systemd user services are unavailable." >&2

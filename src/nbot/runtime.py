@@ -18,6 +18,7 @@ from .app import V6Application
 from .config import AppConfig, StorageConfig
 from .evidence import EvidenceStore
 from .paper import ExitReason, PaperExecutionPolicy, PaperTradeRejected
+from .market import BinancePublicMarketAdapter
 
 LOG = logging.getLogger("nbot.runtime")
 HEALTH_STAGE_MAX_SECONDS = 1800
@@ -122,6 +123,23 @@ def check_health(path: str | Path, max_age_seconds: int = 180) -> tuple[bool, st
         return True, f"healthy; heartbeat age {age:.0f}s; stage={stage or 'unknown'}"
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return False, f"health record unavailable or invalid: {exc}"
+
+
+def network_preflight(config_path: str | Path) -> tuple[bool, str]:
+    """Verify Binance public futures REST reachability without trading or writing evidence."""
+    try:
+        config = load_config(config_path)
+        adapter = BinancePublicMarketAdapter(config.market)
+        snapshot = adapter.capture_snapshot()
+        if snapshot.exchange_time_ms is None or not snapshot.eligible_symbols:
+            return False, "Binance public-data preflight returned no trustworthy exchange time or eligible symbols"
+        return True, (
+            "public-data preflight ok; "
+            f"exchange_time_ms={snapshot.exchange_time_ms}; "
+            f"eligible_symbols={len(snapshot.eligible_symbols)}"
+        )
+    except Exception as exc:
+        return False, f"public-data preflight failed: {exc}"
 
 
 def preflight(config_path: str | Path) -> tuple[bool, str]:

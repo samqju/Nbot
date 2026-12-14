@@ -5,7 +5,7 @@ import argparse
 import logging
 import sys
 
-from .runtime import check_health, load_config, preflight, run_service, verify_database
+from .runtime import check_health, load_config, network_preflight, preflight, run_service, verify_database
 
 
 def main() -> int:
@@ -16,6 +16,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true", help="check the latest service heartbeat")
     parser.add_argument("--verify-db", action="store_true", help="verify the configured SQLite database")
     parser.add_argument("--preflight", action="store_true", help="validate config and evidence integrity without network access")
+    parser.add_argument("--network-preflight", action="store_true", help="verify public Binance futures REST access without placing orders")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.check:
@@ -24,6 +25,10 @@ def main() -> int:
         return 0 if ok else 1
     if args.preflight:
         ok, message = preflight(args.config)
+        print(message)
+        return 0 if ok else 1
+    if args.network_preflight:
+        ok, message = network_preflight(args.config)
         print(message)
         return 0 if ok else 1
     if args.verify_db:

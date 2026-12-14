@@ -5,17 +5,5 @@ DEST="${2:-/var/backups/nbot}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$DEST"
 /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
-/opt/nbot/.venv/bin/python - "$DB" "$DEST/nbot-$STAMP.sqlite3" <<'PY'
-import sqlite3, sys
-src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=10)
-dst = sqlite3.connect(sys.argv[2])
-try:
-    src.backup(dst)
-    result = dst.execute("PRAGMA integrity_check").fetchone()[0]
-    if result != "ok":
-        raise SystemExit(f"backup integrity check failed: {result}")
-finally:
-    dst.close()
-    src.close()
-PY
+/opt/nbot/.venv/bin/python -c 'from nbot.runtime import backup_database; import sys; backup_database(sys.argv[1], sys.argv[2])' "$DB" "$DEST/nbot-$STAMP.sqlite3"
 find "$DEST" -type f -name 'nbot-*.sqlite3' -mtime +14 -delete

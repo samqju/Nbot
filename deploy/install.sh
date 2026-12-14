@@ -60,6 +60,7 @@ done
 systemctl daemon-reload
 echo "Running offline configuration and evidence-integrity preflight..."
 runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --preflight
+  runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --network-preflight
 
 systemctl enable --now nbot.service
 systemctl enable --now nbot-healthcheck.timer
