@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
-from .domain import RecordEnvelope, Side, TradeStatus
+from .domain import RecordEnvelope, TradeStatus
 from .paper import FundingEvidence, FundingEvent, PaperRecoveryError, PaperTrade
 from .quote_replay import QuoteReplayError, QuoteWindow
 
@@ -200,11 +200,17 @@ def build_trade_replay_evidence(
     ):
         raise ExitReplayEvidenceError("PAPER_TRADE_IDENTITY_OR_TERMINAL_FIELDS_MISMATCH")
 
-    quote_windows = quote_windows_from_records(items, symbol=opened.symbol)
+    all_windows = quote_windows_from_records(items, symbol=opened.symbol)
+    quote_windows = tuple(
+        window for window in all_windows
+        if window.window_start_ms < closed.exit_time_ms
+        and window.window_end_ms > opened.entry_time_ms
+    )
     if not quote_windows:
-        raise ExitReplayEvidenceError("QUOTE_WINDOWS_MISSING")
+        raise ExitReplayEvidenceError("QUOTE_WINDOWS_MISSING_FOR_TRADE")
 
     funding_matches = []
+    funding_start_ms = opened.funding_accounted_through_ms or opened.entry_time_ms
     for item in items:
         if item.record_type != "market.funding_history":
             continue
@@ -216,7 +222,7 @@ def build_trade_replay_evidence(
         ):
             evidence = funding_evidence_from_record(item)
             if (
-                evidence.coverage_start_ms <= (opened.funding_accounted_through_ms or opened.entry_time_ms)
+                evidence.coverage_start_ms <= funding_start_ms
                 and evidence.coverage_end_ms >= closed.exit_time_ms
             ):
                 funding_matches.append(evidence)
