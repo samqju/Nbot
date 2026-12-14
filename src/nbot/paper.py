@@ -1,6 +1,7 @@
 """Conservative virtual execution, risk sizing, and trade lifecycle accounting."""
 
 from dataclasses import dataclass, replace
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 import hashlib
@@ -1007,7 +1008,7 @@ class PaperEngine:
                         raise PaperRecoveryError("paper lifecycle event conflicts with its opening event")
                     if record.record_type == "paper.trade.partially_closed":
                         details = record.payload.get("event_details")
-                        if not isinstance(details, dict):
+                        if not isinstance(details, Mapping):
                             raise PaperRecoveryError("partial-close event details are missing")
                         try:
                             closed_quantity = Decimal(str(details["quantity_closed"]))
