@@ -27,6 +27,8 @@ Maintain separate populations:
 | CLOSED paper trade | Complete close event exists | Candidate for MATURE after lineage and accounting checks |
 | UNRESOLVED paper trade | The path or costs could not be verified | EXCLUDED, with a reason |
 
+A `paper.entry.skipped` event (including `MAX_CONCURRENT_POSITIONS`) is execution audit evidence only. It does not change the originating decision status, does not represent a strategy rejection or loss, and is never admitted as an actual paper-trade outcome. A SELECTED decision with a capacity skip remains in the selected-without-entry population.
+
 Counterfactual analysis of rejected or non-entered opportunities is a separate future population with separate identifiers and accounting. It must never be merged into the actual paper-trade account or its realized outcomes.
 
 ## 3. Outcome maturity contract
