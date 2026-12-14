@@ -244,6 +244,47 @@ class EvidenceStore:
                 ):
                     self._safe_hold = True
                     raise EvidenceSafeHoldError("evidence ledger tail failed its hash check")
+
+                # Check the newest chain edge as well as the tail's self-hash.
+                # Otherwise a coherently rewritten tail (new previous_hash and
+                # matching record_hash) could extend a forked chain while the
+                # service is already running. Startup/full audits still verify
+                # the complete history; this keeps each append O(1).
+                predecessor = self._connection.execute(
+                    """SELECT sequence, record_id, record_type, schema_version,
+                              occurred_at, payload_json, config_digest,
+                              previous_hash, record_hash
+                       FROM evidence_records
+                       WHERE sequence < ?
+                       ORDER BY sequence DESC LIMIT 1""",
+                    (last["sequence"],),
+                ).fetchone()
+                if predecessor is None:
+                    predecessor_hash = _GENESIS_HASH
+                else:
+                    predecessor_fields = {
+                        "record_id": predecessor["record_id"],
+                        "record_type": predecessor["record_type"],
+                        "schema_version": predecessor["schema_version"],
+                        "occurred_at": predecessor["occurred_at"],
+                        "payload_json": predecessor["payload_json"],
+                        "config_digest": predecessor["config_digest"],
+                    }
+                    if (
+                        predecessor["record_hash"]
+                        != _hash_record(predecessor["previous_hash"], predecessor_fields)
+                        or len(predecessor["record_hash"]) != 64
+                    ):
+                        self._safe_hold = True
+                        raise EvidenceSafeHoldError(
+                            "evidence ledger predecessor failed its hash check"
+                        )
+                    predecessor_hash = predecessor["record_hash"]
+                if last["previous_hash"] != predecessor_hash:
+                    self._safe_hold = True
+                    raise EvidenceSafeHoldError(
+                        "evidence ledger tail does not link to its predecessor"
+                    )
                 previous_hash = last["record_hash"]
             record_hash = _hash_record(previous_hash, fields)
             cursor = self._connection.execute(
