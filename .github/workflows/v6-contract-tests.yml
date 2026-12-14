@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - work/v6-clean-architecture
+      - fix/vps-upgrade-venv-relocation
   workflow_dispatch:
 
 permissions:
