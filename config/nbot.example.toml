@@ -16,7 +16,7 @@ freshness_limit_seconds = 30
 max_active_stream_symbols = 20
 
 [scan]
-interval_seconds = 60
+interval_seconds = 600
 minimum_coverage_fraction = "1.0"
 
 [decision]
