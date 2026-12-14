@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 
 from nbot.runtime import load_config
@@ -10,9 +11,18 @@ def test_shipped_vps_example_config_is_valid():
     assert config.market.exchange == "binance"
     assert config.market.quote_asset == "USDT"
     assert config.scan.interval_seconds == 600
+    assert config.scan.minimum_coverage_fraction == 0.75
     assert config.decision.max_shortlist_symbols <= 20
     assert config.paper.max_gross_leverage <= 1
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
+
+
+def test_quick_installer_pin_targets_the_approved_75_percent_release():
+    repo_root = Path(__file__).resolve().parents[1]
+    bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
+    match = re.search(r'^COMMIT_SHA="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
+    assert match is not None
+    assert match.group(1) == "06fae865e8fa1f5a68fcec608f6adee26d4fe322"
 
 
 def test_vps_units_have_restart_and_safety_boundaries():
@@ -43,7 +53,6 @@ def test_vps_shell_scripts_pass_syntax_check():
         assert result.returncode == 0, f"{script}: {result.stderr}"
 
 
-
 def test_installer_selects_python_311_or_newer_and_fails_clearly():
     repo_root = Path(__file__).resolve().parents[1]
     installer = (repo_root / "deploy" / "install.sh").read_text(encoding="utf-8")
@@ -65,6 +74,7 @@ def test_one_command_installers_cover_system_and_user_modes():
     assert "/var/lib/nbot/nbot.sqlite3" in user_installer
     assert "$STATE/nbot.sqlite3" in user_installer
 
+
 def test_one_command_bootstrap_is_non_destructive_and_fails_on_dependency_errors():
     repo_root = Path(__file__).resolve().parents[1]
     bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
@@ -72,7 +82,7 @@ def test_one_command_bootstrap_is_non_destructive_and_fails_on_dependency_errors
     assert "apt-get update" in bootstrap
     assert "apt-get install -y" in bootstrap
     assert "|| true" not in bootstrap
-    assert "find \"$ROOT\" -mindepth 1 -maxdepth 1 -exec rm -rf" not in bootstrap
+    assert 'find "$ROOT" -mindepth 1 -maxdepth 1 -exec rm -rf' not in bootstrap
     assert 'trap \'rm -rf "$TMP"\' EXIT' in bootstrap
     assert "python3.12 python3.11 python3" in user_installer
     assert "Do not run user installation as root" in user_installer
