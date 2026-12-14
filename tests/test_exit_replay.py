@@ -86,6 +86,7 @@ def test_quote_window_adapter_preserves_incomplete_final_window():
 
     assert len(windows) == 1
     assert windows[0].complete is False
+    assert windows[0].reason_code == "TRADE_CLOSED"
 
 
 def test_quote_window_adapter_rejects_batch_count_mismatch():
