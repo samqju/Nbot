@@ -7,7 +7,7 @@ from pathlib import Path
 from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, _ContinuousStreamSupervisor, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, restore_database, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
+from nbot.runtime import CycleAcceptanceTracker, HealthReporter, HEALTH_STAGE_MAX_SECONDS, _ContinuousStreamSupervisor, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, restore_database, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -371,3 +371,35 @@ def test_storage_checkpoint_refuses_a_broken_evidence_chain(tmp_path):
     ok, message = checkpoint_database(database)
     assert not ok
     assert "refused" in message
+
+
+
+def test_cycle_acceptance_tracker_measures_scan_latency_and_requires_twenty_successes():
+    tracker = CycleAcceptanceTracker()
+    for index in range(19):
+        snapshot = tracker.record_success(179.0 if index < 18 else 181.0)
+    assert snapshot["consecutive_successful_cycles"] == 19
+    assert snapshot["recent_scan_window_count"] == 19
+    assert snapshot["scan_latency_gate_passed"] is False
+    assert snapshot["twenty_cycle_gate_passed"] is False
+
+    snapshot = tracker.record_success(120.0)
+    assert snapshot["consecutive_successful_cycles"] == 20
+    assert snapshot["recent_scan_window_count"] == 20
+    assert snapshot["recent_scans_within_3m"] == 19
+    assert snapshot["recent_scans_within_3m_fraction"] == 0.95
+    assert snapshot["scan_latency_gate_passed"] is True
+    assert snapshot["twenty_cycle_gate_passed"] is True
+
+    snapshot = tracker.record_failure()
+    assert snapshot["consecutive_successful_cycles"] == 0
+    assert snapshot["twenty_cycle_gate_passed"] is False
+
+
+def test_cycle_acceptance_tracker_rejects_invalid_scan_durations():
+    import pytest
+
+    tracker = CycleAcceptanceTracker()
+    for invalid in (-1, float("nan"), float("inf"), True, "3"):
+        with pytest.raises(ValueError):
+            tracker.record_success(invalid)
