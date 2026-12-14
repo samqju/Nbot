@@ -754,6 +754,39 @@ class V6Application:
         # considered; never silently reuse that observation quote.
         executable_quote = self.market_adapter.fetch_book_quote(decision.symbol)
         reference_time_ms = self.market_adapter.current_time_ms()
+        quote_snapshot_id = stable_id(
+            "v6-evidence", "paper.entry_quote", decision.decision_id,
+            str(executable_quote.time_ms), str(executable_quote.bid_price),
+            str(executable_quote.ask_price),
+        )
+        self.evidence_store.append(RecordEnvelope(
+            record_id=quote_snapshot_id,
+            record_type="market.snapshot",
+            schema_version=1,
+            occurred_at=datetime.fromtimestamp(
+                executable_quote.time_ms / 1000, tz=timezone.utc
+            ),
+            payload={
+                "snapshot_id": quote_snapshot_id,
+                "source_digest": stable_id(
+                    "v6-evidence", "paper.entry_quote.digest", decision.decision_id,
+                    str(executable_quote.time_ms), str(executable_quote.bid_price),
+                    str(executable_quote.ask_price),
+                ),
+                "exchange_time_ms": executable_quote.time_ms,
+                "observations": [{
+                    "symbol": decision.symbol,
+                    "quote": {
+                        "bid_price": str(executable_quote.bid_price),
+                        "bid_quantity": str(executable_quote.bid_quantity),
+                        "ask_price": str(executable_quote.ask_price),
+                        "ask_quantity": str(executable_quote.ask_quantity),
+                        "time_ms": executable_quote.time_ms,
+                    },
+                }],
+            },
+            config_digest=self.config_digest,
+        ))
         if stop_price is None:
             evidence = next(
                 (item for item in cycle.structure_evidence if item.symbol == decision.symbol),
