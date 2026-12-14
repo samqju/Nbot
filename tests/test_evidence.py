@@ -7,6 +7,7 @@ from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import (
     EvidenceConflictError, EvidenceSafeHoldError, EvidenceStore,
+    archive_evidence_database, restore_evidence_archive, verify_evidence_archive,
 )
 
 
@@ -112,3 +113,81 @@ def test_default_storage_directory_is_created(tmp_path, monkeypatch):
         result = store.append(make_record())
         assert result.inserted
     assert (tmp_path / "data" / "nbot.sqlite3").exists()
+
+
+
+def test_incremental_archive_verifies_and_restores_exact_hash_chain(tmp_path):
+    database = tmp_path / "live.sqlite3"
+    archive = tmp_path / "archive"
+    restored = tmp_path / "restored.sqlite3"
+    with make_store(database) as store:
+        first = store.append(make_record("archive-1"))
+        second = store.append(make_record("archive-2", {"symbol": "ETHUSDT"}))
+        ok, message = archive_evidence_database(database, archive)
+        assert ok, message
+        assert "added=2" in message
+        assert verify_evidence_archive(archive)[0]
+
+        store.append(make_record("archive-3", {"symbol": "SOLUSDT"}))
+        ok, message = archive_evidence_database(database, archive)
+        assert ok, message
+        assert "added=1" in message
+        ok, message = archive_evidence_database(database, archive)
+        assert ok
+        assert "already current" in message
+
+    ok, message = restore_evidence_archive(archive, restored)
+    assert ok, message
+    with make_store(database) as original, make_store(restored) as recovered:
+        original_rows = list(original.iter_records())
+        recovered_rows = list(recovered.iter_records())
+        assert [row.record_id for row in recovered_rows] == [row.record_id for row in original_rows]
+        assert [row.payload for row in recovered_rows] == [row.payload for row in original_rows]
+        assert original.verify_integrity().ok
+        assert recovered.verify_integrity().ok
+        assert first.record_hash != second.record_hash
+
+
+def test_archive_verifier_detects_segment_tampering(tmp_path):
+    database = tmp_path / "live.sqlite3"
+    archive = tmp_path / "archive"
+    with make_store(database) as store:
+        store.append(make_record("archive-tamper"))
+    ok, message = archive_evidence_database(database, archive)
+    assert ok, message
+    segment = next(archive.glob("segment-*.jsonl.gz"))
+    segment.write_bytes(segment.read_bytes() + b"tamper")
+    ok, message = verify_evidence_archive(archive)
+    assert not ok
+    assert "checksum mismatch" in message
+
+
+def test_archive_extension_refuses_live_database_that_diverged_from_anchor(tmp_path):
+    database = tmp_path / "live.sqlite3"
+    archive = tmp_path / "archive"
+    with make_store(database) as store:
+        store.append(make_record("archive-anchor"))
+    assert archive_evidence_database(database, archive)[0]
+
+    connection = sqlite3.connect(database)
+    connection.execute("DROP TRIGGER evidence_records_no_update")
+    connection.execute("UPDATE evidence_records SET payload_json='{}'")
+    connection.commit()
+    connection.close()
+
+    ok, message = archive_evidence_database(database, archive)
+    assert not ok
+    assert "predecessor mismatch" in message or "hash mismatch" in message
+
+
+def test_archive_restore_refuses_existing_destination(tmp_path):
+    database = tmp_path / "live.sqlite3"
+    archive = tmp_path / "archive"
+    with make_store(database) as store:
+        store.append(make_record("archive-existing"))
+    assert archive_evidence_database(database, archive)[0]
+    existing = tmp_path / "existing.sqlite3"
+    existing.write_text("do not overwrite")
+    ok, message = restore_evidence_archive(archive, existing)
+    assert not ok
+    assert "refusing to overwrite" in message
