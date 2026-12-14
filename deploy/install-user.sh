@@ -87,7 +87,7 @@ cat > "$UNITS/nbot-backup.service" <<EOF
 Description=Verify and back up Nbot evidence database
 [Service]
 Type=oneshot
-ExecStart=$BASE/.venv/bin/python -c "from nbot.runtime import backup_database; import pathlib,datetime; p=pathlib.Path('$STATE/nbot.sqlite3'); d=pathlib.Path('$BACKUPS'); d.mkdir(parents=True,exist_ok=True); t=d/('nbot-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.sqlite3'); backup_database(p,t); [x.unlink() for x in d.glob('nbot-*.sqlite3') if x.stat().st_mtime < __import__('time').time()-14*86400]"
+ExecStart=$BASE/.venv/bin/python -c "from nbot.runtime import backup_database,checkpoint_database; import pathlib,datetime; p=pathlib.Path('$STATE/nbot.sqlite3'); d=pathlib.Path('$BACKUPS'); d.mkdir(parents=True,exist_ok=True); t=d/('nbot-'+datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.sqlite3'); backup_database(p,t); checkpoint_database(p); [x.unlink() for x in d.glob('nbot-*.sqlite3') if x.stat().st_mtime < __import__('time').time()-14*86400]"
 EOF
 cat > "$UNITS/nbot-backup.timer" <<'EOF'
 [Unit]
