@@ -580,24 +580,37 @@ def restore_evidence_archive(archive_dir: str | Path, destination: str | Path) -
             schema_version=schema_version,
         ))
         restored = 0
-        for segment in manifest["segments"]:
-            with gzip.open(root / segment["file"], "rt", encoding="utf-8") as stream:
-                for line in stream:
-                    item = json.loads(line)
-                    fields = item["fields"]
-                    result = store.append(RecordEnvelope(
-                        record_id=fields["record_id"],
-                        record_type=fields["record_type"],
-                        schema_version=fields["schema_version"],
-                        occurred_at=datetime.fromisoformat(fields["occurred_at"]),
-                        payload=json.loads(fields["payload_json"]),
-                        config_digest=fields["config_digest"],
-                    ))
-                    if result.sequence != item["sequence"] or result.record_hash != item["record_hash"]:
-                        raise EvidenceError(
-                            f"restored record differs from archive at sequence {item['sequence']}"
+        store._connection.execute("BEGIN IMMEDIATE")
+        try:
+            for segment in manifest["segments"]:
+                with gzip.open(root / segment["file"], "rt", encoding="utf-8") as stream:
+                    for line in stream:
+                        item = json.loads(line)
+                        fields = item["fields"]
+                        previous_hash = item["previous_hash"]
+                        record_hash = item["record_hash"]
+                        if record_hash != _hash_record(previous_hash, fields):
+                            raise EvidenceError(
+                                f"archive record hash mismatch at sequence {item['sequence']}"
+                            )
+                        store._connection.execute(
+                            """INSERT INTO evidence_records
+                               (sequence, record_id, record_type, schema_version, occurred_at,
+                                payload_json, config_digest, previous_hash, record_hash)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                item["sequence"], fields["record_id"], fields["record_type"],
+                                fields["schema_version"], fields["occurred_at"],
+                                fields["payload_json"], fields["config_digest"],
+                                previous_hash, record_hash,
+                            ),
                         )
-                    restored += 1
+                        restored += 1
+            store._connection.execute("COMMIT")
+        except Exception:
+            if store._connection.in_transaction:
+                store._connection.execute("ROLLBACK")
+            raise
         report = store.verify_integrity()
         if store.safe_hold or not report.ok or restored != manifest["total_records"]:
             raise EvidenceError("restored evidence database failed final verification")
