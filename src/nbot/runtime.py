@@ -319,6 +319,9 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     failures = 0
     cycle_number = 0
     health = HealthReporter(health_path, config.operations.health_interval_seconds)
+    app.progress_callback = lambda completed, total: health.update({
+        "candle_fetch_progress": {"completed": completed, "total": total}
+    })
     try:
         while not stopping:
             started = datetime.now(timezone.utc)
