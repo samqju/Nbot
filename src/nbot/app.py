@@ -842,6 +842,7 @@ class V6Application:
         record = RecordEnvelope(
             record_id=stable_id(
                 "paper-entry-skipped", decision.decision_id, reason_code,
+                str(recorded_at_ms),
             ),
             record_type="paper.entry.skipped",
             schema_version=1,
