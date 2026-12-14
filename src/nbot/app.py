@@ -621,6 +621,7 @@ class V6Application:
                 "window_count": len(ordered),
                 "windows": [{
                     "symbol": item.symbol,
+                    "stream_generation": item.stream_generation,
                     "window_start_ms": item.window_start_ms,
                     "window_end_ms": item.window_end_ms,
                     "first_event_time_ms": item.first_event_time_ms,
