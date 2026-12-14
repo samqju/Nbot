@@ -10,7 +10,7 @@ For both baseline and candidate, the report calculates:
 
 - trade count, total net P&L and net expectancy per trade;
 - profit factor and win rate;
-- maximum peak-to-trough drawdown in USDT and as a fraction of peak equity;
+- maximum realized close-to-close peak-to-trough drawdown in USDT and as a fraction of peak realized equity;
 - fifth-percentile trade P&L and average of the worst 5% of trades;
 - average holding time.
 
@@ -27,6 +27,7 @@ It also reports input/eligible/excluded trade counts, evidence coverage fraction
 ## Important interpretation limits
 
 - Candidate parameters are fixed before evaluation. These folds test chronological performance/stability; they do not perform model fitting or parameter selection.
+- Drawdown is realized close-to-close drawdown only. It is not mark-to-market portfolio drawdown while positions are open, and the paired per-trade comparison does not re-size later trades as candidate P&L changes equity.
 - Daily-cluster bootstrap resamples UTC dates and assumes date clusters are suitable independent units. It is not a substitute for longer market-regime or symbol-cluster analysis.
 - The report only includes trades accepted by the strict per-trade simulator. Coverage and exclusion reasons must be reviewed before interpreting performance.
 - The underlying simulator now supports arbitrary entry/exit times using exact persisted boundary quotes and a trade-close-marked final partial minute. It still requires complete intervening minutes and rejects historical partial-close/stop-amendment lifecycles. Structure and strategy exit signals are not yet simulated.
