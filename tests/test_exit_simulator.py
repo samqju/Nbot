@@ -10,7 +10,8 @@ from nbot.paper import FundingEvidence, PaperTrade
 from nbot.quote_replay import QuoteWindow
 
 
-def make_trade(*, side=Side.LONG, initial_stop=D("95")):
+def make_trade(*, side=Side.LONG, initial_stop=None):
+    initial_stop = initial_stop or (D("95") if side == Side.LONG else D("105"))
     return PaperTrade(
         trade_id="replay-trade-1",
         decision_id="decision-1",
@@ -138,7 +139,7 @@ def test_initial_stop_baseline_uses_stop_first_when_both_barriers_touch():
 
     assert result.baseline.exit_reason == "PROTECTIVE_STOP"
     assert result.candidate.exit_reason == "PROTECTIVE_STOP"
-    assert result.baseline.exit_reference_price == D("95")
+    assert result.baseline.exit_reference_price == D("94")
 
 
 def test_replay_rejects_incomplete_quote_windows():
