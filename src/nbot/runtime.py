@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +20,56 @@ from .evidence import EvidenceStore
 from .paper import ExitReason, PaperExecutionPolicy, PaperTradeRejected
 
 LOG = logging.getLogger("nbot.runtime")
+HEALTH_STAGE_MAX_SECONDS = 900
+
+
+class HealthReporter:
+    """Refresh liveness during slow work while exposing long-running stages."""
+
+    def __init__(self, path: str | Path, interval_seconds: int) -> None:
+        self.path = path
+        self.interval_seconds = interval_seconds
+        self._lock = threading.Lock()
+        now = datetime.now(timezone.utc).isoformat()
+        self._payload: dict[str, object] = {
+            "status": "ok",
+            "stage": "starting",
+            "stage_started_at": now,
+            "cycle_number": 0,
+        }
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="nbot-health", daemon=True)
+        self._write()
+        self._thread.start()
+
+    def set_stage(self, stage: str) -> None:
+        with self._lock:
+            self._payload["status"] = "ok"
+            self._payload["stage"] = stage
+            self._payload["stage_started_at"] = datetime.now(timezone.utc).isoformat()
+
+    def update(self, values: dict[str, object]) -> None:
+        with self._lock:
+            self._payload.update(values)
+            self._payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+    def _write(self) -> None:
+        with self._lock:
+            payload = dict(self._payload)
+            payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+        write_health(self.path, payload)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_seconds):
+            try:
+                self._write()
+            except Exception:
+                LOG.exception("operational heartbeat refresh failed")
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=max(1, self.interval_seconds + 1))
+        self._write()
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -61,7 +112,14 @@ def check_health(path: str | Path, max_age_seconds: int = 180) -> tuple[bool, st
             return False, f"service status is {payload.get('status')!r}"
         if age < -30 or age > max_age_seconds:
             return False, f"heartbeat age is {age:.0f}s"
-        return True, f"healthy; heartbeat age {age:.0f}s"
+        stage = payload.get("stage")
+        stage_started_at = payload.get("stage_started_at")
+        if stage and stage_started_at:
+            stage_started = datetime.fromisoformat(str(stage_started_at)).astimezone(timezone.utc)
+            stage_age = (datetime.now(timezone.utc) - stage_started).total_seconds()
+            if stage_age > HEALTH_STAGE_MAX_SECONDS:
+                return False, f"service appears stalled in stage {stage!r} for {stage_age:.0f}s"
+        return True, f"healthy; heartbeat age {age:.0f}s; stage={stage or 'unknown'}"
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return False, f"health record unavailable or invalid: {exc}"
 
@@ -243,21 +301,27 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     interval = config.scan.interval_seconds
     failures = 0
     cycle_number = 0
+    health = HealthReporter(health_path, config.operations.health_interval_seconds)
     try:
         while not stopping:
             started = datetime.now(timezone.utc)
             try:
+                health.set_stage("observation")
                 cycle = app.run_observation_cycle()
                 engine = app.paper_engine(policy)
                 if not once and (cycle.decisions.shortlist or engine.open_trades):
+                    health.set_stage("stream_supervision")
                     _run_stream_window(app, cycle, policy, interval, lambda: stopping)
                 elif not once:
+                    health.set_stage("idle_wait")
                     _wait_without_stream(interval, lambda: stopping)
                 failures = 0
                 cycle_number += 1
                 payload = {
                     "status": "ok",
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "stage": "cycle_complete",
+                    "stage_started_at": datetime.now(timezone.utc).isoformat(),
+                    "last_cycle_completed_at": datetime.now(timezone.utc).isoformat(),
                     "cycle_number": cycle_number,
                     "scan_id": cycle.decisions.scan_id,
                     "eligible_symbols": len(cycle.snapshot.eligible_symbols),
@@ -270,7 +334,7 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     "paper_safe_hold": engine.safe_hold,
                     "evidence_safe_hold": store.safe_hold,
                 }
-                write_health(health_path, payload)
+                health.update(payload)
                 LOG.info(
                     "cycle=%s scan_id=%s eligible=%s decisions=%s shortlist=%s "
                     "paper_equity=%s open_positions=%s resets=%s",
@@ -283,9 +347,10 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
             except Exception:
                 failures += 1
                 LOG.exception("observation/paper cycle failed (%s consecutive)", failures)
-                write_health(health_path, {
+                health.update({
                     "status": "error",
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "stage": "error",
+                    "stage_started_at": datetime.now(timezone.utc).isoformat(),
                     "consecutive_failures": failures,
                     "paper_equity_usdt": str(engine.equity),
                     "paper_open_positions": len(engine.open_trades),
@@ -299,6 +364,7 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
             if (datetime.now(timezone.utc) - started).total_seconds() > interval * 2:
                 LOG.warning("observation and paper supervision cycle exceeded twice the configured interval")
     finally:
+        health.close()
         store.close()
         for sig, handler in previous.items():
             signal.signal(sig, handler)
