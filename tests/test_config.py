@@ -57,6 +57,13 @@ def test_risk_policy_cannot_be_relaxed_above_frozen_baseline():
         PaperConfig(max_gross_leverage=Decimal("1.1"))
 
 
+def test_paper_entry_deviation_guard_has_a_strict_one_percent_ceiling():
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_entry_deviation_fraction=Decimal("0.0101"))
+    with pytest.raises(ConfigurationError):
+        PaperConfig(max_entry_deviation_fraction=Decimal("-0.0001"))
+
+
 def test_float_money_or_risk_values_are_rejected():
     with pytest.raises(ConfigurationError):
         PaperConfig(starting_equity_usdt=10000.10)
