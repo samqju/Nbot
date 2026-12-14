@@ -89,6 +89,7 @@ class DatasetBuilder:
         feature_schema_id: str = FEATURE_SCHEMA_ID,
         label_rule_version: str = "realized-after-cost-v1",
         maturity_rule_version: str = MATURITY_RULE_VERSION,
+        archive_dir: str | None = None,
     ) -> None:
         if not isinstance(code_revision, str) or not code_revision.strip():
             raise ValueError("code_revision must be non-empty")
@@ -100,7 +101,8 @@ class DatasetBuilder:
         self._feature_schema_id = feature_schema_id
         self._label_rule_version = label_rule_version
         self._maturity_rule_version = maturity_rule_version
-        self._projector = OutcomeProjector(evidence_store, label_rule_version)
+        self._archive_dir = archive_dir
+        self._projector = OutcomeProjector(evidence_store, label_rule_version, archive_dir)
 
     def build(self, build_as_of_ms: int) -> DatasetBuildResult:
         if type(build_as_of_ms) is not int or build_as_of_ms < 0:
@@ -114,7 +116,10 @@ class DatasetBuilder:
             raise DatasetBuildError(str(exc)) from exc
 
         records = [
-            record for record in self._store.iter_records()
+            record for record in (
+                self._store.iter_records_with_archive(self._archive_dir)
+                if self._archive_dir is not None else self._store.iter_records()
+            )
             if _record_time_ms(record) <= build_as_of_ms
             and not record.record_type.startswith("outcome.")
             and record.record_type not in {"dataset.row", "dataset.manifest"}
