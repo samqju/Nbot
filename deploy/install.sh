@@ -47,6 +47,11 @@ fi
 "$SOURCE_DIR/.venv/bin/python" -m pip install --upgrade pip
 "$SOURCE_DIR/.venv/bin/python" -m pip install "$SOURCE_DIR"
 
+# The systemd service runs as nbot; keep application files root-owned but
+# readable/traversable by its group. The service must not modify its code.
+chown -R root:nbot "$SOURCE_DIR"
+chmod 0750 "$SOURCE_DIR"
+
 if [[ ! -f /etc/nbot/config.toml ]]; then
   install -o root -g nbot -m 0640 "$SOURCE_DIR/config/nbot.example.toml" /etc/nbot/config.toml
 else
