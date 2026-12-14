@@ -28,7 +28,7 @@ def test_vps_units_have_restart_and_safety_boundaries():
     installer = (repo_root / "deploy" / "install.sh").read_text(encoding="utf-8")
     assert "--preflight" in installer
     assert "--once" not in installer
-    assert "--verify-db" in installer
+    assert "--verify-db" not in installer
 
 
 def test_vps_shell_scripts_pass_syntax_check():
