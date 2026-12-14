@@ -367,7 +367,7 @@ class V6Application:
 
     def _candle_limit_for_interval(self, interval: str) -> int:
         # Bounded history windows: 4h/12h/24h/72h/72h respectively.
-        limits = {"1m": 240, "5m": 144, "15m": 96, "1h": 72, "4h": 18}
+        limits = {"1m": 240, "5m": 144, "15m": 96, "1h": 72, "4h": 60}
         requested = limits.get(interval, self.config.market.candle_history_limit)
         return min(1500, max(2, requested))
 
