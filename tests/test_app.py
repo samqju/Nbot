@@ -659,3 +659,41 @@ def test_raw_wss_updates_stay_in_memory_and_are_not_persisted(tmp_path):
         assert not any(item.record_type in {"market.stream_quote", "market.stream_trade"} for item in records)
     finally:
         store.close()
+
+def test_persistent_candle_cache_survives_application_restart(tmp_path):
+    path = tmp_path / "persistent-candles.sqlite3"
+    app, store, config = make_app(path)
+    try:
+        first = app.run_observation_cycle()
+        candle_count = sum(1 for item in store.iter_records() if item.record_type == "market.candles")
+        assert candle_count == 8
+        rows, payload_bytes = store.candle_cache_stats()
+        assert rows == 8
+        assert payload_bytes > 0
+
+        restarted_transport = FakeTransport()
+        restarted_adapter = BinancePublicMarketAdapter(
+            config.market, transport=restarted_transport,
+            now_fn=lambda: NOW, sleep_fn=lambda _: None,
+        )
+        restarted = V6Application(config, store, restarted_adapter)
+        second = restarted.run_observation_cycle()
+        after_count = sum(1 for item in store.iter_records() if item.record_type == "market.candles")
+        assert second.snapshot.snapshot_id == first.snapshot.snapshot_id
+        assert after_count == candle_count
+        assert not any(path.startswith("/fapi/v1/klines?") for path in restarted_transport.calls)
+    finally:
+        store.close()
+
+
+def test_candle_lookback_windows_are_bounded():
+    app, store, _ = make_app(":memory:")
+    try:
+        assert app._candle_limit_for_interval("1m") == 240
+        assert app._candle_limit_for_interval("5m") == 144
+        assert app._candle_limit_for_interval("15m") == 96
+        assert app._candle_limit_for_interval("1h") == 72
+        assert app._candle_limit_for_interval("4h") == 18
+    finally:
+        store.close()
+
