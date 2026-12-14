@@ -200,27 +200,18 @@ def test_duplicate_symbol_position_is_rejected():
         )
 
 
-def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
+def test_aggregate_open_risk_limit_blocks_additional_positions():
     book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
-    for index in range(20):
+    for index in range(9):
         name = f"ALT{index}USDT"
-        try:
-            book.open_trade(
-                decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
-            )
-        except PaperTradeRejected as exc:
-            if exc.reason_code not in {
-                "AGGREGATE_OPEN_RISK_LIMIT", "BELOW_MARKET_MINIMUM_QUANTITY"
-            }:
-                raise
-            break
-
-    aggregate_risk = sum(
-        (trade.planned_stop_risk for trade in book.open_trades), Decimal("0")
-    )
-    assert aggregate_risk <= Decimal("90")
-    assert aggregate_risk > Decimal("0")
-    assert any(trade.planned_stop_risk < Decimal("10") for trade in book.open_trades)
+        book.open_trade(
+            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+        )
+    with pytest.raises(PaperTradeRejected, match="AGGREGATE_OPEN_RISK_LIMIT"):
+        book.open_trade(
+            decision(name="ALT9USDT"), rules("ALT9USDT"), quote("ALT9USDT"),
+            Decimal("50"), NOW_MS,
+        )
 
 
 def test_gross_exposure_never_exceeds_virtual_equity():
