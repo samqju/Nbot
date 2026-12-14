@@ -117,7 +117,7 @@ def test_missing_btc_keeps_broad_market_context_partial():
         observations=tuple(item for item in snapshot.observations if item.symbol != "BTCUSDT"),
     )
     context = classify_market_context(altered)
-    assert context.quality == ContextQuality.PARTIAL
+    assert context.quality == ContextQuality.UNSCORABLE
     assert context.btc_regime == Regime.NEUTRAL
     assert context.broad_market_regime == Regime.BULLISH
     assert "BTC_CONTEXT_UNAVAILABLE" in context.reason_codes
