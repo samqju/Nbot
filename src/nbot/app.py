@@ -607,7 +607,7 @@ class V6Application:
         record_id = stable_id(
             "v6-evidence", "market.stream_quote_window.batch",
             *(
-                f"{item.symbol}:{item.window_start_ms}:{item.source_digest}:{int(item.complete)}"
+                f"{item.symbol}:{item.window_start_ms}:{item.stream_generation}:{item.source_digest}:{int(item.complete)}"
                 for item in ordered
             ),
         )
