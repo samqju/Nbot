@@ -134,7 +134,9 @@ def classify_market_context(
                 broad_regime = Regime.SIDEWAYS
 
     quality = ContextQuality.UNSCORABLE if "MARKET_COVERAGE_BELOW_MINIMUM" in reasons else (
-        ContextQuality.PARTIAL if reasons else ContextQuality.COMPLETE
+        ContextQuality.PARTIAL
+        if snapshot.coverage.status.value != "COMPLETE" or reasons
+        else ContextQuality.COMPLETE
     )
     if "BTC_CONTEXT_UNAVAILABLE" in reasons:
         quality = ContextQuality.UNSCORABLE
