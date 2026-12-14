@@ -799,7 +799,13 @@ class V6Application:
                 max_reconnects=max_reconnects,
             )
         finally:
-            self.mark_market_stream_disconnected()
+            if stop_event.is_set():
+                self.flush_stream_quote_windows(
+                    current_time_ms(), finalize_symbols=tuple(symbols),
+                    reason_code="STREAM_STOPPED",
+                )
+            else:
+                self.mark_market_stream_disconnected()
 
     def paper_engine(self, policy: PaperExecutionPolicy) -> PaperEngine:
         """Return the app-owned paper book, restoring it from evidence on first use."""
