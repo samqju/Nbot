@@ -340,7 +340,9 @@ def test_app_fetches_and_persists_funding_history_before_paper_close(tmp_path):
         assert closed.funding_cost > 0
         assert closed.funding_source == "binance_usdm_funding_rate_history"
         record_types = [item.record_type for item in store.iter_records()]
-        assert record_types[-2:] == ["market.funding_history", "paper.trade.closed"]
+        assert record_types[-3:] == [
+            "market.funding_history", "market.snapshot", "paper.trade.closed"
+        ]
     finally:
         store.close()
 
@@ -363,8 +365,8 @@ def test_complete_m1_vertical_slice_replays_identical_paper_outcome(tmp_path):
             trade.trade_id, exit_quote, exit_time, None, ExitReason.TIME, policy()
         )
         assert closed.status.value == "CLOSED"
-        assert [item.record_type for item in store.iter_records()][-2:] == [
-            "market.funding_history", "paper.trade.closed"
+        assert [item.record_type for item in store.iter_records()][-3:] == [
+            "market.funding_history", "market.snapshot", "paper.trade.closed"
         ]
         expected_equity = Decimal("10000") + closed.net_pnl
         restarted = V6Application(config, store).paper_engine(policy())
