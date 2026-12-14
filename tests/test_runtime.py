@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nbot.config import StorageConfig
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, verify_database, write_health, _wait_without_stream
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, preflight, verify_database, write_health, _wait_without_stream
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -51,6 +51,20 @@ def test_database_verify_and_online_backup(tmp_path: Path):
     ok, message = verify_database(backup)
     assert ok
     assert "integrity ok" in message
+
+
+def test_preflight_validates_config_and_evidence_without_market_access(tmp_path: Path):
+    config_path = tmp_path / "config.toml"
+    database_path = tmp_path / "state.sqlite3"
+    config_path.write_text(
+        f'[storage]\\nsqlite_path = "{database_path}"\\n',
+        encoding="utf-8",
+    )
+    ok, message = preflight(config_path)
+    assert ok
+    assert "preflight ok" in message
+    assert "evidence records=0" in message
+    assert database_path.exists()
 
 
 def test_invalid_health_file_fails_closed(tmp_path: Path):
