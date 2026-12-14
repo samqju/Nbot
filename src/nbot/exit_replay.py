@@ -87,6 +87,7 @@ def quote_windows_from_records(
                     ),
                     complete=raw.get("complete"),
                     source_digest=raw.get("source_digest"),
+                    reason_code=raw.get("reason_code"),
                 )
             except (QuoteReplayError, ExitReplayEvidenceError) as exc:
                 raise ExitReplayEvidenceError("invalid quote-window evidence") from exc
