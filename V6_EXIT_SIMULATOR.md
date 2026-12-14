@@ -27,7 +27,7 @@ Missing, incomplete, duplicate, discontinuous, or cross-generation quote windows
 
 - LONG exits use bid-side evidence; SHORT exits use ask-side evidence.
 - Stops and favorable barriers are evaluated with the appropriate side's OHLC.
-- If a stop and a favorable barrier may both have been touched in one minute, the stop wins.
+- If a stop and a favorable barrier may both have been touched in one minute, the stop wins. If a break-even/trailing stop is activated and the same minute's adverse extreme could also touch it, the newly raised stop is treated as hit; unknown intraminute ordering is resolved against the candidate.
 - A stop fill uses the adverse observed OHLC extreme for that minute, then applies the trade's stored adverse-slippage fraction and tick rounding. This is deliberately more pessimistic than assuming a fill exactly at the stop trigger.
 - Simulated exits pay the trade's stored taker fee and adverse slippage. No arbitrary quote-freshness default is supplied: the caller must set a maximum quote age, and stale minute summaries or terminal quotes are rejected. Entry fee is allocated proportionally across partial and final quantities.
 - Funding events are applied to the quantity held before actions in that minute. Positive funding costs are debited; funding credits are not assumed. This avoids optimistic credits and is conservative where event ordering inside a one-minute summary is unknown.
