@@ -551,3 +551,78 @@ def archive_evidence_database(database_path: str | Path, archive_dir: str | Path
                 temporary_segment.unlink()
     except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         return False, f"archive failed safely: {exc}"
+
+
+def restore_evidence_archive(archive_dir: str | Path, destination: str | Path) -> tuple[bool, str]:
+    """Rebuild a new evidence database from a fully verified archive; never overwrite."""
+    root = Path(archive_dir).expanduser()
+    target = Path(destination).expanduser()
+    if target.exists():
+        return False, f"restore destination already exists; refusing to overwrite: {target}"
+    valid, message = verify_evidence_archive(root)
+    if not valid:
+        return False, "archive restore refused: " + message
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    schema_version = manifest.get("schema_version")
+    if type(schema_version) is not int or schema_version < 1:
+        return False, "archive has no valid evidence schema version"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=target.name + ".", suffix=".archive-restore.tmp", dir=target.parent
+    )
+    os.close(fd)
+    os.unlink(temporary_name)
+    temporary = Path(temporary_name)
+    store = None
+    try:
+        store = EvidenceStore(StorageConfig(
+            sqlite_path=str(temporary),
+            schema_version=schema_version,
+        ))
+        restored = 0
+        for segment in manifest["segments"]:
+            with gzip.open(root / segment["file"], "rt", encoding="utf-8") as stream:
+                for line in stream:
+                    item = json.loads(line)
+                    fields = item["fields"]
+                    result = store.append(RecordEnvelope(
+                        record_id=fields["record_id"],
+                        record_type=fields["record_type"],
+                        schema_version=fields["schema_version"],
+                        occurred_at=datetime.fromisoformat(fields["occurred_at"]),
+                        payload=json.loads(fields["payload_json"]),
+                        config_digest=fields["config_digest"],
+                    ))
+                    if result.sequence != item["sequence"] or result.record_hash != item["record_hash"]:
+                        raise EvidenceError(
+                            f"restored record differs from archive at sequence {item['sequence']}"
+                        )
+                    restored += 1
+        report = store.verify_integrity()
+        if store.safe_hold or not report.ok or restored != manifest["total_records"]:
+            raise EvidenceError("restored evidence database failed final verification")
+        store.close()
+        store = None
+        check = sqlite3.connect(temporary)
+        try:
+            checkpoint = check.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if int(checkpoint[0]):
+                raise EvidenceError("restored database WAL checkpoint remained busy")
+            integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise EvidenceError(f"restored SQLite integrity check failed: {integrity}")
+        finally:
+            check.close()
+        if target.exists():
+            raise EvidenceError("restore destination appeared during restore; refusing to overwrite")
+        os.replace(temporary, target)
+        return True, f"archive restored and verified; records={restored}; destination={target}"
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RuntimeError) as exc:
+        return False, f"archive restore failed safely: {exc}"
+    finally:
+        if store is not None:
+            store.close()
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(str(temporary) + suffix)
+            if candidate.exists():
+                candidate.unlink()
