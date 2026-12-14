@@ -1046,9 +1046,20 @@ class V6Application:
         trade_id: str,
         quote: BookQuote,
         reference_time_ms: int,
-        funding: FundingEvidence,
+        funding: FundingEvidence | None,
         policy: PaperExecutionPolicy,
     ) -> PaperTrade:
-        return self.paper_engine(policy).evaluate_stop(
-            trade_id, quote, reference_time_ms, funding
+        engine = self.paper_engine(policy)
+        trade = next((item for item in engine.open_trades if item.trade_id == trade_id), None)
+        if trade is None:
+            raise PaperTradeRejected("UNKNOWN_TRADE")
+        triggered = (
+            quote.bid_price <= trade.stop_price
+            if trade.side.value == "LONG"
+            else quote.ask_price >= trade.stop_price
         )
+        if triggered:
+            return self.close_paper_trade(
+                trade_id, quote, reference_time_ms, funding, ExitReason.STOP, policy,
+            )
+        return engine.evaluate_stop(trade_id, quote, reference_time_ms, funding)
