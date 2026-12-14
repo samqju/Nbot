@@ -2,7 +2,7 @@
 
 ## Scope and safety
 
-The installed service scans the public market on its configured cadence. A separate position supervisor keeps WebSocket market-data monitoring active across scans whenever paper positions are open, and subscribes only to those open positions. New entries use fresh symbol-specific REST book quotes; WSS is used for continuous open-position supervision. The service automatically opens eligible simulated paper positions and monitors their protective stops. It never sends exchange orders and must not be given exchange API credentials. Only completed candle history, decision evidence, trade lifecycle events, funding evidence, and reset events are persisted. Raw WSS quote/trade updates remain in bounded in-memory state and are discarded as they are superseded. A VPS soak is a runtime reliability test, not evidence of profitability or model qualification.
+The installed service scans the public market on its configured cadence. A separate position supervisor keeps WebSocket market-data monitoring active across scans whenever paper positions are open, and subscribes only to those open positions. New entries use fresh symbol-specific REST book quotes; WSS is used for continuous open-position supervision. The service automatically opens eligible simulated paper positions and monitors their protective stops. It never sends exchange orders and must not be given exchange API credentials. Only completed candle history, decision evidence, trade lifecycle events, funding evidence, reset events, and compact one-minute `market.stream_quote_window` summaries are persisted. Raw WSS quote/trade ticks remain in bounded in-memory state and are discarded when their window/trade is finalized; raw tick sequences are not written to SQLite. A VPS soak is a runtime reliability test, not evidence of profitability or model qualification.
 
 ## Requirements
 
@@ -13,15 +13,28 @@ Ubuntu Server 24.04 LTS (recommended) or another systemd Linux distribution with
 For a normal unattended VPS, use the system installation. It needs administrator permission because it creates a dedicated service account, writes protected system folders, and enables services at boot. Copy and run this single command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | sudo bash -s -- system
 ```
 
-The bootstrap downloads an immutable, CI-checked V6 source commit (not a moving branch), installs the required Python virtual-environment packages on apt-based Linux, checks configuration and evidence integrity, performs a public Binance market-data connectivity preflight, and enables the service, heartbeat check, and daily backup. The Nbot process itself runs as the unprivileged `nbot` account. It preserves an existing `/etc/nbot/config.toml` and all evidence data. Review that config before relying on the service.
+The bootstrap downloads the immutable CI-checked source commit pinned in `deploy/quick-install.sh`, installs the required Python virtual-environment packages on apt-based Linux, checks configuration and evidence integrity, performs a public Binance market-data connectivity preflight, and enables the service, heartbeat check, and daily backup. The Nbot process itself runs as the unprivileged `nbot` account. It preserves an existing `/etc/nbot/config.toml` and evidence database. Review that config before relying on the service.
 
+## Fresh installation on a disposable VPS
+
+The normal installer preserves the configured evidence database. For a deliberately fresh V6 deployment where the old paper database is disposable, stop the old service and remove only the configured SQLite database and its sidecars before running the installer. The existing configuration is preserved:
+
+```bash
+sudo systemctl stop nbot.service nbot-healthcheck.timer nbot-backup.timer 2>/dev/null || true
+sudo rm -f /var/lib/nbot/nbot.sqlite3 /var/lib/nbot/nbot.sqlite3-wal /var/lib/nbot/nbot.sqlite3-shm
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | sudo bash -s -- system
+```
+
+The command above assumes the standard system database path. If `/etc/nbot/config.toml` specifies a different `storage.sqlite_path`, remove that database and its `-wal`/`-shm` sidecars instead. Do not remove `/etc/nbot/config.toml`; the installer keeps it. The service starts with a new empty evidence ledger and rebuilds its disposable working candle cache.
+
+For a no-sudo user installation, stop the user service and remove the configured user database (the default is `~/.local/state/nbot/nbot.sqlite3`) and sidecars before running the user installer. Fresh deletion is intentional and irreversible; do it only when the previous paper evidence is no longer needed.
 A no-sudo user installation is also available:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | bash
 ```
 
 This installs into your home directory and uses systemd user services. It does not modify system files or create a system account. Important: unattended operation after logout/reboot requires the VPS administrator to enable systemd lingering for your account. If you cannot confirm lingering is enabled, use the system installation above for a VPS that must run continuously.
@@ -52,6 +65,15 @@ systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 When no opportunities are shortlisted and no positions are open, the service still waits for the configured scan interval before starting another scan. The wait checks shutdown signals frequently. The position-stream supervisor runs on its own thread and SQLite connection while the main thread performs the next market scan. It refreshes subscriptions when the open-position set changes and retries failed streams with bounded backoff. WSS remains inactive when no paper positions are open. The heartbeat is refreshed independently every `operations.health_interval_seconds` (30 seconds by default), including while a scan or continuous WebSocket supervision is running. It also reports scan duration separately from the scheduled wait, a rolling window of the last 20 successful scan durations, the fraction completed within three minutes, and the current consecutive-success count. `scan_latency_gate_passed` and `twenty_cycle_gate_passed` are instrumentation signals only; they do not replace the separate 24–72 hour soak, stream-health, rate-limit, or no-overlap checks. It reports the current runtime stage and the last completed cycle's simulated equity, open positions, reset count, and safe-hold status. A stage lasting more than 30 minutes is treated as stalled even if the process heartbeat continues. Graceful service shutdown allows up to 30 minutes for an in-progress synchronous market observation to finish; a stop can therefore take longer than a typical scan. The health file is not a substitute for external monitoring.
 
 
+## Offline exit-policy research
+
+The installed research command is available without exchange credentials:
+
+```bash
+sudo -u nbot /opt/nbot/.venv/bin/nbot-exit-research --help
+```
+
+It reads the SQLite database in read-only mode, verifies SQLite integrity and the complete evidence hash chain, reconstructs eligible closed trades, and compares one explicitly parameterized exit candidate with the initial-stop-only baseline. It reports exclusions, evidence coverage, net expectancy, profit factor, realized close-to-close drawdown, tail losses, holding time, chronological out-of-sample folds, fold stability, and a daily-cluster bootstrap interval. All candidate exit thresholds must be supplied explicitly; no production defaults are implied. The current simulator still rejects unsupported partial-close/stop-amendment histories and missing/incomplete quote coverage. This report is research only: it does not activate exit policies or authorize live trading. See [V6 Exit Research Runner](../V6_EXIT_RESEARCH_RUNNER.md).
 ## Historical candle bootstrap and recovery
 
 The application uses Binance USD-M completed candles as historical structure inputs. Its bounded lookback policy is 1m=4h (240 bars), 5m=12h (144 bars), 15m=24h (96 bars), 1h=72h (72 bars), and 4h=10 days (60 bars; extended because broader swing structure needs more than 18 bars). Only the intervals enabled and required by the configured full-universe/deep-structure stages are requested. These are initial engineering windows, not claims of strategy optimality; change them only with a versioned research-policy review.
@@ -93,7 +115,7 @@ For a safe in-place update of the existing system installation, first create and
 sudo /opt/nbot/deploy/backup.sh
 sudo ls -lh /var/backups/nbot/
 sudo systemctl stop nbot
-curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/work/v6-clean-architecture/deploy/quick-install.sh | sudo bash -s -- system
+curl -fsSL https://raw.githubusercontent.com/samqju/Nbot/main/deploy/quick-install.sh | sudo bash -s -- system
 sudo systemctl status nbot --no-pager
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --check --health-file /var/lib/nbot/health.json
 sudo -u nbot /opt/nbot/.venv/bin/python -m nbot --config /etc/nbot/config.toml --verify-db
