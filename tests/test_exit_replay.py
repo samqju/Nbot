@@ -172,10 +172,13 @@ from nbot.domain import DecisionStatus, Side
 from nbot.market import BookQuote, MarketSymbol
 from nbot.paper import ExitReason, FundingEvidence, PaperEngine, PaperExecutionPolicy
 from nbot.exit_replay import build_trade_replay_evidence
+from nbot.exit_replay_batch import build_trade_replay_evidence_batch
+from nbot.exit_policy import ExitPolicyParameters
+from nbot.exit_research import evaluate_exit_policy_records
 
 
 def test_build_trade_replay_evidence_joins_exact_closed_trade_sources():
-    now_ms = 1_765_000_000_000
+    now_ms = (1_765_000_000_000 // 60_000) * 60_000
     decision_time = datetime.fromtimestamp(now_ms / 1000, timezone.utc)
     item = Decision(
         decision_id="decision-replay-1",
@@ -231,11 +234,10 @@ def test_build_trade_replay_evidence_joins_exact_closed_trade_sources():
     close_record = emitted.pop()
 
     first_start = now_ms // 60_000 * 60_000
-    second_start = first_start + 60_000
     quote_record = envelope("market.stream_quote_window", {
         "as_of_ms": exit_time_ms,
-        "window_count": 2,
-        "windows": [raw_window(start=first_start), raw_window(start=second_start)],
+        "window_count": 1,
+        "windows": [raw_window(start=first_start)],
     })
     funding_record = envelope("market.funding_history", {
         "symbol": "BTCUSDT",
@@ -253,7 +255,38 @@ def test_build_trade_replay_evidence_joins_exact_closed_trade_sources():
     assert evidence.opened.trade_id == opened.trade_id
     assert evidence.closed.exit_time_ms == closed.exit_time_ms
     assert evidence.funding.source_digest == "f" * 64
-    assert len(evidence.quote_windows) == 2
+    assert len(evidence.quote_windows) == 1
+
+    records = [open_record, quote_record, funding_record, close_record]
+    batch = build_trade_replay_evidence_batch(records)
+    assert batch.trade_ids == (opened.trade_id,)
+    assert len(batch.evidence_items) == 1
+    assert batch.excluded_reasons == {}
+
+    run = evaluate_exit_policy_records(
+        records,
+        ExitPolicyParameters(
+            breakeven_activation_r=D("99"),
+            partial_take_profit_r=D("99"),
+            partial_close_fraction=D("0.5"),
+            trailing_activation_r=D("99"),
+            trailing_distance_r=D("1"),
+            max_holding_seconds=3600,
+        ),
+        starting_equity_usdt=D("10000"),
+        maximum_quote_age_ms=30_000,
+        train_observations=2,
+        test_observations=2,
+        embargo_ms=0,
+        bootstrap_samples=100,
+        bootstrap_seed=7,
+    )
+    assert run.records_scanned == 4
+    assert run.trade_ids_found == 1
+    assert run.evidence_reconstructed_count == 1
+    assert run.report.eligible_trade_count == 1
+    assert run.report.coverage_fraction == D("1")
+    assert run.report.out_of_sample_candidate is None
 
 
 def test_build_trade_replay_evidence_rejects_unresolved_lifecycle():
