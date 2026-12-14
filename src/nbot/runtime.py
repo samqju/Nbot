@@ -225,6 +225,69 @@ def backup_database(source: str | Path, destination: str | Path) -> None:
         verifier.close()
 
 
+def restore_database(backup_path: str | Path, destination: str | Path) -> tuple[bool, str]:
+    """Restore a verified backup to a new path without overwriting existing data."""
+    source_path = Path(backup_path).expanduser()
+    destination_path = Path(destination).expanduser()
+    if not source_path.is_file():
+        return False, f"backup does not exist: {source_path}"
+    if destination_path.exists():
+        return False, f"restore destination already exists; refusing to overwrite: {destination_path}"
+    if source_path.resolve() == destination_path.resolve():
+        return False, "restore source and destination must be different files"
+    temporary_path = destination_path.with_name(destination_path.name + ".restore.tmp")
+    source = None
+    target = None
+    verifier = None
+    try:
+        source = sqlite3.connect(
+            f"file:{source_path}?mode=ro", uri=True, timeout=10
+        )
+        schema_version = int(source.execute("PRAGMA user_version").fetchone()[0])
+        if schema_version < 1:
+            raise RuntimeError("backup has no initialized Nbot schema")
+        destination_path.parent.mkdir(parents=True, exist_ok=True)
+        if temporary_path.exists():
+            temporary_path.unlink()
+        target = sqlite3.connect(temporary_path)
+        source.backup(target)
+        result = target.execute("PRAGMA integrity_check").fetchone()[0]
+        target.close()
+        target = None
+        source.close()
+        source = None
+        if result != "ok":
+            raise RuntimeError(f"restored SQLite integrity check failed: {result}")
+        verifier = EvidenceStore(StorageConfig(
+            sqlite_path=str(temporary_path),
+            schema_version=schema_version,
+        ))
+        report = verifier.verify_integrity()
+        if verifier.safe_hold or not report.ok:
+            raise RuntimeError(
+                "restored evidence-chain verification failed: "
+                + (report.error or "evidence store entered safe hold")
+            )
+        verifier.close()
+        verifier = None
+        os.replace(temporary_path, destination_path)
+        return True, (
+            f"restore verified; records={report.records_checked}; "
+            f"destination={destination_path}"
+        )
+    except Exception as exc:
+        return False, f"restore failed: {exc}"
+    finally:
+        if target is not None:
+            target.close()
+        if source is not None:
+            source.close()
+        if verifier is not None:
+            verifier.close()
+        if temporary_path.exists():
+            temporary_path.unlink()
+
+
 def _paper_policy(config: AppConfig) -> PaperExecutionPolicy:
     return PaperExecutionPolicy(
         taker_fee_fraction=config.paper.taker_fee_fraction,

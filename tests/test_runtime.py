@@ -7,7 +7,7 @@ from pathlib import Path
 from nbot.config import StorageConfig
 from nbot.domain import RecordEnvelope
 from nbot.evidence import EvidenceStore
-from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, _ContinuousStreamSupervisor, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, _ContinuousStreamSupervisor, backup_database, check_health, disk_usage_percent, load_config, network_preflight, preflight, restore_database, verify_database, write_health, _wait_without_stream, seconds_until_next_boundary
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -297,3 +297,28 @@ def test_continuous_stream_supervisor_keeps_stream_separate_and_restarts_on_posi
     finally:
         supervisor.close()
     assert closed_stores
+
+
+
+def test_verified_backup_can_be_restored_to_new_path_without_overwrite(tmp_path):
+    source = tmp_path / "source.sqlite3"
+    backup = tmp_path / "backup.sqlite3"
+    restored = tmp_path / "restored.sqlite3"
+    store = EvidenceStore(StorageConfig(sqlite_path=str(source)))
+    store.append(RecordEnvelope(
+        record_id="restore-record-1",
+        record_type="test.restore",
+        schema_version=1,
+        occurred_at=datetime.now(timezone.utc),
+        payload={"value": "preserve"},
+        config_digest="restore-test",
+    ))
+    store.close()
+    backup_database(source, backup)
+    ok, message = restore_database(backup, restored)
+    assert ok
+    assert "records=1" in message
+    assert verify_database(restored)[0]
+    ok, message = restore_database(backup, restored)
+    assert not ok
+    assert "refusing to overwrite" in message

@@ -5,7 +5,7 @@ import argparse
 import logging
 import sys
 
-from .runtime import check_health, load_config, network_preflight, preflight, run_service, verify_database
+from .runtime import check_health, load_config, network_preflight, preflight, restore_database, run_service, verify_database
 
 
 def main() -> int:
@@ -17,6 +17,8 @@ def main() -> int:
     parser.add_argument("--verify-db", action="store_true", help="verify the configured SQLite database")
     parser.add_argument("--preflight", action="store_true", help="validate config and evidence integrity without network access")
     parser.add_argument("--network-preflight", action="store_true", help="verify public Binance futures REST access without placing orders")
+    parser.add_argument("--restore-db", help="verified backup SQLite file to restore to a new destination")
+    parser.add_argument("--restore-to", help="new destination path for --restore-db; existing files are never overwritten")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.check:
@@ -31,6 +33,14 @@ def main() -> int:
         ok, message = network_preflight(args.config)
         print(message)
         return 0 if ok else 1
+    if args.restore_db:
+        if not args.restore_to:
+            parser.error("--restore-to is required with --restore-db")
+        ok, message = restore_database(args.restore_db, args.restore_to)
+        print(message)
+        return 0 if ok else 1
+    if args.restore_to:
+        parser.error("--restore-to requires --restore-db")
     if args.verify_db:
         try:
             config = load_config(args.config)
