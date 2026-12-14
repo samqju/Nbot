@@ -884,7 +884,10 @@ def test_app_persists_batched_wss_quote_windows_and_flushes_on_trade_close(tmp_p
             stream_quote(100, NOW_MS + 1000, "100.1", "100.2"), NOW_MS + 1000,
         )
         app.ingest_market_stream_event(
-            stream_quote(101, NOW_MS + 59000, "101", "101.2"), NOW_MS + 59000,
+            stream_quote(101, NOW_MS + 30000, "100.5", "100.6"), NOW_MS + 30000,
+        )
+        app.ingest_market_stream_event(
+            stream_quote(102, NOW_MS + 59000, "101", "101.2"), NOW_MS + 59000,
         )
         assert not any(
             item.record_type == "market.stream_quote_window"
@@ -894,15 +897,15 @@ def test_app_persists_batched_wss_quote_windows_and_flushes_on_trade_close(tmp_p
         assert complete_record is not None
         complete_window = complete_record.payload["windows"][0]
         assert complete_window["symbol"] == trade.symbol
-        assert complete_window["update_count"] == 2
+        assert complete_window["update_count"] == 3
         assert complete_window["bid_high"] == "101"
         assert complete_window["complete"] is True
 
         app.ingest_market_stream_event(
-            stream_quote(102, NOW_MS + 61000, "102", "102.1"), NOW_MS + 61000,
+            stream_quote(103, NOW_MS + 61000, "102", "102.1"), NOW_MS + 61000,
         )
         app.ingest_market_stream_event(
-            stream_quote(103, NOW_MS + 61500, "102.2", "102.3"), NOW_MS + 61500,
+            stream_quote(104, NOW_MS + 61500, "102.2", "102.3"), NOW_MS + 61500,
         )
         close_time = NOW_MS + 62000
         quote_type = type(next(
