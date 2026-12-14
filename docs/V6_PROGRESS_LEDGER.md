@@ -114,4 +114,16 @@ At the start of each session:
 - GitHub Actions run #376 on tested head `d646d37ca098480cd1aa01d6b549283c5aabe23a` passed: dependency consistency, Python compilation, deployment shell validation, **307 tests passed / 0 failed**, and the 10,000-record evidence append/integrity benchmark (integrity audit passed). Earlier runs exposed one obsolete stale-quote assertion; it was corrected and the final run passed.
 - VPS configuration and immutable installer pin are intentionally unchanged until this PR is merged and a new release pin is reviewed.
 
-**Next action:** merge PR #63 after confirming the passing check is attached to the latest branch head, then prepare a separate immutable installer-release-pin update.
+**Next action:** complete the release-pin and legacy-position recovery review in PR #64, then apply the tested release to the VPS with a backed-up configuration change.
+
+
+## Paper entry release and legacy-position recovery (2026-12-14)
+
+- PR #63 merged to main as `f2c4e54761f31604134a11f7d10be0b7776705cd`.
+- PR #64 updates the immutable quick-installer source pin to `1c3b5960a195d0ede7a89e482fccba617b03d052`, which includes the paper entry fix and a narrow legacy-config recovery path.
+- The legacy digest compatibility accepts only the prior five-slot config with the new entry-only deviation setting omitted. All other effective config values and the execution-cost policy must still match; otherwise recovery remains on safe hold.
+- GitHub Actions run #383 on tested head `39f5767e95d1e788c52832f19eec3baed3807b49` passed: dependency consistency, compilation, shell validation, **309 tests passed / 0 failed**, and the 10,000-record evidence append/integrity benchmark.
+- The 0.25% per-position stop-risk cap, 1.00% aggregate open-risk cap, and 1.0x gross-exposure cap remain unchanged.
+- No VPS config, running service, or evidence database has been modified by these PRs. The running VPS remains on its previous release until the pinned upgrade and backed-up slot setting are applied.
+
+**Next action:** merge PR #64 after confirming its passing check, then perform the controlled VPS upgrade and set the paper slot cap to 20.
