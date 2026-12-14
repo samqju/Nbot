@@ -212,11 +212,13 @@ class EvidenceStore:
                     "payload_json": existing["payload_json"],
                     "config_digest": existing["config_digest"],
                 }
-                if existing_fields != fields:
-                    raise EvidenceConflictError(f"record_id {record.record_id!r} already exists with different content")
+                # Validate the stored row before classifying a different payload as
+                # an ordinary ID collision. A modified row is ledger corruption.
                 if existing["record_hash"] != _hash_record(existing["previous_hash"], existing_fields):
                     self._safe_hold = True
                     raise EvidenceSafeHoldError("existing evidence record failed its hash check")
+                if existing_fields != fields:
+                    raise EvidenceConflictError(f"record_id {record.record_id!r} already exists with different content")
                 self._connection.execute("COMMIT")
                 return AppendResult(existing["sequence"], record.record_id, existing["record_hash"], False)
             last = self._connection.execute(
