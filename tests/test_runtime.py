@@ -6,7 +6,7 @@ from pathlib import Path
 
 from nbot.config import StorageConfig
 from nbot.evidence import EvidenceStore
-from nbot.runtime import backup_database, check_health, load_config, verify_database, write_health, _wait_without_stream
+from nbot.runtime import HealthReporter, HEALTH_STAGE_MAX_SECONDS, backup_database, check_health, load_config, verify_database, write_health, _wait_without_stream
 
 
 def test_load_toml_config_converts_interval_arrays(tmp_path: Path):
@@ -87,3 +87,41 @@ def test_empty_scan_wait_is_bounded_and_checks_shutdown(monkeypatch):
     monkeypatch.setattr(runtime.time, "sleep", stop_after_one_sleep)
     _wait_without_stream(60, lambda: calls["count"] > 0)
     assert calls["count"] == 1
+
+
+
+def test_health_reporter_refreshes_during_long_running_stage(tmp_path: Path):
+    import time
+
+    health_path = tmp_path / "health.json"
+    reporter = HealthReporter(health_path, interval_seconds=1)
+    try:
+        reporter.set_stage("observation")
+        first = json.loads(health_path.read_text(encoding="utf-8"))["updated_at"]
+        time.sleep(1.2)
+        second_payload = json.loads(health_path.read_text(encoding="utf-8"))
+        assert second_payload["updated_at"] > first
+        assert second_payload["stage"] == "observation"
+        assert second_payload["status"] == "ok"
+        ok, message = check_health(health_path)
+        assert ok
+        assert "stage=observation" in message
+    finally:
+        reporter.close()
+
+
+def test_health_check_rejects_a_stuck_runtime_stage(tmp_path: Path):
+    health_path = tmp_path / "health.json"
+    old_stage = datetime.fromtimestamp(
+        datetime.now(timezone.utc).timestamp() - HEALTH_STAGE_MAX_SECONDS - 10,
+        timezone.utc,
+    ).isoformat()
+    write_health(health_path, {
+        "status": "ok",
+        "stage": "observation",
+        "stage_started_at": old_stage,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    ok, message = check_health(health_path)
+    assert not ok
+    assert "appears stalled" in message
