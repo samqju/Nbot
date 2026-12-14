@@ -191,3 +191,40 @@ def test_archive_restore_refuses_existing_destination(tmp_path):
     ok, message = restore_evidence_archive(archive, existing)
     assert not ok
     assert "refusing to overwrite" in message
+
+
+
+def test_archive_backed_replay_reconciles_prefix_and_reads_live_suffix(tmp_path):
+    database = tmp_path / "replay.sqlite3"
+    archive = tmp_path / "replay-archive"
+    with EvidenceStore(StorageConfig(sqlite_path=str(database))) as store:
+        first = store.append(make_record("replay-1"))
+        second = store.append(make_record("replay-2", {"symbol": "ETHUSDT"}))
+        ok, message = archive_evidence_database(database, archive)
+        assert ok, message
+        third = store.append(make_record("replay-3", {"symbol": "SOLUSDT"}))
+        replayed = tuple(store.iter_records_with_archive(archive))
+        assert [item.record_id for item in replayed] == ["replay-1", "replay-2", "replay-3"]
+        assert [item.record_id for item in store.iter_records()] == [item.record_id for item in replayed]
+        assert replayed[-1].record_id == third.record_id
+        assert replayed[0].record_id == first.record_id
+        assert replayed[1].record_id == second.record_id
+
+
+def test_archive_backed_replay_refuses_live_prefix_divergence(tmp_path):
+    database = tmp_path / "replay-diverged.sqlite3"
+    archive = tmp_path / "replay-diverged-archive"
+    with EvidenceStore(StorageConfig(sqlite_path=str(database))) as store:
+        store.append(make_record("replay-anchor"))
+        ok, message = archive_evidence_database(database, archive)
+        assert ok, message
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        store._connection.execute(
+            "UPDATE evidence_records SET payload_json='{}' WHERE sequence=1"
+        )
+        try:
+            tuple(store.iter_records_with_archive(archive))
+        except Exception as exc:
+            assert "divergence" in str(exc) or "hash-chain" in str(exc)
+        else:
+            raise AssertionError("divergent archive/live evidence must be rejected")
