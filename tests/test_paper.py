@@ -572,3 +572,32 @@ def test_paper_replay_rejects_close_event_without_open_event(tmp_path):
         store.append(malformed)
         with pytest.raises(PaperRecoveryError):
             PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
+
+
+
+def test_restore_accepts_only_explicitly_compatible_legacy_config_for_open_positions(tmp_path):
+    policy = PaperExecutionPolicy(
+        Decimal("0.0005"), Decimal("0.0002"), 30000, "paper-cost-baseline-test-v1"
+    )
+    path = tmp_path / "legacy-paper-config.sqlite3"
+    with EvidenceStore(StorageConfig(sqlite_path=str(path))) as store:
+        legacy = PaperEngine(
+            PaperConfig(max_concurrent_positions=5), policy, "legacy-config",
+            event_sink=store.append,
+        )
+        opened = legacy.open_trade(
+            decision(), rules(), quote(), Decimal("95"), NOW_MS
+        )
+
+        restored = PaperEngine.restore_from_store(
+            PaperConfig(max_concurrent_positions=20), policy, "new-config", store,
+            compatible_config_digests=("legacy-config",),
+        )
+        assert not restored.safe_hold
+        assert len(restored.open_trades) == 1
+        assert restored.open_trades[0].trade_id == opened.trade_id
+
+        strict = PaperEngine.restore_from_store(
+            PaperConfig(max_concurrent_positions=20), policy, "new-config", store,
+        )
+        assert strict.safe_hold
