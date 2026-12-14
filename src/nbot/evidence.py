@@ -194,12 +194,12 @@ class EvidenceStore:
         fields = _record_fields(record)
         self._connection.execute("BEGIN IMMEDIATE")
         try:
-            report = self._check_chain()
-            if not report.ok:
-                self._safe_hold = True
-                raise EvidenceSafeHoldError(report.error or "evidence integrity is uncertain")
+            # Full SQLite + chain verification is performed at open and by explicit
+            # verify_integrity() audits. Repeating it for every append makes a cycle
+            # quadratic in ledger size. Here verify the touched duplicate or current
+            # tail row before extending the chain; the transaction serializes writers.
             existing = self._connection.execute(
-                "SELECT sequence, record_hash, record_type, schema_version, occurred_at, payload_json, config_digest "
+                "SELECT sequence, record_hash, previous_hash, record_type, schema_version, occurred_at, payload_json, config_digest "
                 "FROM evidence_records WHERE record_id = ?",
                 (record.record_id,),
             ).fetchone()
@@ -214,12 +214,35 @@ class EvidenceStore:
                 }
                 if existing_fields != fields:
                     raise EvidenceConflictError(f"record_id {record.record_id!r} already exists with different content")
+                if existing["record_hash"] != _hash_record(existing["previous_hash"], existing_fields):
+                    self._safe_hold = True
+                    raise EvidenceSafeHoldError("existing evidence record failed its hash check")
                 self._connection.execute("COMMIT")
                 return AppendResult(existing["sequence"], record.record_id, existing["record_hash"], False)
             last = self._connection.execute(
-                "SELECT sequence, record_hash FROM evidence_records ORDER BY sequence DESC LIMIT 1"
+                """SELECT sequence, record_id, record_type, schema_version, occurred_at,
+                          payload_json, config_digest, previous_hash, record_hash
+                   FROM evidence_records ORDER BY sequence DESC LIMIT 1"""
             ).fetchone()
-            previous_hash = last["record_hash"] if last is not None else _GENESIS_HASH
+            if last is None:
+                previous_hash = _GENESIS_HASH
+            else:
+                tail_fields = {
+                    "record_id": last["record_id"],
+                    "record_type": last["record_type"],
+                    "schema_version": last["schema_version"],
+                    "occurred_at": last["occurred_at"],
+                    "payload_json": last["payload_json"],
+                    "config_digest": last["config_digest"],
+                }
+                if (
+                    last["record_hash"] != _hash_record(last["previous_hash"], tail_fields)
+                    or len(last["record_hash"]) != 64
+                    or last["sequence"] < 1
+                ):
+                    self._safe_hold = True
+                    raise EvidenceSafeHoldError("evidence ledger tail failed its hash check")
+                previous_hash = last["record_hash"]
             record_hash = _hash_record(previous_hash, fields)
             cursor = self._connection.execute(
                 """INSERT INTO evidence_records
