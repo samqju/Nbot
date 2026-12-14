@@ -225,7 +225,15 @@ def _simulate(
         close_reference = window.bid_close if side_long else window.ask_close
 
         if stop_touched:
-            exit_reference = stop_reference
+            # OHLC has no tick ordering or stop-fill price. Use the adverse
+            # extreme of the touched side, not the stop trigger, to model gaps.
+            exit_reference = window.bid_low if side_long else window.ask_high
+            available_stop_depth = (
+                window.minimum_bid_quantity if side_long
+                else window.minimum_ask_quantity
+            )
+            if available_stop_depth < quantity:
+                raise ExitSimulationError("stop window lacks executable displayed depth")
             exit_time = window.window_end_ms
             exit_reason = "PROTECTIVE_STOP"
             break
@@ -267,8 +275,8 @@ def _simulate(
                     holding_seconds=holding_seconds,
                     quote_healthy=True,
                     exit_book_liquid=(
-                        window.minimum_bid_quantity >= quantity
-                        and window.minimum_ask_quantity >= quantity
+                        window.minimum_bid_quantity >= quantity if side_long
+                        else window.minimum_ask_quantity >= quantity
                     ),
                     stop_triggered=False,
                     partial_already_taken=partial_count > 0,
@@ -284,7 +292,10 @@ def _simulate(
                 close_quantity = (
                     close_quantity / trade.market_quantity_step_size
                 ).to_integral_value(rounding=ROUND_DOWN) * trade.market_quantity_step_size
-                if close_quantity <= 0 or close_quantity >= quantity:
+                if (
+                    close_quantity < trade.market_minimum_quantity
+                    or quantity - close_quantity < trade.market_minimum_quantity
+                ):
                     raise ExitSimulationError("partial quantity violates exchange step/minimum")
                 barrier = _reference_for_net_r(
                     trade,
