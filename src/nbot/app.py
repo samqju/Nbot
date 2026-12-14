@@ -647,17 +647,15 @@ class V6Application:
         on_quote=None,
     ) -> None:
         """Run shortlist bookTicker streams; every reconnect first captures and reconciles a REST snapshot."""
-        # Keep every open paper position subscribed even when it drops out of
-        # the latest shortlist. Open risk takes priority; remaining slots go to
-        # the current ranked shortlist, with a hard exchange-stream cap of 20.
+        # WSS is reserved exclusively for existing open paper positions.
+        # Candidate entries use one-shot REST bookTicker requests instead.
         open_symbols = (
             [trade.symbol for trade in self._paper_engine.open_trades]
             if self._paper_engine is not None else []
         )
-        shortlist_symbols = [item.symbol for item in cycle.decisions.shortlist]
-        symbols = list(dict.fromkeys(open_symbols + shortlist_symbols))[:20]
+        symbols = list(dict.fromkeys(open_symbols))[:20]
         if not symbols:
-            raise MarketDataError("cannot start a market stream without shortlisted symbols or open paper positions")
+            raise MarketDataError("cannot start a market stream without open paper positions")
         self.market_stream.set_active_symbols(symbols)
         self.trade_stream.set_active_symbols(symbols)
         stream_client = client or BinanceBookTickerStreamClient()

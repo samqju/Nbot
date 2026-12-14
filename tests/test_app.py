@@ -357,8 +357,10 @@ def test_application_stream_is_limited_to_shortlist_and_reconciles_after_disconn
     app, store, _ = make_app(tmp_path / "stream-app.sqlite3")
     try:
         cycle = app.run_observation_cycle()
-        assert app.activate_stream_shortlist(cycle)
-        expected = tuple(sorted(item.symbol for item in cycle.decisions.shortlist))
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        app.open_selected_paper_trade(cycle, selected.decision_id, stop, policy())
+        expected = tuple(sorted({trade.symbol for trade in app.paper_engine(policy()).open_trades}))
         assert app.market_stream.active_symbols == expected
         assert not app.market_stream.ready
         for index, name in enumerate(expected):
@@ -427,6 +429,9 @@ def test_application_runs_shortlist_stream_with_rest_reconciliation_callback(tmp
 
     try:
         cycle = app.run_observation_cycle()
+        selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
+        stop_price = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
+        app.open_selected_paper_trade(cycle, selected.decision_id, stop_price, policy())
         stop = asyncio.Event()
         received_quotes = []
         asyncio.run(app.run_market_stream(

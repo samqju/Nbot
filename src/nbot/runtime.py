@@ -230,13 +230,6 @@ def _wait_without_stream(duration: int, stopping) -> None:
 def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, duration: int, stopping) -> None:
     """Keep WSS live for one scan interval while supervising simulated entries and stops."""
     engine = app.paper_engine(policy)
-    attempted_decisions: set[str] = set()
-    selected_by_symbol = {
-        item.symbol: item
-        for item in cycle.decisions.decisions
-        if item.status.value == "SELECTED"
-    }
-
     def on_quote(quote, received_at_ms: int) -> None:
         if quote is None:
             return
@@ -275,28 +268,6 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
                 )
                 return
 
-        if book.safe_hold or book.reset_pending:
-            return
-        decision = selected_by_symbol.get(quote.symbol)
-        if decision is None or decision.decision_id in attempted_decisions:
-            return
-        attempted_decisions.add(decision.decision_id)
-        try:
-            trade = app.open_selected_paper_trade(
-                cycle, decision.decision_id, None, policy, require_live_stream=False
-            )
-            LOG.info(
-                "paper entry opened symbol=%s side=%s quantity=%s equity=%s",
-                trade.symbol, trade.side.value, trade.quantity, book.equity,
-            )
-        except PaperTradeRejected as exc:
-            LOG.info(
-                "paper entry skipped symbol=%s reason=%s",
-                decision.symbol, exc.reason_code,
-            )
-        except Exception:
-            book.enter_safe_hold()
-            LOG.exception("unexpected paper entry failure; account placed on safe hold")
 
     async def supervise() -> None:
         stop_event = asyncio.Event()
@@ -369,9 +340,31 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                 wait_seconds = seconds_until_next_boundary(
                     exchange_time_ms, interval, time.monotonic() - started_monotonic
                 )
-                if not once and (cycle.decisions.shortlist or engine.open_trades):
-                    health.set_stage("stream_supervision")
-                    _run_stream_window(app, cycle, policy, wait_seconds, lambda: stopping)
+                if not once:
+                    # Candidate entry checks run once per completed scan using
+                    # fresh REST quotes. WSS never creates new positions.
+                    for decision in cycle.decisions.shortlist:
+                        try:
+                            trade = app.open_selected_paper_trade(
+                                cycle, decision.decision_id, None, policy
+                            )
+                            LOG.info(
+                                "paper entry opened symbol=%s side=%s quantity=%s equity=%s",
+                                trade.symbol, trade.side.value, trade.quantity, engine.equity,
+                            )
+                        except PaperTradeRejected as exc:
+                            LOG.info("paper entry skipped symbol=%s reason=%s", decision.symbol, exc.reason_code)
+                        except Exception:
+                            engine.enter_safe_hold()
+                            LOG.exception("unexpected paper entry failure; account placed on safe hold")
+                            break
+                    engine = app.paper_engine(policy)
+                    if engine.open_trades:
+                        health.set_stage("stream_supervision")
+                        _run_stream_window(app, cycle, policy, wait_seconds, lambda: stopping)
+                    else:
+                        health.set_stage("idle_wait")
+                        _wait_without_stream(wait_seconds, lambda: stopping)
                 elif not once:
                     health.set_stage("idle_wait")
                     _wait_without_stream(wait_seconds, lambda: stopping)
