@@ -1,4 +1,6 @@
 from decimal import Decimal
+from pathlib import Path
+import tomllib
 
 import pytest
 
@@ -66,6 +68,7 @@ def test_configuration_digest_is_stable_and_sensitive_to_changes():
     assert first.digest() != changed.digest()
     assert len(first.digest()) == 64
 
+
 @pytest.mark.parametrize("kwargs", [
     {"max_concurrent_positions": 6},
     {"max_concurrent_positions": True},
@@ -83,6 +86,7 @@ def test_market_interval_list_and_integer_types_are_strict():
     with pytest.raises(ConfigurationError):
         MarketConfig(max_active_stream_symbols=True)
 
+
 def test_observation_cadence_defaults_to_ten_minutes_and_uses_five_minute_boundaries():
     from nbot.config import ScanConfig
 
@@ -97,3 +101,10 @@ def test_observation_cadence_must_be_a_multiple_of_five_minutes(interval):
 
     with pytest.raises(ConfigurationError):
         ScanConfig(interval_seconds=interval)
+
+
+def test_installer_example_config_uses_the_validated_75_percent_coverage_policy():
+    example_path = Path(__file__).parents[1] / "config" / "nbot.example.toml"
+    raw = tomllib.loads(example_path.read_text(encoding="utf-8"))
+    config = AppConfig.from_mapping({"scan": raw["scan"]})
+    assert config.scan.minimum_coverage_fraction == Decimal("0.75")
