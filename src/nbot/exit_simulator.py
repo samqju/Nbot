@@ -171,6 +171,16 @@ def _simulate(
         raise ExitSimulationError("trade has invalid original risk or quantity")
     if terminal.exit_time_ms is None:
         raise ExitSimulationError("closed trade has no terminal timestamp")
+    if (
+        terminal.exit_quote_time_ms is None
+        or terminal.exit_quote_time_ms <= trade.entry_quote_time_ms
+        or terminal.exit_quote_time_ms > terminal.exit_time_ms
+        or terminal.exit_bid is None or terminal.exit_ask is None
+        or terminal.exit_bid_quantity is None or terminal.exit_ask_quantity is None
+        or terminal.exit_bid <= 0 or terminal.exit_ask < terminal.exit_bid
+        or terminal.exit_bid_quantity <= 0 or terminal.exit_ask_quantity <= 0
+    ):
+        raise ExitSimulationError("terminal executable quote evidence is incomplete or invalid")
     if trade.entry_time_ms % 60_000 or terminal.exit_time_ms % 60_000:
         raise ExitSimulationError("trade boundaries must align to complete quote minutes")
     coverage = validate_quote_coverage(
