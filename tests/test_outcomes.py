@@ -291,18 +291,13 @@ def make_partial_closed_trade(store, amend_stop=True):
         "final-funding-record", "market.funding_history", 1,
         datetime.fromtimestamp(final_time / 1000, timezone.utc),
         {
-            "symbol": "BTCUSDT", "coverage_start_ms": NOW_MS - 1000,
+            "symbol": "BTCUSDT", "coverage_start_ms": partial_time,
             "coverage_end_ms": final_time, "source": "public-funding-history",
-            "source_digest": final_digest,
-            "events": [{
-                "funding_time_ms": funding_event.funding_time_ms,
-                "funding_rate": str(funding_event.funding_rate),
-                "mark_price": str(funding_event.mark_price),
-            }],
+            "source_digest": final_digest, "events": [],
         }, CONFIG_DIGEST,
     ))
     final_funding = FundingEvidence(
-        "BTCUSDT", NOW_MS - 1000, final_time, (funding_event,),
+        "BTCUSDT", partial_time, final_time, (),
         "public-funding-history", final_digest,
     )
     closed = engine.close_trade(
