@@ -95,7 +95,8 @@ class OutcomeProjector:
         paper_events: dict[str, list] = defaultdict(list)
         for record in records:
             if record.record_type not in {
-                "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved"
+                "paper.trade.opened", "paper.trade.closed", "paper.trade.unresolved",
+                "paper.trade.partially_closed", "paper.trade.stop_amended",
             }:
                 continue
             trade_id = record.payload.get("trade_id")
@@ -105,7 +106,9 @@ class OutcomeProjector:
 
         outcomes: list[OutcomeRecord] = []
         for trade_id in sorted(paper_events):
-            events = sorted(paper_events[trade_id], key=lambda item: (_record_time_ms(item), item.record_id))
+            # EvidenceStore iteration is append order. Preserve it: sorting equal-time
+            # lifecycle events by ID can silently reorder state transitions.
+            events = paper_events[trade_id]
             opens = [item for item in events if item.record_type == "paper.trade.opened"]
             terminals = [
                 item for item in events
