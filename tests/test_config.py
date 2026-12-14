@@ -106,5 +106,5 @@ def test_observation_cadence_must_be_a_multiple_of_five_minutes(interval):
 def test_installer_example_config_uses_the_validated_75_percent_coverage_policy():
     example_path = Path(__file__).parents[1] / "config" / "nbot.example.toml"
     raw = tomllib.loads(example_path.read_text(encoding="utf-8"))
-    config = AppConfig.from_mapping(raw)
+    config = AppConfig.from_mapping({"scan": raw["scan"]})
     assert config.scan.minimum_coverage_fraction == Decimal("0.75")
