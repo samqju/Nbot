@@ -173,10 +173,10 @@ def build_trade_replay_evidence(
         item for item in lifecycle
         if item.record_type in {"paper.trade.closed", "paper.trade.unresolved"}
     ]
+    if terminals and terminals[0].record_type == "paper.trade.unresolved":
+        raise ExitReplayEvidenceError("PAPER_TRADE_UNRESOLVED")
     if len(opens) != 1 or len(terminals) != 1 or lifecycle[0] != opens[0] or lifecycle[-1] != terminals[0]:
         raise ExitReplayEvidenceError("PAPER_LIFECYCLE_INCOMPLETE_OR_AMBIGUOUS")
-    if terminals[0].record_type != "paper.trade.closed":
-        raise ExitReplayEvidenceError("PAPER_TRADE_UNRESOLVED")
     try:
         opened = PaperTrade.from_record_envelope(opens[0])
         closed = PaperTrade.from_record_envelope(terminals[0])
