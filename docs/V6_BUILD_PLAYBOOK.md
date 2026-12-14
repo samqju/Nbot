@@ -92,7 +92,9 @@ These defaults define a conservative, reproducible research simulation; they are
 
 - Virtual starting equity: 10,000 USDT.
 - Maximum concurrent positions: 20 (a hard capacity ceiling, not a target).
-- Maximum planned loss at initial stop: 0.25% of current virtual equity per position.
+- Maximum position notional: 1,000 USDT.
+- Maximum planned loss at initial stop: the lower of 10 USDT or 0.10% of current virtual equity per position, including estimated entry/exit fees and slippage.
+- Portfolio aggregate open initial-stop risk remains capped at 1.00% of current virtual equity; gross notional remains capped at 1.0× equity. These portfolio ceilings can prevent all 20 slots from being filled.
 - Maximum aggregate open initial-stop risk: 1.00% of current virtual equity.
 - Maximum gross notional exposure: 1.0× virtual equity; no borrowing or leverage above 1× in the baseline.
 - No averaging down, martingale sizing, or adding to a losing position.

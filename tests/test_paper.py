@@ -80,7 +80,7 @@ def test_long_entry_uses_ask_adverse_slippage_and_market_lot_rounding():
     assert trade.entry_price > trade.entry_ask
     assert trade.quantity % Decimal("0.001") == 0
     assert trade.quantity <= Decimal("100")
-    assert trade.planned_stop_risk <= Decimal("25")
+    assert trade.planned_stop_risk <= Decimal("10")
     assert trade.entry_fee > 0
     assert trade.status == TradeStatus.OPEN
     assert len(book.events) == 1
@@ -95,7 +95,33 @@ def test_short_entry_uses_bid_adverse_slippage_and_stop_above_entry():
     )
     assert trade.entry_price < trade.entry_bid
     assert trade.stop_price > trade.entry_price
-    assert trade.planned_stop_risk <= Decimal("25")
+    assert trade.planned_stop_risk <= Decimal("10")
+
+
+def test_each_position_is_capped_at_1000_notional_and_10_dollars_risk():
+    config = PaperConfig(
+        max_position_notional_usdt=Decimal("1000"),
+        max_trade_risk_usdt=Decimal("10"),
+        per_trade_risk_fraction=Decimal("0.001"),
+    )
+    trade = engine(config=config).open_trade(
+        decision(), rules(), quote(), Decimal("95"), NOW_MS
+    )
+    assert trade.gross_notional <= Decimal("1000")
+    assert trade.planned_stop_risk <= Decimal("10")
+
+
+def test_tight_stop_may_size_position_to_notional_cap_before_risk_cap():
+    config = PaperConfig(
+        max_position_notional_usdt=Decimal("1000"),
+        max_trade_risk_usdt=Decimal("10"),
+        per_trade_risk_fraction=Decimal("0.001"),
+    )
+    trade = engine(config=config).open_trade(
+        decision(), rules(), quote(), Decimal("99.90"), NOW_MS
+    )
+    assert trade.gross_notional <= Decimal("1000")
+    assert trade.planned_stop_risk <= Decimal("10")
 
 
 def test_unselected_decision_cannot_open_a_paper_trade():
@@ -174,18 +200,27 @@ def test_duplicate_symbol_position_is_rejected():
         )
 
 
-def test_aggregate_open_risk_limit_blocks_additional_positions():
+def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
     book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
-    for index in range(4):
+    for index in range(20):
         name = f"ALT{index}USDT"
-        book.open_trade(
-            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
-        )
-    with pytest.raises(PaperTradeRejected, match="AGGREGATE_OPEN_RISK_LIMIT"):
-        book.open_trade(
-            decision(name="ALT4USDT"), rules("ALT4USDT"), quote("ALT4USDT"),
-            Decimal("50"), NOW_MS,
-        )
+        try:
+            book.open_trade(
+                decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+            )
+        except PaperTradeRejected as exc:
+            if exc.reason_code not in {
+                "AGGREGATE_OPEN_RISK_LIMIT", "BELOW_MARKET_MINIMUM_QUANTITY"
+            }:
+                raise
+            break
+
+    aggregate_risk = sum(
+        (trade.planned_stop_risk for trade in book.open_trades), Decimal("0")
+    )
+    assert aggregate_risk <= Decimal("90")
+    assert aggregate_risk > Decimal("0")
+    assert any(trade.planned_stop_risk < Decimal("10") for trade in book.open_trades)
 
 
 def test_gross_exposure_never_exceeds_virtual_equity():

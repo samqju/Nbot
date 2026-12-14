@@ -135,12 +135,14 @@ class PaperConfig:
     quote_freshness_limit_ms: int = 30000
     max_concurrent_positions: int = 20
     max_entry_deviation_fraction: Decimal = Decimal("0.0025")
-    per_trade_risk_fraction: Decimal = Decimal("0.0025")
+    max_position_notional_usdt: Decimal = Decimal("1000")
+    max_trade_risk_usdt: Decimal = Decimal("10")
+    per_trade_risk_fraction: Decimal = Decimal("0.001")
     aggregate_open_risk_fraction: Decimal = Decimal("0.01")
     max_gross_leverage: Decimal = Decimal("1.0")
 
     def __post_init__(self) -> None:
-        for name in ("starting_equity_usdt", "reset_threshold_fraction", "taker_fee_fraction", "adverse_slippage_fraction", "max_entry_deviation_fraction", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
+        for name in ("starting_equity_usdt", "reset_threshold_fraction", "taker_fee_fraction", "adverse_slippage_fraction", "max_entry_deviation_fraction", "max_position_notional_usdt", "max_trade_risk_usdt", "per_trade_risk_fraction", "aggregate_open_risk_fraction", "max_gross_leverage"):
             object.__setattr__(self, name, _decimal(getattr(self, name), name))
         if type(self.reset_enabled) is not bool:
             raise ConfigurationError("reset_enabled must be a boolean")
@@ -156,8 +158,10 @@ class PaperConfig:
         _integer(self.max_concurrent_positions, "max_concurrent_positions", 1, 20)
         if not Decimal("0") <= self.max_entry_deviation_fraction <= Decimal("0.01"):
             raise ConfigurationError("max_entry_deviation_fraction must be in [0, 0.01]")
-        if not Decimal("0") < self.per_trade_risk_fraction <= Decimal("0.0025"):
-            raise ConfigurationError("per_trade_risk_fraction cannot exceed the frozen 0.25% baseline")
+        if self.max_position_notional_usdt <= 0 or self.max_trade_risk_usdt <= 0:
+            raise ConfigurationError("position notional and per-trade risk caps must be positive")
+        if not Decimal("0") < self.per_trade_risk_fraction <= Decimal("0.001"):
+            raise ConfigurationError("per_trade_risk_fraction cannot exceed the new 0.10% account-equity baseline")
         if not Decimal("0") < self.aggregate_open_risk_fraction <= Decimal("0.01"):
             raise ConfigurationError("aggregate_open_risk_fraction cannot exceed the frozen 1% baseline")
         if not Decimal("0") < self.max_gross_leverage <= Decimal("1.0"):
@@ -264,10 +268,10 @@ class AppConfig:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def legacy_five_slot_paper_digest(self) -> str:
-        """Return the pre-entry-guard digest for a five-slot paper account.
+        """Return the exact pre-cap paper digest for a legacy five-slot account.
 
-        This narrowly supports recovery of positions opened before the 20-slot
-        and entry-deviation settings were introduced. All other effective
+        Only settings introduced or changed by the newer entry-cap policy are
+        normalized back to their historical values. All unrelated effective
         configuration values remain part of the digest.
         """
         def normalize(value: Any) -> Any:
@@ -283,6 +287,9 @@ class AppConfig:
 
         payload = normalize(self)
         payload["paper"].pop("max_entry_deviation_fraction", None)
+        payload["paper"].pop("max_position_notional_usdt", None)
+        payload["paper"].pop("max_trade_risk_usdt", None)
         payload["paper"]["max_concurrent_positions"] = 5
+        payload["paper"]["per_trade_risk_fraction"] = "0.0025"
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
