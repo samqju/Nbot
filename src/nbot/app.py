@@ -15,7 +15,7 @@ from .identity import stable_id
 from .market import (
     AggregateTradeEvent, AggregateTradeHistorySnapshot, AggregateTradeTracker,
     BinanceBookTickerStreamClient, BinanceFundingAdapter, BinancePublicMarketAdapter,
-    BookQuote, CandleSnapshot, MarketDataError, MarketSnapshot,
+    BookQuote, CandleSnapshot, CompletedCandle, MarketDataError, MarketSnapshot,
     MarketStreamBook, MarketStreamState, UrllibJsonTransport,
 )
 from .structure import StructureEvidence, StructurePolicy, StructureScanner
@@ -306,6 +306,71 @@ class V6Application:
             raise ValueError(f"unsupported candle interval: {interval}")
         return values[interval]
 
+    @staticmethod
+    def _candle_cache_payload(snapshot: CandleSnapshot, record_id: str) -> dict[str, object]:
+        return {
+            "record_id": record_id,
+            "snapshot_id": snapshot.snapshot_id,
+            "symbol": snapshot.symbol,
+            "interval": snapshot.interval,
+            "as_of_ms": snapshot.as_of_ms,
+            "received_at": as_utc(snapshot.received_at).isoformat(),
+            "status": snapshot.status.value,
+            "forming_candle_count": snapshot.forming_candle_count,
+            "source_digest": snapshot.source_digest,
+            "error": snapshot.error,
+            "candles": [{
+                "open_time_ms": item.open_time_ms,
+                "close_time_ms": item.close_time_ms,
+                "open_price": str(item.open_price),
+                "high_price": str(item.high_price),
+                "low_price": str(item.low_price),
+                "close_price": str(item.close_price),
+                "base_volume": str(item.base_volume),
+                "quote_volume": str(item.quote_volume),
+                "trade_count": item.trade_count,
+                "taker_buy_base_volume": str(item.taker_buy_base_volume),
+                "taker_buy_quote_volume": str(item.taker_buy_quote_volume),
+            } for item in snapshot.candles],
+        }
+
+    @staticmethod
+    def _candle_from_cache(payload: dict[str, object]) -> CandleSnapshot:
+        rows = payload.get("candles")
+        if not isinstance(rows, list):
+            raise ValueError("cached candle rows are invalid")
+        candles = tuple(CompletedCandle(
+            open_time_ms=int(row["open_time_ms"]),
+            close_time_ms=int(row["close_time_ms"]),
+            open_price=Decimal(row["open_price"]),
+            high_price=Decimal(row["high_price"]),
+            low_price=Decimal(row["low_price"]),
+            close_price=Decimal(row["close_price"]),
+            base_volume=Decimal(row["base_volume"]),
+            quote_volume=Decimal(row["quote_volume"]),
+            trade_count=int(row["trade_count"]),
+            taker_buy_base_volume=Decimal(row["taker_buy_base_volume"]),
+            taker_buy_quote_volume=Decimal(row["taker_buy_quote_volume"]),
+        ) for row in rows)
+        return CandleSnapshot(
+            snapshot_id=str(payload["snapshot_id"]),
+            symbol=str(payload["symbol"]),
+            interval=str(payload["interval"]),
+            as_of_ms=int(payload["as_of_ms"]),
+            received_at=as_utc(datetime.fromisoformat(str(payload["received_at"]))),
+            status=DataStatus(str(payload["status"])),
+            candles=candles,
+            forming_candle_count=int(payload["forming_candle_count"]),
+            source_digest=str(payload["source_digest"]),
+            error=payload.get("error"),
+        )
+
+    def _candle_limit_for_interval(self, interval: str) -> int:
+        # Bounded history windows: 4h/12h/24h/72h/72h respectively.
+        limits = {"1m": 240, "5m": 144, "15m": 96, "1h": 72, "4h": 18}
+        requested = limits.get(interval, self.config.market.candle_history_limit)
+        return min(1500, max(2, requested))
+
     def _fetch_or_reuse_candle(
         self, symbol: str, interval: str, as_of_ms: int
     ) -> tuple[CandleSnapshot, str]:
@@ -313,6 +378,14 @@ class V6Application:
         interval_ms = self._interval_ms(interval)
         expected_last_close = (as_of_ms // interval_ms) * interval_ms - 1
         cached = self._candle_cache.get(key)
+        if cached is None:
+            payload = self.evidence_store.get_candle_cache(symbol, interval)
+            if payload is not None:
+                try:
+                    cached = (self._candle_from_cache(payload), str(payload["record_id"]))
+                    self._candle_cache[key] = cached
+                except (KeyError, TypeError, ValueError):
+                    cached = None
         if cached is not None:
             cached_snapshot, cached_record_id = cached
             if (
@@ -322,8 +395,9 @@ class V6Application:
                 and cached_snapshot.candles[-1].close_time_ms == expected_last_close
             ):
                 return cached_snapshot, cached_record_id
+
         candle_snapshot = self.market_adapter.fetch_completed_klines(
-            symbol, interval, as_of_ms, self.config.market.candle_history_limit,
+            symbol, interval, as_of_ms, self._candle_limit_for_interval(interval),
         )
         record = self._candle_record(candle_snapshot)
         self.evidence_store.append(record)
@@ -333,6 +407,12 @@ class V6Application:
             and candle_snapshot.candles[-1].close_time_ms == expected_last_close
         ):
             self._candle_cache[key] = (candle_snapshot, record.record_id)
+            self.evidence_store.put_candle_cache(
+                symbol, interval,
+                self._candle_cache_payload(candle_snapshot, record.record_id),
+                candle_snapshot.candles[-1].close_time_ms,
+                int(as_utc(candle_snapshot.received_at).timestamp() * 1000),
+            )
         else:
             self._candle_cache.pop(key, None)
         return candle_snapshot, record.record_id
