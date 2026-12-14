@@ -51,6 +51,17 @@ systemctl list-timers nbot-healthcheck.timer nbot-backup.timer
 
 When no opportunities are shortlisted and no positions are open, the service still waits for the configured scan interval before starting another scan. The wait checks shutdown signals frequently. The WebSocket receiver also waits on incoming data and shutdown concurrently, so an idle connection cannot hold graceful shutdown open. The heartbeat is refreshed independently every `operations.health_interval_seconds` (30 seconds by default), including while a scan or WebSocket supervision window is running. It reports the current runtime stage and the last completed cycle's simulated equity, open positions, reset count, and safe-hold status. A stage lasting more than 30 minutes is treated as stalled even if the process heartbeat continues. Graceful service shutdown allows up to 30 minutes for an in-progress synchronous market observation to finish; a stop can therefore take longer than a typical scan. The health file is not a substitute for external monitoring.
 
+
+## Historical candle bootstrap and recovery
+
+The application uses Binance USD-M completed candles as historical structure inputs. Its bounded lookback policy is 1m=4h (240 bars), 5m=12h (144 bars), 15m=24h (96 bars), 1h=72h (72 bars), and 4h=72h (18 bars). Only the intervals enabled and required by the configured full-universe/deep-structure stages are requested. These are initial engineering windows, not claims of strategy optimality; change them only with a versioned research-policy review.
+
+A persistent SQLite working cache stores only the latest snapshot for each symbol/interval pair. It is separate from the append-only, hash-chained evidence ledger: the cache may be replaced as new candles arrive, while candle snapshots actually used by completed decisions remain immutable evidence records. On restart, the app reuses a cached snapshot only when it is complete and its latest candle is exactly the last candle closed at the current exchange-time cutoff. Otherwise it fetches a fresh bounded history window from Binance and replaces the working cache after the evidence record is committed. The cache therefore remains bounded by the number of active symbol/interval pairs rather than growing with every scan.
+
+Only completed candles are accepted. Forming candles are excluded by the adapter. Missing, stale, invalid, or gap-containing snapshots are not placed in the reusable cache; structural scoring must rely on valid complete evidence. The current adapter retrieves the latest bounded window, so after downtime it reconstructs the required recent analysis window rather than retaining every candle from an arbitrarily long outage. Historical decision evidence remains in the immutable ledger for reproducibility.
+
+The working cache does not replace WSS. WSS book quotes continue to provide current executable bid/ask prices and supervise open simulated positions. Do not use historical candle closes as live paper-entry or protective-stop execution prices.
+
 ## Backups
 
 The included systemd timer runs the verified backup daily. Keep copies off the VPS too. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required. A local backup does not protect against disk or host loss.
