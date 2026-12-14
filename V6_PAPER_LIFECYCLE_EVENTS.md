@@ -27,6 +27,7 @@ Insufficient quote depth, stale quotes, or incomplete funding coverage marks the
 
 ## Protective-stop amendments
 
+- The original initial stop is immutable and remains recorded separately from the current effective stop.
 - LONG stops may only move upward; SHORT stops may only move downward.
 - The amended stop must remain beyond the currently executable quote on the protective side; a stop already crossed is not silently amended.
 - Prices are rounded in the protective direction to the exchange tick.
