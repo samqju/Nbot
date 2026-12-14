@@ -417,3 +417,17 @@ def test_completed_quote_windows_can_be_requeued_after_evidence_write_failure():
     manager.restore_completed_quote_windows(first)
     retried = manager.flush_quote_windows(NOW_MS + 60000)
     assert retried == first
+
+
+
+def test_quote_window_flushed_too_late_is_marked_incomplete():
+    manager = reconciled_book()
+    for update, offset in ((100, 1000), (101, 30000), (102, 59000)):
+        manager.ingest_payload(
+            payload(update=update, event_time=NOW_MS + offset, tx_time=NOW_MS + offset),
+            NOW_MS + offset,
+        )
+    windows = manager.flush_quote_windows(NOW_MS + 120000)
+    assert len(windows) == 1
+    assert not windows[0].complete
+    assert windows[0].reason_code == "WINDOW_ENDED_WITH_GAP"
