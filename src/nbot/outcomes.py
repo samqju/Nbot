@@ -399,8 +399,9 @@ class OutcomeProjector:
                 if (
                     Decimal(str(candidate[0])) == bid
                     and Decimal(str(candidate[2])) == ask
-                    and Decimal(str(candidate[1])) >= close_quantity
+                    and Decimal(str(candidate[1])) > 0
                     and Decimal(str(candidate[3])) > 0
+                    and Decimal(str(candidate[1] if trade.side.value == "LONG" else candidate[3])) >= close_quantity
                 ):
                     matches.append((receive_time, record.record_id, record))
             except (TypeError, ValueError, ArithmeticError):
