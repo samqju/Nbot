@@ -442,7 +442,7 @@ def test_partial_close_and_stop_amendment_project_full_trade_pnl_and_initial_ris
         opened, partial_record, closed = make_partial_closed_trade(store)
         outcome = projector(store).project(NOW_MS + 120000)[0]
         partial_pnl = Decimal(partial_record.payload["event_details"]["realized_net_pnl"])
-        assert outcome.status.value == "MATURE"
+        assert outcome.status.value == "MATURE", outcome.reason_codes
         assert outcome.net_pnl_usdt == partial_pnl + closed.net_pnl
         assert outcome.entry_gross_notional == opened.gross_notional
         assert outcome.planned_stop_risk == opened.planned_stop_risk
