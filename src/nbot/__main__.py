@@ -5,7 +5,7 @@ import argparse
 import logging
 import sys
 
-from .runtime import check_health, load_config, network_preflight, preflight, restore_database, run_service, verify_database
+from .runtime import check_health, checkpoint_database, load_config, network_preflight, preflight, restore_database, run_service, verify_database
 
 
 def main() -> int:
@@ -15,6 +15,7 @@ def main() -> int:
     parser.add_argument("--once", action="store_true", help="run one observation cycle and exit")
     parser.add_argument("--check", action="store_true", help="check the latest service heartbeat")
     parser.add_argument("--verify-db", action="store_true", help="verify the configured SQLite database")
+    parser.add_argument("--checkpoint-db", action="store_true", help="verify evidence then safely checkpoint the SQLite WAL without deleting records")
     parser.add_argument("--preflight", action="store_true", help="validate config and evidence integrity without network access")
     parser.add_argument("--network-preflight", action="store_true", help="verify public Binance futures REST access without placing orders")
     parser.add_argument("--restore-db", help="verified backup SQLite file to restore to a new destination")
@@ -41,6 +42,15 @@ def main() -> int:
         return 0 if ok else 1
     if args.restore_to:
         parser.error("--restore-to requires --restore-db")
+    if args.checkpoint_db:
+        try:
+            config = load_config(args.config)
+        except Exception as exc:
+            print(f"configuration error: {exc}", file=sys.stderr)
+            return 2
+        ok, message = checkpoint_database(config.storage.sqlite_path)
+        print(message)
+        return 0 if ok else 1
     if args.verify_db:
         try:
             config = load_config(args.config)
