@@ -111,7 +111,7 @@ At the start of each session:
 - Fresh execution quote age is now validated independently from the original decision snapshot age. The original decision-time executable quote and structure-derived stop remain the reference; adverse entry movement above 0.25% is rejected, and the stop must still be valid against the current executable side.
 - Capacity-full candidates are recorded as immutable `paper.entry.skipped` events with reason `MAX_CONCURRENT_POSITIONS`; their original market decisions remain SELECTED and are not training losses.
 - Branch: `fix/paper-entry-revalidation-20-slots`; pull request #63: https://github.com/samqju/Nbot/pull/63.
-- CI status at ledger update: pending; no local test execution is claimed. Record the final workflow result and exact tested head SHA before merge.
+- GitHub Actions run #376 on tested head `d646d37ca098480cd1aa01d6b549283c5aabe23a` passed: dependency consistency, Python compilation, deployment shell validation, **307 tests passed / 0 failed**, and the 10,000-record evidence append/integrity benchmark (integrity audit passed). Earlier runs exposed one obsolete stale-quote assertion; it was corrected and the final run passed.
 - VPS configuration and immutable installer pin are intentionally unchanged until this PR is merged and a new release pin is reviewed.
 
-**Next action:** complete CI/regression review for PR #63; fix any failures before merge.
+**Next action:** merge PR #63 after confirming the passing check is attached to the latest branch head, then prepare a separate immutable installer-release-pin update.
