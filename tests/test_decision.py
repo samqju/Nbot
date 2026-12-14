@@ -121,7 +121,7 @@ def test_partial_coverage_above_threshold_does_not_block_fresh_symbols():
     snapshot = make_snapshot({"BTCUSDT": "2", "ETHUSDT": "-2"})
     partial = replace(snapshot, coverage=replace(snapshot.coverage, status=CoverageStatus.PARTIAL))
     result = build_decision_cycle(partial, make_context(partial), DecisionConfig())
-    assert len(result.shortlist) == 1
+    assert len(result.shortlist) == 2
     assert result.unscorable_count == 0
     assert any(item.status == DecisionStatus.SELECTED for item in result.decisions)
 
