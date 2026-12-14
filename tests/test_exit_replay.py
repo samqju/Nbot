@@ -288,6 +288,30 @@ def test_build_trade_replay_evidence_joins_exact_closed_trade_sources():
     assert run.report.coverage_fraction == D("1")
     assert run.report.out_of_sample_candidate is None
 
+    excluded_run = evaluate_exit_policy_records(
+        [open_record, funding_record, close_record],
+        ExitPolicyParameters(
+            breakeven_activation_r=D("99"),
+            partial_take_profit_r=D("99"),
+            partial_close_fraction=D("0.5"),
+            trailing_activation_r=D("99"),
+            trailing_distance_r=D("1"),
+            max_holding_seconds=3600,
+        ),
+        starting_equity_usdt=D("10000"),
+        maximum_quote_age_ms=30_000,
+        train_observations=2,
+        test_observations=2,
+        embargo_ms=0,
+        bootstrap_samples=100,
+        bootstrap_seed=7,
+    )
+    assert excluded_run.report.input_trade_count == 1
+    assert excluded_run.report.eligible_trade_count == 0
+    assert excluded_run.report.excluded_trade_count == 1
+    assert excluded_run.report.coverage_fraction == D("0")
+    assert excluded_run.report.excluded_reasons == {"QUOTE_WINDOWS_MISSING_FOR_TRADE": 1}
+
 
 def test_build_trade_replay_evidence_rejects_unresolved_lifecycle():
     with pytest.raises(ExitReplayEvidenceError, match="PAPER_TRADE_UNRESOLVED"):
