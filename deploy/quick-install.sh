@@ -2,9 +2,10 @@
 # Safe one-command bootstrap. Default: system install as root, user install otherwise.
 set -euo pipefail
 
-BRANCH="work/v6-clean-architecture"
+# Immutable source pin: update only after the audited branch head is approved.
+COMMIT_SHA="6d8a1de3cb27e5ffbc5e8c6323d138afa56256c6"
 REPO="samqju/Nbot"
-ARCHIVE_URL="https://codeload.github.com/${REPO}/tar.gz/refs/heads/${BRANCH}"
+ARCHIVE_URL="https://codeload.github.com/${REPO}/tar.gz/${COMMIT_SHA}"
 MODE="${1:-auto}"
 
 if [[ "$MODE" == "auto" ]]; then

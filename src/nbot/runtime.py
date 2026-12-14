@@ -15,7 +15,7 @@ from typing import Any
 from decimal import Decimal
 
 from .app import V6Application
-from .config import AppConfig
+from .config import AppConfig, StorageConfig
 from .evidence import EvidenceStore
 from .paper import ExitReason, PaperExecutionPolicy, PaperTradeRejected
 
@@ -160,12 +160,15 @@ def verify_database(path: str | Path) -> tuple[bool, str]:
 
 
 def backup_database(source: str | Path, destination: str | Path) -> None:
-    """Create a consistent SQLite backup using SQLite's online backup API."""
+    """Create and verify a consistent SQLite and evidence-chain backup."""
     src = sqlite3.connect(f"file:{Path(source).expanduser()}?mode=ro", uri=True, timeout=10)
     dst_path = Path(destination).expanduser()
     dst_path.parent.mkdir(parents=True, exist_ok=True)
     dst = sqlite3.connect(dst_path)
     try:
+        schema_version = int(src.execute("PRAGMA user_version").fetchone()[0])
+        if schema_version < 1:
+            raise RuntimeError("source database has no initialized Nbot schema")
         src.backup(dst)
         result = dst.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
@@ -173,6 +176,22 @@ def backup_database(source: str | Path, destination: str | Path) -> None:
     finally:
         dst.close()
         src.close()
+
+    # SQLite's page check cannot detect a broken application-level hash chain.
+    # Re-open the copied database through the same verifier used at startup.
+    verifier = EvidenceStore(StorageConfig(
+        sqlite_path=str(dst_path),
+        schema_version=schema_version,
+    ))
+    try:
+        report = verifier.verify_integrity()
+        if verifier.safe_hold or not report.ok:
+            raise RuntimeError(
+                "backup evidence-chain verification failed: "
+                + (report.error or "evidence store entered safe hold")
+            )
+    finally:
+        verifier.close()
 
 
 def _paper_policy(config: AppConfig) -> PaperExecutionPolicy:
