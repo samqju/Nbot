@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-14  
 **Working branch:** `work/v6-clean-architecture`  
-**Latest branch head:** `dd912cf3c1b8c8fa95c27269b54cf6c826b12a4b`  
-**Latest verified CI:** GitHub Actions run #338 — compile succeeded; **291 tests passed, 0 failed**.  
+**Latest branch head:** `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`  
+**Latest verified CI:** GitHub Actions run #339 — compile succeeded; **291 tests passed, 0 failed**.  
 **Installer code pin:** `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6` (the immutable code commit containing scan-readiness metrics and tests; CI run #333 passed).
 
 ## Current position
@@ -71,7 +71,7 @@ Existing repository branches are reference libraries only. No code, package, dep
 
 ## Deployment and storage status (2026-12-14)
 
-- The current branch head is `dd912cf3c1b8c8fa95c27269b54cf6c826b12a4b`; GitHub Actions run #338 completed successfully with 291 tests passing.
+- The current branch head is `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`; GitHub Actions run #339 completed successfully with 291 tests passing.
 - The one-command system and non-root user installers, public Binance REST preflight, systemd service/healthcheck/backup units, verified backup/restore, and disk warning/new-entry block behavior are implemented and covered by automated tests.
 - The installer intentionally pins the tested code commit `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6`, not a moving branch head.
 - No VPS has been selected or provisioned. No real Binance live-connectivity/rate-limit smoke test or 24–72 hour VPS soak has been performed. Deployment is therefore not yet operationally accepted.
@@ -82,8 +82,8 @@ Existing repository branches are reference libraries only. No code, package, dep
 ## Verification evidence
 
 - Verified branch: `work/v6-clean-architecture`.
-- Latest branch head: `dd912cf3c1b8c8fa95c27269b54cf6c826b12a4b`.
-- GitHub Actions run #338: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49225220311) — compile passed; **291 tests passed, 0 failed**.
+- Latest branch head: `75fb07bcbff890a48ed903a6ae29f82431dcd3c1`.
+- GitHub Actions run #339: [V6 contract tests](https://github.com/samqju/Nbot/actions/runs/49225336550) — compile passed; **291 tests passed, 0 failed**.
 - Runtime/scan-readiness code pin: `7df2a3df8fac7940a52f03a9e7887d9e4279b3e6` (CI run #333: 291 passed).
 - Tests include full-universe coverage handling, partial/stale/missing data, context quality, independent side decisions, bounded unique shortlist, candle finality/continuity, structural pattern and volatility calculations, pre-decision evidence ordering, direction-neutral deep-pool selection, source lineage, stream recovery, paper fills/costs/funding/risk/automatic structural stops, restart replay, outcome maturity/exclusion, structural feature admission, deterministic dataset persistence, and M3 PASS/FAIL/WAIT, purged holdout, stress, uncertainty, and persistence contracts.
 - The automated environment uses controlled fake public transports. A live Binance connectivity/rate-limit smoke test has not been performed.
