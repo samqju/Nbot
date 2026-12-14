@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Iterable
 
 from .domain import RecordEnvelope
+from .evidence import EvidenceStore
 from .exit_policy import ExitPolicyParameters
 from .exit_portfolio import PortfolioEvaluationReport, evaluate_exit_policy_portfolio
 from .exit_replay_batch import build_trade_replay_evidence_batch
@@ -67,4 +68,40 @@ def evaluate_exit_policy_records(
         evidence_reconstructed_count=len(batch.evidence_items),
         evidence_excluded_reasons=batch.excluded_reasons,
         report=report,
+    )
+
+
+
+class ExitResearchIntegrityError(RuntimeError):
+    """The source evidence ledger failed integrity verification."""
+
+
+def evaluate_exit_policy_store(
+    store: EvidenceStore,
+    parameters: ExitPolicyParameters,
+    *,
+    starting_equity_usdt: Decimal,
+    maximum_quote_age_ms: int,
+    train_observations: int,
+    test_observations: int,
+    embargo_ms: int,
+    bootstrap_samples: int,
+    bootstrap_seed: int,
+) -> ExitPolicyResearchRun:
+    """Verify and read an already-open EvidenceStore, without appending records."""
+    integrity = store.verify_integrity()
+    if store.safe_hold or not integrity.ok:
+        raise ExitResearchIntegrityError(
+            integrity.error or "evidence store is on safe hold",
+        )
+    return evaluate_exit_policy_records(
+        store.iter_records(),
+        parameters,
+        starting_equity_usdt=starting_equity_usdt,
+        maximum_quote_age_ms=maximum_quote_age_ms,
+        train_observations=train_observations,
+        test_observations=test_observations,
+        embargo_ms=embargo_ms,
+        bootstrap_samples=bootstrap_samples,
+        bootstrap_seed=bootstrap_seed,
     )
