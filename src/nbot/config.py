@@ -90,7 +90,7 @@ class MarketConfig:
 @dataclass(frozen=True, slots=True)
 class ScanConfig:
     interval_seconds: int = 600
-    minimum_coverage_fraction: Decimal = Decimal("1.0")
+    minimum_coverage_fraction: Decimal = Decimal("0.75")
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "minimum_coverage_fraction", _decimal(self.minimum_coverage_fraction, "minimum_coverage_fraction"))
