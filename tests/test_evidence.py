@@ -8,6 +8,7 @@ from nbot.domain import RecordEnvelope
 from nbot.evidence import (
     EvidenceConflictError, EvidenceSafeHoldError, EvidenceStore,
     archive_evidence_database, restore_evidence_archive, verify_evidence_archive,
+    _hash_record,
 )
 
 
@@ -271,4 +272,41 @@ def test_append_detects_tampered_existing_duplicate_record(tmp_path):
         )
         with pytest.raises(EvidenceSafeHoldError):
             store.append(make_record("duplicate"))
+        assert store.safe_hold
+
+
+def test_append_detects_coherently_rewritten_tail_with_wrong_predecessor(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("first"))
+        store.append(make_record("tail"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        row = store._connection.execute(
+            "SELECT record_id, record_type, schema_version, occurred_at, payload_json, config_digest "
+            "FROM evidence_records WHERE record_id='tail'"
+        ).fetchone()
+        fields = dict(row)
+        wrong_previous = "f" * 64
+        wrong_hash = _hash_record(wrong_previous, fields)
+        store._connection.execute(
+            "UPDATE evidence_records SET previous_hash=?, record_hash=? WHERE record_id='tail'",
+            (wrong_previous, wrong_hash),
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("after-fork"))
+        assert store.safe_hold
+
+
+def test_append_detects_tampered_immediate_predecessor_hash(tmp_path):
+    path = tmp_path / "evidence.sqlite3"
+    with make_store(path) as store:
+        store.append(make_record("first"))
+        store.append(make_record("tail"))
+        store._connection.execute("DROP TRIGGER evidence_records_no_update")
+        store._connection.execute(
+            "UPDATE evidence_records SET record_hash=? WHERE record_id='first'",
+            ("e" * 64,),
+        )
+        with pytest.raises(EvidenceSafeHoldError):
+            store.append(make_record("after-predecessor-tamper"))
         assert store.safe_hold
