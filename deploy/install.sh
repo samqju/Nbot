@@ -58,9 +58,8 @@ for unit in nbot.service nbot-healthcheck.service nbot-healthcheck.timer nbot-al
 done
 
 systemctl daemon-reload
-echo "Running one observation cycle and database integrity preflight..."
-runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --health-file /var/lib/nbot/health.json --once
-runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --verify-db
+echo "Running offline configuration and evidence-integrity preflight..."
+runuser -u nbot -- "$SOURCE_DIR/.venv/bin/python" -m nbot --config /etc/nbot/config.toml --preflight
 
 systemctl enable --now nbot.service
 systemctl enable --now nbot-healthcheck.timer
