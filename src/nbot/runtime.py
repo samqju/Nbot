@@ -489,8 +489,9 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
     cycle_number = 0
     health = HealthReporter(health_path, config.operations.health_interval_seconds)
     supervisor = _ContinuousStreamSupervisor(config, policy)
-    if not once:
-        supervisor.start()
+    # Start even in one-shot mode so shutdown always has a joinable worker;
+    # no cycle is published in one-shot mode, so it never opens a stream.
+    supervisor.start()
     app = None
     engine = None
     try:
