@@ -127,3 +127,13 @@ At the start of each session:
 - No VPS config, running service, or evidence database has been modified by these PRs. The running VPS remains on its previous release until the pinned upgrade and backed-up slot setting are applied.
 
 **Next action:** merge PR #64 after confirming its passing check, then perform the controlled VPS upgrade and set the paper slot cap to 20.
+
+
+## Per-position paper sizing policy (2026-12-14)
+
+- User requested a 1,000 USDT maximum notional per trade and 10 USDT maximum planned stop loss (1% of the notional cap).
+- Recommended and implemented policy on a separate feature branch: hard notional cap 1,000 USDT; planned initial-stop risk capped at the lower of 10 USDT or 0.10% of current account equity, including estimated entry/exit fees and slippage.
+- Aggregate open initial-stop risk remains 1.00% of current equity and gross notional remains 1.0x equity. Thus 20 is a maximum slot count, not a promise to fill 20; on a 10,000 USDT account, ten positions at the full 10 USDT risk budget exhaust the portfolio risk ceiling.
+- The existing automatic reset remains enabled at 70% of starting equity. It blocks new entries when pending, waits for all open positions to close, then records an immutable reset event and restores starting virtual equity. Historical evidence is retained.
+- New configuration fields are included in the legacy-digest compatibility calculation so an upgrade from the pre-cap release can recover existing paper positions only when all other historical settings still match.
+- Feature branch: `feat/paper-1000-notional-10-risk`; CI pending.
