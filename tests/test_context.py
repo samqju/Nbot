@@ -97,17 +97,42 @@ def test_small_btc_change_is_sideways_and_balanced_breadth_is_sideways():
     assert context.flat_symbols == 2
 
 
-def test_incomplete_market_coverage_makes_context_unscorable():
+def test_partial_coverage_below_75_percent_makes_context_unscorable():
     snapshot = make_snapshot()
     partial = replace(
         snapshot,
-        coverage=replace(snapshot.coverage, status=CoverageStatus.PARTIAL),
+        coverage=replace(
+            snapshot.coverage, status=CoverageStatus.PARTIAL, valid_count=3
+        ),
     )
     context = classify_market_context(partial)
     assert context.quality == ContextQuality.UNSCORABLE
-    assert context.btc_regime == Regime.NEUTRAL
+    assert context.btc_regime == Regime.BULLISH
     assert context.broad_market_regime == Regime.NEUTRAL
-    assert context.reason_codes == ("MARKET_COVERAGE_INCOMPLETE",)
+    assert context.reason_codes == ("MARKET_COVERAGE_BELOW_MINIMUM",)
+
+
+def test_partial_coverage_at_or_above_75_percent_uses_fresh_symbols():
+    from nbot.domain import DataStatus
+
+    snapshot = make_snapshot()
+    observations = tuple(
+        replace(item, status=DataStatus.STALE, reason_code="BOOK_QUOTE_STALE")
+        if item.symbol == "ALT3USDT" else item
+        for item in snapshot.observations
+    )
+    partial = replace(
+        snapshot,
+        observations=observations,
+        coverage=replace(
+            snapshot.coverage, status=CoverageStatus.PARTIAL, valid_count=4
+        ),
+    )
+    context = classify_market_context(partial)
+    assert context.quality == ContextQuality.COMPLETE
+    assert context.btc_regime == Regime.BULLISH
+    assert context.positive_symbols == 3
+    assert context.negative_symbols == 0
 
 
 def test_missing_btc_keeps_broad_market_context_partial():
