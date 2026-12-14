@@ -615,7 +615,7 @@ class V6Application:
             record_id=record_id,
             record_type="market.stream_quote_window",
             schema_version=1,
-            occurred_at=datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc),
+            occurred_at=datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=now_ms),
             payload={
                 "as_of_ms": now_ms,
                 "window_count": len(ordered),
