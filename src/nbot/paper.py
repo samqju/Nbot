@@ -1053,7 +1053,7 @@ class PaperEngine:
                         engine._equity += realized
                     elif record.record_type == "paper.trade.stop_amended":
                         details = record.payload.get("event_details")
-                        if not isinstance(details, dict):
+                        if not isinstance(details, Mapping):
                             raise PaperRecoveryError("stop-amendment event details are missing")
                         if (
                             record.schema_version != 2
