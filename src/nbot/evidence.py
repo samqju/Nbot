@@ -123,6 +123,16 @@ class EvidenceStore:
                 previous_hash TEXT NOT NULL,
                 record_hash TEXT NOT NULL UNIQUE
             );
+            CREATE TABLE IF NOT EXISTS candle_cache (
+                symbol TEXT NOT NULL,
+                interval TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                latest_close_time_ms INTEGER NOT NULL,
+                fetched_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (symbol, interval)
+            );
+            CREATE INDEX IF NOT EXISTS candle_cache_fetched_idx
+                ON candle_cache(fetched_at_ms);
             CREATE TRIGGER IF NOT EXISTS evidence_records_no_update
             BEFORE UPDATE ON evidence_records
             BEGIN
@@ -242,6 +252,47 @@ class EvidenceStore:
                 payload=json.loads(row["payload_json"]),
                 config_digest=row["config_digest"],
             )
+
+
+    def get_candle_cache(self, symbol: str, interval: str) -> dict[str, object] | None:
+        """Return the latest bounded working snapshot for a symbol/interval."""
+        row = self._connection.execute(
+            "SELECT snapshot_json FROM candle_cache WHERE symbol = ? AND interval = ?",
+            (symbol, interval),
+        ).fetchone()
+        return json.loads(row["snapshot_json"]) if row is not None else None
+
+    def put_candle_cache(
+        self,
+        symbol: str,
+        interval: str,
+        snapshot: Mapping[str, object],
+        latest_close_time_ms: int,
+        fetched_at_ms: int,
+    ) -> None:
+        """Replace one working snapshot; historical decision evidence remains append-only."""
+        if self._safe_hold:
+            raise EvidenceSafeHoldError("evidence store is on safe hold; candle cache writes are disabled")
+        if not symbol or not interval or type(latest_close_time_ms) is not int or type(fetched_at_ms) is not int:
+            raise EvidenceError("invalid candle cache key or timestamps")
+        payload = _canonical_json(_thaw(snapshot))
+        self._connection.execute(
+            """INSERT INTO candle_cache
+               (symbol, interval, snapshot_json, latest_close_time_ms, fetched_at_ms)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(symbol, interval) DO UPDATE SET
+                 snapshot_json=excluded.snapshot_json,
+                 latest_close_time_ms=excluded.latest_close_time_ms,
+                 fetched_at_ms=excluded.fetched_at_ms""",
+            (symbol, interval, payload, latest_close_time_ms, fetched_at_ms),
+        )
+
+    def candle_cache_stats(self) -> tuple[int, int]:
+        """Return cache row count and serialized bytes for bounded-storage monitoring."""
+        row = self._connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(length(snapshot_json)), 0) FROM candle_cache"
+        ).fetchone()
+        return int(row[0]), int(row[1])
 
     def close(self) -> None:
         self._connection.close()
