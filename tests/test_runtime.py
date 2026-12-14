@@ -322,3 +322,51 @@ def test_verified_backup_can_be_restored_to_new_path_without_overwrite(tmp_path)
     ok, message = restore_database(backup, restored)
     assert not ok
     assert "refusing to overwrite" in message
+
+
+def test_storage_checkpoint_verifies_and_preserves_append_only_evidence(tmp_path):
+    from nbot.runtime import checkpoint_database
+
+    database = tmp_path / "checkpoint.sqlite3"
+    store = EvidenceStore(StorageConfig(sqlite_path=str(database)))
+    try:
+        store.append(RecordEnvelope(
+            record_id="checkpoint-preserve-1",
+            record_type="test.checkpoint",
+            schema_version=1,
+            occurred_at=datetime.now(timezone.utc),
+            payload={"must_survive": True},
+            config_digest="checkpoint-test",
+        ))
+        ok, message = checkpoint_database(database)
+        assert ok, message
+        assert "No evidence records were deleted" in message
+        assert [record.record_id for record in store.iter_records()] == ["checkpoint-preserve-1"]
+        assert store.verify_integrity().ok
+    finally:
+        store.close()
+
+
+def test_storage_checkpoint_refuses_a_broken_evidence_chain(tmp_path):
+    from nbot.runtime import checkpoint_database
+
+    database = tmp_path / "checkpoint-corrupt.sqlite3"
+    store = EvidenceStore(StorageConfig(sqlite_path=str(database)))
+    store.append(RecordEnvelope(
+        record_id="checkpoint-corrupt-1",
+        record_type="test.checkpoint",
+        schema_version=1,
+        occurred_at=datetime.now(timezone.utc),
+        payload={"original": True},
+        config_digest="checkpoint-test",
+    ))
+    store.close()
+    connection = sqlite3.connect(database)
+    connection.execute("DROP TRIGGER evidence_records_no_update")
+    connection.execute("UPDATE evidence_records SET payload_json='{}'")
+    connection.commit()
+    connection.close()
+
+    ok, message = checkpoint_database(database)
+    assert not ok
+    assert "refused" in message
