@@ -689,6 +689,20 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                     # Candidate entry checks run once per completed scan using
                     # fresh REST quotes. WSS never creates new positions.
                     for decision in (() if disk_critical else cycle.decisions.shortlist):
+                        # Capacity is an execution constraint, not a strategy rejection.
+                        # Persist it separately and avoid unnecessary quote requests.
+                        if len(engine.open_trades) >= config.paper.max_concurrent_positions:
+                            app.record_paper_entry_skip(
+                                cycle, decision.decision_id, "MAX_CONCURRENT_POSITIONS",
+                                open_position_count=len(engine.open_trades),
+                            )
+                            LOG.info(
+                                "paper entry skipped symbol=%s reason=MAX_CONCURRENT_POSITIONS "
+                                "open_positions=%s capacity=%s",
+                                decision.symbol, len(engine.open_trades),
+                                config.paper.max_concurrent_positions,
+                            )
+                            continue
                         try:
                             trade = app.open_selected_paper_trade(
                                 cycle, decision.decision_id, None, policy
@@ -699,6 +713,10 @@ def run_service(config_path: str, health_path: str, once: bool = False) -> int:
                                 trade.symbol, trade.side.value, trade.quantity, engine.equity,
                             )
                         except PaperTradeRejected as exc:
+                            app.record_paper_entry_skip(
+                                cycle, decision.decision_id, exc.reason_code,
+                                open_position_count=len(engine.open_trades),
+                            )
                             LOG.info("paper entry skipped symbol=%s reason=%s", decision.symbol, exc.reason_code)
                         except Exception:
                             engine.enter_safe_hold()
