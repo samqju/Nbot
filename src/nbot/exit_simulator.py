@@ -234,6 +234,8 @@ def _prepare_trade_windows(
         ask_open=trade.entry_ask,
         ask_high=max(first.ask_high, trade.entry_ask),
         ask_low=min(first.ask_low, trade.entry_ask),
+        minimum_bid_quantity=min(first.minimum_bid_quantity, trade.entry_bid_quantity),
+        minimum_ask_quantity=min(first.minimum_ask_quantity, trade.entry_ask_quantity),
     )
     # The terminal paper event stores the exact executable quote used for the
     # close. Include it in the final partial minute rather than discarding that
@@ -246,6 +248,8 @@ def _prepare_trade_windows(
         ask_high=max(last.ask_high, terminal.exit_ask),
         ask_low=min(last.ask_low, terminal.exit_ask),
         ask_close=terminal.exit_ask,
+        minimum_bid_quantity=min(last.minimum_bid_quantity, terminal.exit_bid_quantity),
+        minimum_ask_quantity=min(last.minimum_ask_quantity, terminal.exit_ask_quantity),
     )
     if len(windows) == 1:
         return (replace(
@@ -256,6 +260,8 @@ def _prepare_trade_windows(
             ask_high=max(first.ask_high, terminal.exit_ask),
             ask_low=min(first.ask_low, terminal.exit_ask),
             ask_close=terminal.exit_ask,
+            minimum_bid_quantity=min(first.minimum_bid_quantity, terminal.exit_bid_quantity),
+            minimum_ask_quantity=min(first.minimum_ask_quantity, terminal.exit_ask_quantity),
         ),)
     return (first, *windows[1:-1], last)
 
