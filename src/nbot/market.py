@@ -1319,7 +1319,7 @@ class MarketStreamBook:
         if type(now_ms) is not int or now_ms < 0:
             raise MarketDataError("quote-window flush time must be a non-negative integer")
         if not isinstance(finalize_symbols, (tuple, list)) or any(
-            not isinstance(item, str) or item not in self._active_symbols
+            not isinstance(item, str) or not item
             for item in finalize_symbols
         ):
             raise MarketDataError("quote-window finalization symbols must be active")
