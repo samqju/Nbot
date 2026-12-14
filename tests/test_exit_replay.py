@@ -164,8 +164,6 @@ def test_funding_adapter_rejects_duplicate_or_out_of_range_events():
     with pytest.raises(ExitReplayEvidenceError, match="funding-history"):
         funding_evidence_from_record(record)
 
-from dataclasses import replace
-from datetime import timedelta
 from nbot.config import PaperConfig
 from nbot.context import Regime
 from nbot.decision import Decision
