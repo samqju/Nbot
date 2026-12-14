@@ -171,16 +171,20 @@ def chronological_walk_forward_folds(
     if min(train_observations, test_observations) <= 0 or embargo_ms < 0 or holding_horizon_ms < 0:
         raise QuoteReplayError("fold sizes must be positive and purge durations non-negative")
     folds = []
+    # Grow the raw training window until the post-purge sample still contains
+    # the requested number of observations. Otherwise a single embargoed
+    # observation would make every initial fold silently disappear.
     train_end_index = train_observations
     while train_end_index + test_observations <= len(values):
-        train = values[:train_end_index]
         test_start_index = train_end_index
         test_start = values[test_start_index]
-        # Purge training observations whose possible holding period overlaps test.
         cutoff = test_start - max(embargo_ms, holding_horizon_ms)
-        train = tuple(v for v in train if v < cutoff)
+        train = tuple(v for v in values[:train_end_index] if v < cutoff)
         if len(train) >= train_observations:
             test = values[test_start_index:test_start_index + test_observations]
             folds.append(WalkForwardFold(train[0], train[-1], test[0], test[-1]))
+        else:
+            train_end_index += 1
+            continue
         train_end_index += test_observations
     return tuple(folds)
