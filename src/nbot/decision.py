@@ -152,8 +152,8 @@ def _build_baseline_decision_cycle(
         snapshot.coverage.expected_count == len(snapshot.eligible_symbols)
         and len(observations) == len(snapshot.eligible_symbols)
     )
-    context_complete = (
-        context.quality == ContextQuality.COMPLETE
+    context_usable = (
+        context.quality in {ContextQuality.COMPLETE, ContextQuality.PARTIAL}
         and context.source_snapshot_id == snapshot.snapshot_id
         and context.source_digest == snapshot.source_digest
     )
@@ -164,7 +164,7 @@ def _build_baseline_decision_cycle(
         base_reason = None
         if not coverage_shape_valid:
             base_reason = "MARKET_COVERAGE_INCOMPLETE"
-        elif not context_complete:
+        elif not context_usable:
             base_reason = "CONTEXT_UNAVAILABLE_OR_MISMATCHED"
         elif observation is None or observation.status != DataStatus.COMPLETE or observation.ticker is None:
             base_reason = f"MARKET_DATA_{observation.status.value if observation else 'MISSING'}"
