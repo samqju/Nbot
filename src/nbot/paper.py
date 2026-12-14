@@ -822,6 +822,10 @@ class PaperEngine:
             "previous_stop_price": str(trade.stop_price),
             "new_stop_price": str(stop),
             "quote_time_ms": quote.time_ms,
+            "quote_bid": str(quote.bid_price),
+            "quote_bid_quantity": str(quote.bid_quantity),
+            "quote_ask": str(quote.ask_price),
+            "quote_ask_quantity": str(quote.ask_quantity),
             "stop_version": amended.stop_version,
         }
         self._emit(amended, "paper.trade.stop_amended", reference_time_ms, details)
