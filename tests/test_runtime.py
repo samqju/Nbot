@@ -570,3 +570,58 @@ def test_position_supervisor_retains_open_positions_during_rest_outage(monkeypat
     assert app.closed == []
     assert {item.symbol for item in app.book.open_trades} == {"BTCUSDT", "ETHUSDT"}
     assert not app.book.safe_hold
+
+
+def test_position_supervisor_recovers_open_positions_before_first_scan(monkeypatch):
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+    import nbot.runtime as runtime
+
+    stream_started = threading.Event()
+    stores = []
+
+    class FakeStore:
+        safe_hold = False
+
+        def __init__(self, _config):
+            stores.append(self)
+
+        def close(self):
+            self.closed = True
+
+    class FakeApp:
+        def __init__(self, _config, _store):
+            self.book = SimpleNamespace(
+                open_trades=(SimpleNamespace(
+                    symbol="BTCUSDT", status=SimpleNamespace(value="OPEN")
+                ),),
+                safe_hold=False,
+            )
+
+        def paper_engine(self, _policy):
+            return self.book
+
+        async def run_market_stream(self, cycle, stop_event, on_quote=None):
+            assert cycle is None
+            stream_started.set()
+            while not stop_event.is_set():
+                await asyncio.sleep(0.01)
+
+    async def no_rest_poll(_app, _symbols, _on_quote):
+        await asyncio.sleep(0)
+        return 0
+
+    monkeypatch.setattr(runtime, "EvidenceStore", FakeStore)
+    monkeypatch.setattr(runtime, "V6Application", FakeApp)
+    monkeypatch.setattr(runtime, "_poll_position_quotes", no_rest_poll)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        SimpleNamespace(storage=object()), object()
+    )
+    supervisor.start()
+    try:
+        assert stream_started.wait(2), "recovered positions were not monitored before scan"
+    finally:
+        supervisor.close()
+
+    assert stores and getattr(stores[0], "closed", False)
