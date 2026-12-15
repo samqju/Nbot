@@ -403,3 +403,29 @@ def test_cycle_acceptance_tracker_rejects_invalid_scan_durations():
     for invalid in (-1, float("nan"), float("inf"), True, "3"):
         with pytest.raises(ValueError):
             tracker.record_success(invalid)
+
+
+def test_rest_position_quote_poll_delivers_fresh_quotes_for_every_open_symbol():
+    import asyncio
+    from types import SimpleNamespace
+    from nbot.runtime import _poll_position_quotes
+
+    quotes = {
+        "BTCUSDT": SimpleNamespace(symbol="BTCUSDT", time_ms=1000),
+        "ETHUSDT": SimpleNamespace(symbol="ETHUSDT", time_ms=1001),
+    }
+    calls = []
+    class FakeAdapter:
+        def fetch_book_quotes(self, symbols):
+            calls.append(symbols)
+            return {symbol: quotes[symbol] for symbol in symbols}
+
+    delivered = []
+    count = asyncio.run(_poll_position_quotes(
+        SimpleNamespace(market_adapter=FakeAdapter()),
+        ("BTCUSDT", "ETHUSDT"),
+        lambda quote, timestamp: delivered.append((quote.symbol, timestamp)),
+    ))
+    assert count == 2
+    assert calls == [("BTCUSDT", "ETHUSDT")]
+    assert delivered == [("BTCUSDT", 1000), ("ETHUSDT", 1001)]
