@@ -94,7 +94,7 @@ These defaults define a conservative, reproducible research simulation; they are
 - Maximum concurrent positions: 20 (a hard capacity ceiling, not a target).
 - Maximum position notional: 20,000 USDT, subject to the tighter 1.0× gross portfolio exposure cap.
 - Starting risk budget per accepted position: 10 USDT, including estimated entry/exit fees and slippage. The sizing engine rejects an entry if it cannot support the full per-position budget; it never scales a trade down to consume a smaller aggregate-risk remainder. Exchange lot rounding may leave planned risk marginally below 10 USDT.
-- Portfolio aggregate open initial-stop risk remains capped at 1.00% of current virtual equity (200 USDT at initialization); gross notional remains capped at 1.0× equity. These portfolio ceilings can prevent all 20 slots from being filled.
+- Portfolio aggregate open initial-stop risk remains capped at 1.00% of starting virtual equity (a fixed 200 USDT); gross notional remains capped at 1.0× current equity. These portfolio ceilings can prevent all 20 slots from being filled.
 - Maximum aggregate open initial-stop risk: 1.00% of current virtual equity.
 - Maximum gross notional exposure: 1.0× virtual equity; no borrowing or leverage above 1× in the baseline.
 - No averaging down, martingale sizing, or adding to a losing position.
