@@ -65,12 +65,12 @@
 
 The current paper configuration/policy is not the obsolete original five-slot/0.25%-per-position setting.
 
-- Virtual starting equity: 10,000 USDT.
+- Virtual starting equity: 20,000 USDT.
 - Maximum concurrent positions: 20 (capacity ceiling, not a target).
-- Maximum position notional: 1,000 USDT.
-- Maximum planned initial-stop loss: the lower of 10 USDT or 0.10% of current virtual equity, including estimated entry/exit fees and slippage.
-- Aggregate open initial-stop risk: at most 1.00% of current virtual equity.
-- Gross notional: at most 1.0× virtual equity.
+- Maximum position notional: 20,000 USDT, subject to the 1.0× gross portfolio exposure ceiling.
+- Starting risk budget per accepted position: 10 USDT, based on starting equity and including estimated fees and slippage. The sizing engine rejects entries that cannot support the full budget; it does not shrink positions to fit a partial aggregate-risk remainder. Exchange lot rounding may leave planned risk marginally below 10 USDT.
+- Aggregate open initial-stop risk: at most 1.00% of current virtual equity (200 USDT at initialization).
+- Gross notional: at most 1.0× current virtual equity.
 - Adverse movement from decision-time executable quote above 0.25% rejects entry; fresh execution quote age is validated independently from decision-snapshot age.
 - Reset threshold: 70% of starting virtual equity. A reset blocks new entries, waits for open positions to close, records an immutable reset and restores virtual equity; history is retained.
 - Twenty slots do not imply twenty open positions: aggregate risk and gross exposure can constrain the number.
@@ -106,6 +106,7 @@ A green service status or one successful cycle is not operational acceptance. Do
 
 - The dedicated position supervisor restores the durable paper book and starts monitoring recovered open positions before the first observation scan after process startup.
 - WSS is the primary position quote source; a five-second bulk REST bookTicker fallback runs independently and feeds the same serialized stop-management path.
+- The position WSS connection subscribes only to bookTicker. Aggregate-trade history/backfill is research evidence and is not allowed to gate position quote connection, reconnect, or protective-stop supervision. Connection reconciliation and first live quote receipt are logged per symbol.
 - A position-set change after a close restarts WSS with exactly the surviving symbols; a newly opened position triggers subscription refresh.
 - REST quote failures retain open positions and retry. An unresolved stop close or quote/accounting reconciliation failure places the paper account on safe hold instead of falsely reporting a completed close.
 - Compact one-minute `market.stream_quote_window` summaries are persisted as evidence.
