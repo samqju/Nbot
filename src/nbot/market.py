@@ -1185,7 +1185,9 @@ class MarketStreamBook:
     @property
     def ready(self) -> bool:
         return bool(self._active_symbols) and all(
-            self._states[name].status == MarketStreamStatus.LIVE for name in self._active_symbols
+            self._states[name].status in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}
+            and self._states[name].quote is not None
+            for name in self._active_symbols
         )
 
     def set_active_symbols(self, symbols: list[str] | tuple[str, ...]) -> None:
@@ -1258,6 +1260,53 @@ class MarketStreamBook:
                 symbol, MarketStreamStatus.RECONCILED, observation.quote, None,
                 observation.quote.time_ms, self._states[symbol].duplicate_count,
                 self._generation, snapshot.snapshot_id, None,
+            )
+        return reconciled
+
+    def reconcile_quotes(
+        self,
+        quotes: dict[str, BookQuote],
+        now_ms: int,
+        snapshot_id: str = "position-rest-verification",
+    ) -> bool:
+        """Refresh active-symbol quote validity from a bounded REST book snapshot.
+
+        This deliberately does not require a trade or a changed bookTicker event:
+        unchanged bid/ask values are still a valid observation when the exchange
+        server-time boundary is recent. Missing, malformed, future or old quotes
+        invalidate that symbol rather than preserving an earlier quote.
+        """
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("quote reconciliation time must be non-negative integer milliseconds")
+        if not isinstance(quotes, dict):
+            raise MarketDataError("quote reconciliation payload must be a symbol mapping")
+        reconciled = True
+        for symbol in self._active_symbols:
+            quote = quotes.get(symbol)
+            valid = (
+                isinstance(quote, BookQuote)
+                and quote.symbol == symbol
+                and quote.bid_price.is_finite() and quote.bid_price > 0
+                and quote.ask_price.is_finite() and quote.ask_price >= quote.bid_price
+                and quote.bid_quantity.is_finite() and quote.bid_quantity > 0
+                and quote.ask_quantity.is_finite() and quote.ask_quantity > 0
+                and quote.time_ms <= now_ms + 1000
+                and now_ms - quote.time_ms <= self._freshness_limit_ms
+            )
+            previous = self._states[symbol]
+            if not valid:
+                self._states[symbol] = MarketStreamState(
+                    symbol, MarketStreamStatus.SYNC_REQUIRED, None,
+                    previous.last_update_id, previous.last_event_time_ms,
+                    previous.duplicate_count, self._generation, snapshot_id,
+                    "REST_QUOTE_RECONCILIATION_INVALID_OR_STALE",
+                )
+                reconciled = False
+                continue
+            self._states[symbol] = MarketStreamState(
+                symbol, MarketStreamStatus.RECONCILED, quote,
+                previous.last_update_id, quote.time_ms,
+                previous.duplicate_count, self._generation, snapshot_id, None,
             )
         return reconciled
 
@@ -1416,9 +1465,13 @@ class MarketStreamBook:
 
     def quote_for(self, symbol: str, now_ms: int) -> BookQuote | None:
         state = self._states.get(symbol)
-        if state is None or state.status != MarketStreamStatus.LIVE or state.quote is None:
+        if state is None or state.status not in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE} or state.quote is None:
             return None
-        if type(now_ms) is not int or now_ms < 0 or now_ms - state.last_event_time_ms > self._freshness_limit_ms:
+        if (
+            type(now_ms) is not int or now_ms < 0
+            or state.quote.time_ms > now_ms + 1000
+            or now_ms - state.quote.time_ms > self._freshness_limit_ms
+        ):
             self._states[symbol] = MarketStreamState(
                 symbol, MarketStreamStatus.STALE, state.quote, state.last_update_id,
                 state.last_event_time_ms, state.duplicate_count, self._generation,
