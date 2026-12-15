@@ -111,17 +111,13 @@ def test_each_position_is_capped_at_1000_notional_and_10_dollars_risk():
     assert trade.planned_stop_risk <= Decimal("10")
 
 
-def test_tight_stop_may_size_position_to_notional_cap_before_risk_cap():
-    config = PaperConfig(
-        max_position_notional_usdt=Decimal("1000"),
-        max_trade_risk_usdt=Decimal("10"),
-        per_trade_risk_fraction=Decimal("0.001"),
-    )
-    trade = engine(config=config).open_trade(
+def test_tight_stop_keeps_full_risk_when_portfolio_notional_allows_it():
+    trade = engine().open_trade(
         decision(), rules(), quote(), Decimal("99.90"), NOW_MS
     )
-    assert trade.gross_notional <= Decimal("1000")
+    assert trade.gross_notional > Decimal("1000")
     assert trade.planned_stop_risk <= Decimal("10")
+    assert trade.planned_stop_risk >= Decimal("9.9")
 
 
 def test_unselected_decision_cannot_open_a_paper_trade():
@@ -200,7 +196,7 @@ def test_duplicate_symbol_position_is_rejected():
         )
 
 
-def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
+def test_aggregate_open_risk_limit_rejects_instead_of_diluting_per_trade_risk():
     book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
     for index in range(20):
         name = f"ALT{index}USDT"
@@ -220,7 +216,8 @@ def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
     )
     assert aggregate_risk <= Decimal("90")
     assert aggregate_risk > Decimal("0")
-    assert any(trade.planned_stop_risk < Decimal("10") for trade in book.open_trades)
+    assert len(book.open_trades) == 9
+    assert all(trade.planned_stop_risk >= Decimal("9.9") for trade in book.open_trades)
 
 
 def test_gross_exposure_never_exceeds_virtual_equity():
