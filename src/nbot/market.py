@@ -1307,7 +1307,7 @@ class MarketStreamBook:
                 continue
             self._states[symbol] = MarketStreamState(
                 symbol, MarketStreamStatus.RECONCILED, quote,
-                previous.last_update_id, quote.time_ms,
+                previous.last_update_id, None,
                 previous.duplicate_count, self._generation, snapshot_id, None,
             )
         return reconciled
@@ -1353,9 +1353,21 @@ class MarketStreamBook:
             raise MarketDataError("stream event rejected until REST reconciliation completes")
         if type(now_ms) is not int or now_ms < 0:
             raise MarketDataError("stream receive time must be non-negative integer milliseconds")
+        # REST bookTicker snapshots are timestamped with a conservative server-time
+        # boundary. Frames queued while the socket opens/reconciles can therefore
+        # legitimately predate that snapshot. Drop those frames without poisoning
+        # the reconciled state or forcing a reconnect; the next newer update will
+        # establish the live stream sequence.
+        if (
+            state.status == MarketStreamStatus.RECONCILED and state.quote is not None
+            and event.transaction_time_ms < state.quote.time_ms
+        ):
+            return state
+        # A delayed frame is not evidence that the current REST-verified quote is
+        # bad. Ignore it and let quote_for()/expire_stale_quotes enforce quote age.
         if event.event_time_ms > now_ms + 1000 or now_ms - event.event_time_ms > self._freshness_limit_ms:
-            status, reason = MarketStreamStatus.STALE, "STREAM_EVENT_STALE_OR_FUTURE"
-        elif state.last_event_time_ms is not None and event.event_time_ms < state.last_event_time_ms:
+            return state
+        if state.last_event_time_ms is not None and event.event_time_ms < state.last_event_time_ms:
             status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_EVENT_TIME_REGRESSION"
         elif state.last_update_id is not None and event.update_id < state.last_update_id:
             status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_UPDATE_ID_REGRESSION"
@@ -1379,11 +1391,6 @@ class MarketStreamBook:
             and event.event_time_ms - state.last_event_time_ms > self._freshness_limit_ms
         ):
             status, reason = MarketStreamStatus.GAP, "STREAM_EVENT_TIME_GAP"
-        elif (
-            state.status == MarketStreamStatus.RECONCILED and state.quote is not None
-            and event.transaction_time_ms < state.quote.time_ms
-        ):
-            status, reason = MarketStreamStatus.OUT_OF_ORDER, "STREAM_EVENT_PRECEDES_REST_SNAPSHOT"
         else:
             quote = BookQuote(
                 event.symbol, event.bid_price, event.bid_quantity,
@@ -1822,7 +1829,9 @@ class BinanceBookTickerStreamClient:
                             raise MarketDataError("stream delivered a symbol outside the active shortlist")
                         state = await self._call(on_event, payload)
                         status = getattr(state, "status", None)
-                        if status is not None and status != MarketStreamStatus.LIVE:
+                        if status is not None and status not in {
+                            MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE,
+                        }:
                             raise MarketDataError("stream state requires REST reconciliation")
                 if stop_event.is_set():
                     await self._call(on_disconnect, None)
