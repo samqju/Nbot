@@ -9,7 +9,7 @@ from nbot.config import AppConfig, ConfigurationError, DecisionConfig, PaperConf
 
 def test_defaults_match_frozen_research_baseline():
     config = AppConfig()
-    assert config.paper.starting_equity_usdt == Decimal("10000")
+    assert config.paper.starting_equity_usdt == Decimal("20000")
     assert config.paper.reset_enabled is True
     assert config.paper.reset_threshold_fraction == Decimal("0.70")
     assert config.paper.taker_fee_fraction == Decimal("0.0005")
@@ -19,7 +19,7 @@ def test_defaults_match_frozen_research_baseline():
     assert config.paper.max_gross_leverage == Decimal("1.0")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
-    assert config.paper.max_position_notional_usdt == Decimal("1000")
+    assert config.paper.max_position_notional_usdt == Decimal("20000")
     assert config.paper.max_trade_risk_usdt == Decimal("10")
     assert config.market.max_active_stream_symbols == 20
     assert config.decision.max_shortlist_symbols == 20
@@ -128,7 +128,7 @@ def test_installer_example_config_uses_the_validated_75_percent_coverage_policy(
     assert config.scan.minimum_coverage_fraction == Decimal("0.75")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
-    assert config.paper.max_position_notional_usdt == Decimal("1000")
+    assert config.paper.max_position_notional_usdt == Decimal("20000")
     assert config.paper.max_trade_risk_usdt == Decimal("10")
     assert config.paper.per_trade_risk_fraction == Decimal("0.001")
 
