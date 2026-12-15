@@ -481,8 +481,11 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
 async def _poll_position_quotes(app: V6Application, symbols: tuple[str, ...], on_quote) -> int:
     """Fetch one bounded REST quote snapshot without blocking the WSS event loop."""
     quotes = await asyncio.to_thread(app.market_adapter.fetch_book_quotes, symbols)
+    # Compare the exchange-time quote timestamp with local receive time so a
+    # slow REST response cannot make an old snapshot appear instantaneously fresh.
+    received_at_ms = app.market_adapter.current_time_ms()
     for symbol in symbols:
-        on_quote(quotes[symbol], quotes[symbol].time_ms)
+        on_quote(quotes[symbol], received_at_ms)
     return len(quotes)
 
 
