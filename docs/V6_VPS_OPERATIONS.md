@@ -104,7 +104,7 @@ The included systemd timer runs the verified backup daily. Keep copies off the V
 
 ## Upgrade an existing VPS to the position-management release
 
-The verified position-management release is pinned to commit `d5c901d11f20756e49c2608d583629d46a7735f6`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
+The verified position-management release is pinned to commit `2bec736ef3b3b8e89331a4c86d4463f9c6c5a254`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
 
 **Do not use the fresh-install/reset instructions for a VPS that contains paper positions.** The controlled upgrade preserves the open paper-trade ledger so the new supervisor can recover those positions on startup.
 
@@ -112,7 +112,7 @@ The verified position-management release is pinned to commit `d5c901d11f20756e49
 set -e
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-RELEASE="d5c901d11f20756e49c2608d583629d46a7735f6"
+RELEASE="2bec736ef3b3b8e89331a4c86d4463f9c6c5a254"
 curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
 mkdir "$TMP/source"
 tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
@@ -211,3 +211,14 @@ journalctl -u nbot.service --since yesterday -l --no-pager
 For acceptance, also inspect the health file and verify the database and backup/restore path. Do not mark Step 7 complete until all of the following are evidenced: 20 consecutive successful cycles; at least 95% of the rolling 20 successful scan durations under 180 seconds (scheduled wait excluded); no overlapping scans or unexplained data/rate-limit failures; service/heartbeat/reboot recovery; a verified off-host backup restored to a new database with integrity checks; and a 24–72-hour soak without unexplained crashes, disk exhaustion, evidence-integrity failures or loss of WSS open-position supervision.
 
 Keep the service running during the soak. A healthy systemd status, one successful scan, or passing CI is not a substitute for these operational checks. The soak is a reliability test, not a profitability or model-qualification test.
+
+
+## WSS quote validity and quiet-market handling
+
+The position stream uses Binance USD-M bookTicker events as its primary executable bid/ask feed. A lack of aggregate trades is not a quote-freshness failure: trade activity and best-bid/ask updates are independent. A best bid/ask can also remain unchanged without a new bookTicker event, so silence alone must not be treated as proof that the quote is either stale or current.
+
+The supervisor periodically verifies the bounded set of open-position symbols through the public bulk bookTicker endpoint. The adapter obtains exchange server time before the quote snapshot; each quote is accepted only when its server-time boundary is not in the future and is within the configured freshness limit at local receipt. An unchanged price is valid when independently reverified. A missing, malformed, future-dated, or too-old quote is rejected and position supervision remains fail-safe. REST verification is a safeguard, not a replacement for WSS event monitoring.
+
+On WSS reconnect, position quote reconciliation uses only the open-position symbols. It does not run the full-universe exchange metadata/ticker snapshot, so unrelated market-snapshot failures cannot block restoration of position quotes. Aggregate-trade history continuity is still reconciled separately. A valid REST quote may leave a symbol in the reconciled state until its next WSS bookTicker event; both reconciled and live quotes are eligible only while their verified quote timestamp remains within the freshness limit.
+
+Operational checks should confirm: (1) WSS reconnect succeeds when the full-market snapshot endpoint is unavailable but position quote endpoints work; (2) a symbol with no trades and unchanged bid/ask remains valid across repeated REST verification; (3) stale, missing, future-dated, or invalid quotes are rejected; (4) disconnect invalidates prior stream state; and (5) a failed verification does not close or discard an open paper position.
