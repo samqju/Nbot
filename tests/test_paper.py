@@ -249,7 +249,7 @@ def test_per_position_starting_risk_stays_ten_after_equity_drawdown():
 def test_gross_exposure_never_exceeds_virtual_equity():
     book = engine()
     trade = book.open_trade(decision(), rules(), quote(), Decimal("99.90"), NOW_MS)
-    assert trade.gross_notional <= Decimal("10000")
+    assert trade.gross_notional <= Decimal("20000")
 
 
 def test_concurrent_position_limit_allows_twenty_positions():
@@ -286,7 +286,7 @@ def test_long_close_uses_bid_slippage_fees_and_funding_evidence():
     assert closed.exit_price < Decimal("102.00")
     assert closed.exit_fee > 0
     assert closed.net_pnl == closed.gross_pnl - closed.entry_fee - closed.exit_fee - closed.funding_cost
-    assert book.equity == Decimal("10000") + closed.net_pnl
+    assert book.equity == Decimal("20000") + closed.net_pnl
     assert len(book.events) == 2
     assert book.events[-1].record_type == "paper.trade.closed"
 
@@ -350,7 +350,7 @@ def test_missing_funding_coverage_marks_trade_unresolved_and_safe_holds_book():
     )
     assert unresolved.status == TradeStatus.UNRESOLVED
     assert book.safe_hold
-    assert book.equity == Decimal("10000")
+    assert book.equity == Decimal("20000")
     with pytest.raises(PaperSafeHoldError):
         book.open_trade(
             decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
@@ -478,7 +478,7 @@ def test_paper_events_persist_before_state_and_restore_open_position(tmp_path):
         restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
         assert not restored.safe_hold
         assert restored.open_trades[0].trade_id == opened.trade_id
-        assert restored.equity == Decimal("10000")
+        assert restored.equity == Decimal("20000")
         assert restored.open_trades[0].planned_stop_risk == opened.planned_stop_risk
 
 
