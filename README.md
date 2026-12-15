@@ -46,6 +46,10 @@ Both installers perform a real public-data preflight and database check. Existin
 
 After paper evidence has accumulated, the installed `nbot-exit-research` command can evaluate explicitly supplied exit-policy candidates against the initial-stop baseline. It verifies the evidence hash chain and reads SQLite in read-only mode; see [V6 Exit Research Runner](V6_EXIT_RESEARCH_RUNNER.md). No exchange credentials are required. Nbot does not place exchange orders. A passing test suite or successful installation does not establish profitability or production reliability.
 
+### Updating an existing VPS without losing paper positions
+
+The current verified position-management release is pinned to `d5c901d11f20756e49c2608d583629d46a7735f6`. An existing installation does not update when GitHub `main` changes. If the VPS already has paper positions, **do not delete its database or run a fresh reset**. Use the controlled, backup-first upgrade procedure in [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md#upgrade-an-existing-vps-to-the-position-management-release). It preserves the evidence ledger and leaves the service stopped until you explicitly approve startup, allowing the new supervisor to recover open positions.
+
 ## V6 roadmap and current rollout
 
 The authoritative milestone status and deployment handoff are maintained in [the V6 Progress Ledger](docs/V6_PROGRESS_LEDGER.md). M0–M3 software acceptance is complete; M3 empirical candidate qualification remains WAIT until the real evidence dataset satisfies its frozen sample and performance gates. M4 forward paper probation has not started, and M5 live-authority design is deferred. The VPS has completed initial installation and its first observation cycle; operational acceptance/soak is still in progress. Nbot remains paper-only and does not place exchange orders.
