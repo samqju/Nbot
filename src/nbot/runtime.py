@@ -478,6 +478,14 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
     asyncio.run(supervise())
 
 
+async def _poll_position_quotes(app: V6Application, symbols: tuple[str, ...], on_quote) -> int:
+    """Fetch one bounded REST quote snapshot without blocking the WSS event loop."""
+    quotes = await asyncio.to_thread(app.market_adapter.fetch_book_quotes, symbols)
+    for symbol in symbols:
+        on_quote(quotes[symbol], quotes[symbol].time_ms)
+    return len(quotes)
+
+
 class _ContinuousStreamSupervisor:
     """Own a separate SQLite connection and keep position WSS active across scans."""
 
@@ -570,15 +578,12 @@ class _ContinuousStreamSupervisor:
                             break
                         try:
                             # Blocking urllib I/O must not stall the asyncio WSS reader.
-                            quotes = await asyncio.to_thread(
-                                app.market_adapter.fetch_book_quotes, current_symbols
+                            quote_count = await _poll_position_quotes(
+                                app, current_symbols, on_quote
                             )
-                            for symbol in current_symbols:
-                                quote = quotes[symbol]
-                                on_quote(quote, quote.time_ms)
                             LOG.info(
                                 "position REST quote fallback ok symbols=%s interval_seconds=5",
-                                len(current_symbols),
+                                quote_count,
                             )
                         except Exception:
                             LOG.exception(
