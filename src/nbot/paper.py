@@ -568,7 +568,7 @@ class PaperEngine:
             raise PaperTradeRejected("NON_POSITIVE_VIRTUAL_EQUITY")
 
         per_trade_budget = min(
-            self._equity * self._config.per_trade_risk_fraction,
+            self._config.starting_equity_usdt * self._config.per_trade_risk_fraction,
             self._config.max_trade_risk_usdt,
         )
         aggregate_remaining = (
