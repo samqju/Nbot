@@ -670,7 +670,9 @@ class _ContinuousStreamSupervisor:
                     LOG.info("position supervisor ready; no open paper positions to monitor")
                     store.close()
                     store = None
-                    self._refresh.wait(0.5)
+                    # No open positions means no quote loop is needed. Sleep
+                    # until the scanner announces a new entry or shutdown.
+                    self._refresh.wait()
                     self._refresh.clear()
                     continue
                 LOG.info(
