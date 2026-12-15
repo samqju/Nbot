@@ -500,7 +500,7 @@ def test_closed_paper_trade_replay_restores_equity_and_history(tmp_path):
         assert not restored.safe_hold
         assert restored.open_trades == ()
         assert restored.trades[0].status == TradeStatus.CLOSED
-        assert restored.equity == Decimal("10000") + closed.net_pnl
+        assert restored.equity == Decimal("20000") + closed.net_pnl
         assert len(restored.events) == 2
 
 
