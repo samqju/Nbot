@@ -26,6 +26,7 @@ LOG = logging.getLogger("nbot.runtime")
 HEALTH_STAGE_MAX_SECONDS = 1800
 SCAN_ACCEPTANCE_LIMIT_SECONDS = 180.0
 SCAN_ACCEPTANCE_WINDOW = 20
+POSITION_REST_POLL_SECONDS = 5.0
 
 
 class CycleAcceptanceTracker:
@@ -631,7 +632,7 @@ class _ContinuousStreamSupervisor:
                                 "position REST quote fallback failed; retaining open positions "
                                 "and continuing WebSocket supervision"
                             )
-                        next_rest_poll = loop.time() + 5.0
+                        next_rest_poll = loop.time() + POSITION_REST_POLL_SECONDS
                         if stop_event.is_set():
                             break
 
