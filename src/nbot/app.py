@@ -768,23 +768,23 @@ class V6Application:
                 )
 
         async def on_reconnect() -> bool:
-            snapshot = self.market_adapter.capture_snapshot()
-            self.evidence_store.append(self._snapshot_record(snapshot))
-            if snapshot.exchange_time_ms is None:
+            # Reconcile only the symbols with open positions. A full-universe
+            # scan is unrelated to restoring executable quotes and can pause
+            # position protection when an unrelated market-data endpoint fails.
+            quotes = await asyncio.to_thread(
+                self.market_adapter.fetch_book_quotes, tuple(symbols)
+            )
+            if not self.market_stream.reconcile_quotes(
+                quotes, current_time_ms(), snapshot_id="position-wss-reconnect",
+            ):
                 return False
-            if not self.market_stream.reconcile(snapshot, current_time_ms()):
-                return False
+            server_time_ms = min(quote.time_ms for quote in quotes.values())
             for symbol in symbols:
-                last_trade_time = self.trade_stream.last_trade_time_ms(symbol)
-                if (
-                    last_trade_time is not None
-                    and snapshot.exchange_time_ms - last_trade_time > 48 * 60 * 60 * 1000
-                ):
-                    return False
                 from_id = self.trade_stream.recovery_from_id(symbol)
-                start_time = None if from_id is not None else max(snapshot.exchange_time_ms - 60_000, 0)
-                history = self.market_adapter.fetch_aggregate_trades(
-                    symbol, snapshot.exchange_time_ms,
+                start_time = None if from_id is not None else max(server_time_ms - 60_000, 0)
+                history = await asyncio.to_thread(
+                    self.market_adapter.fetch_aggregate_trades,
+                    symbol, server_time_ms,
                     start_time_ms=start_time, from_id=from_id,
                 )
                 self.evidence_store.append(self._aggregate_trade_history_record(history))

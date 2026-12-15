@@ -485,6 +485,11 @@ async def _poll_position_quotes(app: V6Application, symbols: tuple[str, ...], on
     # Compare the exchange-time quote timestamp with local receive time so a
     # slow REST response cannot make an old snapshot appear instantaneously fresh.
     received_at_ms = app.market_adapter.current_time_ms()
+    market_stream = getattr(app, "market_stream", None)
+    if market_stream is not None and not market_stream.reconcile_quotes(
+        quotes, received_at_ms, snapshot_id="position-rest-verification",
+    ):
+        raise RuntimeError("REST position quote verification returned an invalid or stale quote")
     for symbol in symbols:
         on_quote(quotes[symbol], received_at_ms)
     return len(quotes)
@@ -610,6 +615,17 @@ class _ContinuousStreamSupervisor:
                             break
                         raise RuntimeError("position WebSocket stream stopped unexpectedly")
 
+                    market_stream = getattr(app, "market_stream", None)
+                    if market_stream is not None:
+                        expired_symbols = market_stream.expire_stale_quotes(
+                            app.market_adapter.current_time_ms()
+                        )
+                        if expired_symbols:
+                            LOG.error(
+                                "position quotes expired without successful verification; "
+                                "waiting for safe stream reconciliation symbols=%s",
+                                ",".join(expired_symbols),
+                            )
                     now = loop.time()
                     if now >= next_rest_poll:
                         current_symbols = tuple(sorted({

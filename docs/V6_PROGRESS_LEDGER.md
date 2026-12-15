@@ -144,3 +144,10 @@ The exit simulator/research runner is an offline research tool. It compares expl
 ## Session handoff protocol
 
 At each session start, verify the actual `main` and deployed VPS commit, read this ledger and the build playbook, and inspect current health/evidence. At each session end, record exact changed commit, tests actually run, operational evidence, unresolved risks and one next action. Never report an inspection as a test run.
+
+
+## 2026-12-15 — WSS quiet-market quote validity and scoped reconnect
+
+A position-stream reliability fix is under review on branch `fix/wss-quiet-market-reconciliation`. The reconnect path now reconciles only open-position book quotes rather than requiring the broad full-market snapshot. Quote freshness is based on a recent exchange-time boundary from a valid WSS event or bounded REST verification; absence of trades or unchanged bid/ask values alone does not make a quote stale. The periodic REST verifier refreshes the stream book's reconciled quote state and rejects missing, malformed, future-dated, or aged quotes and explicitly expires quote state when verification deadlines pass. WSS remains primary; REST is an independent verification/fallback path.
+
+This change is not accepted for deployment until CI passes and the PR is reviewed/merged. The installer pin in this branch targets the immutable candidate commit `c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9`; it must be repinned to the final approved release commit if the merge produces a different commit SHA. VPS validation/soak remains outstanding.
