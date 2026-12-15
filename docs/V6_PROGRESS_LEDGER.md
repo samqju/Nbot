@@ -2,9 +2,9 @@
 
 **Last reconciled:** 2026-12-15  
 **Canonical branch:** `main`  
-**Main HEAD at reconciliation:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
+**Main code release baseline:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
 **Quick-installer source pin:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
-**Current documentation branch:** `release/v6-position-manager-installer-pin` (installer and VPS upgrade handoff; pending review/merge).
+**Current documentation branch:** `main`.
 
 ## Current position at a glance
 
@@ -152,3 +152,20 @@ At each session start, verify the actual `main` and deployed VPS commit, read th
 The position-stream reliability fix was merged in PR #85 from branch `fix/wss-quiet-market-reconciliation`. The reconnect path now reconciles only open-position book quotes rather than requiring the broad full-market snapshot. Quote freshness is based on a recent exchange-time boundary from a valid WSS event or bounded REST verification; absence of trades or unchanged bid/ask values alone does not make a quote stale. The periodic REST verifier refreshes the stream book's reconciled quote state and rejects missing, malformed, future-dated, or aged quotes and explicitly expires quote state when verification deadlines pass. WSS remains primary; REST is an independent verification/fallback path.
 
 PR #85 merged after the full GitHub Actions contract suite passed (390 tests), Python compilation, dependency consistency and deployment shell syntax checks. The evidence append benchmark also passed with a 10,000-record integrity audit. The one-command installer is pinned to the immutable WSS reliability code commit `10433d5260546cf52abd2cb86754f1f8605051b8`. VPS validation and the 24–72 hour operational soak remain outstanding.
+
+
+## 2026-12-15 — Position WSS isolation and paper-risk policy correction
+
+PR #86 was merged to main as code release commit `10433d5260546cf52abd2cb86754f1f8605051b8`. The quick installer now pins this complete release.
+
+- Position supervision uses a bookTicker-only WSS subscription. Reconnect readiness depends only on scoped REST book-quote reconciliation for open-position symbols; aggregate-trade history/backfill is not part of the safety-critical quote path.
+- The runtime logs successful position quote reconciliation and the first live WSS quote received for each subscribed symbol. The independent five-second REST verification/fallback remains active.
+- Fresh paper account baseline: 20,000 USDT.
+- Per-position starting stop-risk budget: 10 USDT, anchored to starting equity.
+- Aggregate open initial-stop-risk ceiling: 1% of starting equity, fixed at 200 USDT.
+- Maximum concurrent positions: 20. Position notional cap: 20,000 USDT, still subject to the 1.0× gross exposure ceiling.
+- Entries are rejected rather than silently resized below the full per-position risk budget when aggregate risk, gross exposure, notional or top-of-book liquidity is insufficient. Exchange lot rounding may leave planned risk marginally below 10 USDT.
+
+**CI acceptance for PR #86:** 394 tests passed; dependency consistency, Python compilation and deployment shell syntax checks passed; the evidence append benchmark passed with a 10,000-record integrity audit.
+
+**Operational status remains separate:** the fresh VPS must be installed from the new immutable pin and must confirm the journal's position-WSS reconciliation and first-live-quote messages, 20-cycle/latency gates, restart/backup checks and 24–72-hour soak. CI does not prove live exchange connectivity or VPS acceptance.
