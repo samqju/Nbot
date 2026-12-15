@@ -467,6 +467,7 @@ def _position_supervisor_test_app():
             self.book.open_trades = [
                 item for item in self.book.open_trades if item.trade_id != trade_id
             ]
+            return SimpleNamespace(status=SimpleNamespace(value="CLOSED"))
 
     return App()
 
@@ -625,3 +626,40 @@ def test_position_supervisor_recovers_open_positions_before_first_scan(monkeypat
         supervisor.close()
 
     assert stores and getattr(stores[0], "closed", False)
+
+
+def test_position_supervisor_does_not_claim_success_for_unresolved_stop_close(monkeypatch):
+    import asyncio
+    from decimal import Decimal
+    from types import SimpleNamespace
+    import nbot.runtime as runtime
+
+    app = _position_supervisor_test_app()
+
+    def unresolved_close(trade_id, quote, timestamp, funding, reason, policy):
+        return SimpleNamespace(status=SimpleNamespace(value="UNRESOLVED"))
+
+    app.close_paper_trade = unresolved_close
+
+    async def stream(_cycle, stop_event, on_quote=None):
+        quote = type("Quote", (), {
+            "symbol": "BTCUSDT", "bid_price": Decimal("99"),
+            "ask_price": Decimal("99.1"), "time_ms": 202,
+        })()
+        on_quote(quote, 202)
+        while not stop_event.is_set():
+            await asyncio.sleep(0.01)
+
+    async def no_rest_poll(_app, _symbols, _on_quote):
+        await asyncio.sleep(0)
+        return 0
+
+    app.run_market_stream = stream
+    monkeypatch.setattr(runtime, "_poll_position_quotes", no_rest_poll)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        type("Config", (), {})(), object()
+    )
+    supervisor._run_stream(app, object())
+
+    assert app.book.safe_hold
+    assert {item.symbol for item in app.book.open_trades} == {"BTCUSDT", "ETHUSDT"}
