@@ -48,7 +48,7 @@ After paper evidence has accumulated, the installed `nbot-exit-research` command
 
 ### Updating an existing VPS without losing paper positions
 
-The current verified position-management release is pinned to `2bec736ef3b3b8e89331a4c86d4463f9c6c5a254`. An existing installation does not update when GitHub `main` changes. If the VPS already has paper positions, **do not delete its database or run a fresh reset**. Use the controlled, backup-first upgrade procedure in [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md#upgrade-an-existing-vps-to-the-position-management-release). It preserves the evidence ledger and leaves the service stopped until you explicitly approve startup, allowing the new supervisor to recover open positions.
+The current candidate WSS quiet-market position-management release is pinned to `2bec736ef3b3b8e89331a4c86d4463f9c6c5a254`. An existing installation does not update when GitHub `main` changes. If the VPS already has paper positions, **do not delete its database or run a fresh reset**. Use the controlled, backup-first upgrade procedure in [V6 Linux VPS Operations](docs/V6_VPS_OPERATIONS.md#upgrade-an-existing-vps-to-the-position-management-release). It preserves the evidence ledger and leaves the service stopped until you explicitly approve startup, allowing the new supervisor to recover open positions.
 
 ## V6 roadmap and current rollout
 
