@@ -150,7 +150,7 @@ def test_large_event_time_gap_requires_resynchronization():
         )
 
 
-def test_stale_stream_event_is_ignored_without_invalidating_fresh_rest_quote():
+def test_pre_snapshot_stream_event_is_ignored_without_invalidating_fresh_rest_quote():
     manager = reconciled_book(limit=5000)
     state = manager.ingest_payload(
         payload(event_time=NOW_MS - 2000, tx_time=NOW_MS - 2000),
@@ -159,6 +159,22 @@ def test_stale_stream_event_is_ignored_without_invalidating_fresh_rest_quote():
     assert state.status == MarketStreamStatus.RECONCILED
     assert manager.quote_for("BTCUSDT", NOW_MS + 4000) is not None
     assert not manager.ready
+
+
+def test_delayed_stale_frame_does_not_poison_an_already_live_quote():
+    manager = reconciled_book(limit=5000)
+    live = manager.ingest_payload(
+        payload(update=100, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000),
+        NOW_MS + 1000,
+    )
+    assert live.status == MarketStreamStatus.LIVE
+    delayed = manager.ingest_payload(
+        payload(update=99, event_time=NOW_MS - 2000, tx_time=NOW_MS - 2000),
+        NOW_MS + 4000,
+    )
+    assert delayed.status == MarketStreamStatus.LIVE
+    assert manager.quote_for("BTCUSDT", NOW_MS + 4000) == live.quote
+    assert manager.ready
 
 
 def test_quiet_market_can_refresh_unchanged_quote_without_trade_or_book_events():
