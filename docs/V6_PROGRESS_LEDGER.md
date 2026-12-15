@@ -120,7 +120,7 @@ The exit simulator/research runner is an offline research tool. It compares expl
 
 ## Release and installer facts
 
-- The current main code baseline recorded for this reconciliation is `928655cefe24964109cade41f56383a1611c0b29`.
+- The current main code baseline recorded for this reconciliation is `10433d5260546cf52abd2cb86754f1f8605051b8`.
 - `deploy/quick-install.sh` now pins immutable source `10433d5260546cf52abd2cb86754f1f8605051b8`; the installer does not deploy an arbitrary moving branch head.
 - The existing VPS has not yet been upgraded to this release. It must use the documented controlled upgrade, which preserves and verifies the paper database backup and leaves the service stopped for explicit operator approval.
 - The installed VPS release should be confirmed from the machine before any future update; do not assume the currently running code changes merely because main advances.
