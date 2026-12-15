@@ -197,7 +197,7 @@ def test_duplicate_symbol_position_is_rejected():
 
 
 def test_aggregate_open_risk_limit_rejects_instead_of_diluting_per_trade_risk():
-    book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
+    book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.0045")))
     for index in range(20):
         name = f"ALT{index}USDT"
         try:
