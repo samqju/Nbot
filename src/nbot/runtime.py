@@ -642,11 +642,10 @@ class _ContinuousStreamSupervisor:
         retry_delay = 1.0
         while not self._stop.is_set():
             with self._lock:
+                # A cycle is not required to manage recovered positions:
+                # run_market_stream derives subscriptions from the durable paper
+                # book. This lets restart recovery begin before the first scan.
                 cycle = self._cycle
-            if cycle is None:
-                self._refresh.wait(0.5)
-                self._refresh.clear()
-                continue
             store = None
             try:
                 # A dedicated connection prevents SQLite's thread-affinity
