@@ -305,6 +305,56 @@ class BinancePublicMarketAdapter:
             time_ms=server_time_ms,
         )
 
+    def fetch_book_quotes(self, symbols: tuple[str, ...] | list[str]) -> dict[str, BookQuote]:
+        """Fetch one fresh REST book snapshot for a bounded set of open positions.
+
+        Uses Binance's bulk bookTicker endpoint so fallback supervision does not
+        issue one request per position. The exchange server time is captured
+        before the quote request and is used conservatively for every result.
+        """
+        if not isinstance(symbols, (tuple, list)) or not symbols or len(symbols) > 20:
+            raise MarketDataError("position quote request must contain 1 to 20 symbols")
+        if any(
+            not isinstance(symbol, str) or not symbol.isalnum() or symbol.upper() != symbol
+            for symbol in symbols
+        ):
+            raise MarketDataError("position quote request contains an invalid symbol")
+        if len(set(symbols)) != len(symbols):
+            raise MarketDataError("position quote request contains duplicate symbols")
+
+        time_payload = self._get("/fapi/v1/time")
+        if not isinstance(time_payload, dict):
+            raise MarketDataError("exchange server-time response is invalid")
+        server_time_ms = _as_int(time_payload.get("serverTime"), "serverTime")
+        payload = self._get("/fapi/v1/ticker/bookTicker")
+        if not isinstance(payload, list):
+            raise MarketDataError("bulk book-ticker response is invalid")
+
+        requested = set(symbols)
+        quotes: dict[str, BookQuote] = {}
+        for row in payload:
+            if not isinstance(row, dict):
+                continue
+            symbol = row.get("symbol")
+            if symbol not in requested:
+                continue
+            if symbol in quotes:
+                raise MarketDataError(f"bulk book-ticker response duplicated {symbol}")
+            quotes[symbol] = BookQuote(
+                symbol=symbol,
+                bid_price=_as_decimal(row.get("bidPrice"), f"{symbol}.bidPrice", positive=True),
+                bid_quantity=_as_decimal(row.get("bidQty"), f"{symbol}.bidQty", positive=True),
+                ask_price=_as_decimal(row.get("askPrice"), f"{symbol}.askPrice", positive=True),
+                ask_quantity=_as_decimal(row.get("askQty"), f"{symbol}.askQty", positive=True),
+                time_ms=server_time_ms,
+            )
+        missing = sorted(requested - set(quotes))
+        if missing:
+            raise MarketDataError(
+                "bulk book-ticker response omitted open positions: " + ",".join(missing)
+            )
+        return quotes
+
     def _get(self, path: str) -> object:
         for attempt in range(self._config.max_retries + 1):
             try:
