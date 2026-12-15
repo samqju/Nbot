@@ -28,7 +28,7 @@ minimum_directional_margin = "0.5"
 scoring_policy_version = "structure-evidence-v1"
 
 [paper]
-starting_equity_usdt = "10000"
+starting_equity_usdt = "20000"
 reset_enabled = true
 reset_threshold_fraction = "0.70"
 taker_fee_fraction = "0.0005"
@@ -36,7 +36,7 @@ adverse_slippage_fraction = "0.0002"
 quote_freshness_limit_ms = 30000
 max_concurrent_positions = 20
 max_entry_deviation_fraction = "0.0025"
-max_position_notional_usdt = "1000"
+max_position_notional_usdt = "20000"
 max_trade_risk_usdt = "10"
 per_trade_risk_fraction = "0.001"
 aggregate_open_risk_fraction = "0.01"
