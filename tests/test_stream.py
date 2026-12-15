@@ -176,7 +176,8 @@ def test_quiet_market_can_refresh_unchanged_quote_without_trade_or_book_events()
             {"BTCUSDT": quote}, verified_at,
         )
         assert manager.quote_for("BTCUSDT", verified_at + 1000) == quote
-        assert manager.ready
+        assert manager.states[0].status == MarketStreamStatus.RECONCILED
+        assert not manager.ready
     assert manager.quote_for("BTCUSDT", NOW_MS + 5 * 60000 + 1) is None
 
 
