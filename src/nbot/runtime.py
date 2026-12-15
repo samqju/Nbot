@@ -550,7 +550,6 @@ class _ContinuousStreamSupervisor:
             )
             loop = asyncio.get_running_loop()
             next_rest_poll = loop.time()
-            last_rest_success = 0.0
             try:
                 while not self._stop.is_set():
                     if self._refresh.is_set():
@@ -577,7 +576,6 @@ class _ContinuousStreamSupervisor:
                             for symbol in current_symbols:
                                 quote = quotes[symbol]
                                 on_quote(quote, quote.time_ms)
-                            last_rest_success = loop.time()
                             LOG.info(
                                 "position REST quote fallback ok symbols=%s interval_seconds=5",
                                 len(current_symbols),
@@ -622,11 +620,17 @@ class _ContinuousStreamSupervisor:
                 app = V6Application(self.config, store)
                 engine = app.paper_engine(self.policy)
                 if not engine.open_trades:
+                    LOG.info("position supervisor ready; no open paper positions to monitor")
                     store.close()
                     store = None
                     self._refresh.wait(0.5)
                     self._refresh.clear()
                     continue
+                LOG.info(
+                    "position supervisor starting; open_positions=%s symbols=%s",
+                    len(engine.open_trades),
+                    ",".join(sorted({trade.symbol for trade in engine.open_trades})),
+                )
                 self._run_stream(app, cycle)
                 retry_delay = 1.0
             except Exception:
