@@ -1286,10 +1286,14 @@ class MarketStreamBook:
             valid = (
                 isinstance(quote, BookQuote)
                 and quote.symbol == symbol
+                and all(isinstance(value, Decimal) for value in (
+                    quote.bid_price, quote.bid_quantity, quote.ask_price, quote.ask_quantity,
+                ))
                 and quote.bid_price.is_finite() and quote.bid_price > 0
                 and quote.ask_price.is_finite() and quote.ask_price >= quote.bid_price
                 and quote.bid_quantity.is_finite() and quote.bid_quantity > 0
                 and quote.ask_quantity.is_finite() and quote.ask_quantity > 0
+                and type(quote.time_ms) is int and quote.time_ms >= 0
                 and quote.time_ms <= now_ms + 1000
                 and now_ms - quote.time_ms <= self._freshness_limit_ms
             )
@@ -1463,6 +1467,25 @@ class MarketStreamBook:
             raise MarketDataError("completed quote-window summaries are invalid")
         self._completed_quote_windows = list(windows) + self._completed_quote_windows
 
+    def expire_stale_quotes(self, now_ms: int) -> tuple[str, ...]:
+        """Invalidate verified quotes whose exchange-time boundary has expired."""
+        if type(now_ms) is not int or now_ms < 0:
+            raise MarketDataError("quote expiry time must be non-negative integer milliseconds")
+        expired: list[str] = []
+        for symbol in self._active_symbols:
+            state = self._states[symbol]
+            quote = state.quote
+            if quote is None:
+                continue
+            if quote.time_ms > now_ms + 1000 or now_ms - quote.time_ms > self._freshness_limit_ms:
+                self._states[symbol] = MarketStreamState(
+                    symbol, MarketStreamStatus.STALE, None, state.last_update_id,
+                    state.last_event_time_ms, state.duplicate_count, self._generation,
+                    state.snapshot_id, "VERIFIED_QUOTE_EXPIRED",
+                )
+                expired.append(symbol)
+        return tuple(expired)
+
     def quote_for(self, symbol: str, now_ms: int) -> BookQuote | None:
         state = self._states.get(symbol)
         if state is None or state.status not in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE} or state.quote is None:
@@ -1473,7 +1496,7 @@ class MarketStreamBook:
             or now_ms - state.quote.time_ms > self._freshness_limit_ms
         ):
             self._states[symbol] = MarketStreamState(
-                symbol, MarketStreamStatus.STALE, state.quote, state.last_update_id,
+                symbol, MarketStreamStatus.STALE, None, state.last_update_id,
                 state.last_event_time_ms, state.duplicate_count, self._generation,
                 state.snapshot_id, "STREAM_STATE_STALE",
             )
