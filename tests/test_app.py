@@ -469,6 +469,10 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
             app.market_adapter, "capture_snapshot",
             lambda: pytest.fail("position reconnect must use scoped open-position quotes"),
         )
+        monkeypatch.setattr(
+            app.market_adapter, "fetch_aggregate_trades",
+            lambda *args, **kwargs: pytest.fail("position WSS must not depend on trade-history backfill"),
+        )
         stop = asyncio.Event()
         received_quotes = []
         asyncio.run(app.run_market_stream(
