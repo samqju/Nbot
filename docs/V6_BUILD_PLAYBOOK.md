@@ -90,11 +90,11 @@ All durations must name their unit; all rates must state whether they are fracti
 
 These defaults define a conservative, reproducible research simulation; they are not a recommendation, a live-trading policy, or permission to trade. They remain configurable only through a versioned paper-policy change recorded in evidence:
 
-- Virtual starting equity: 10,000 USDT.
+- Virtual starting equity: 20,000 USDT.
 - Maximum concurrent positions: 20 (a hard capacity ceiling, not a target).
-- Maximum position notional: 1,000 USDT.
-- Maximum planned loss at initial stop: the lower of 10 USDT or 0.10% of current virtual equity per position, including estimated entry/exit fees and slippage.
-- Portfolio aggregate open initial-stop risk remains capped at 1.00% of current virtual equity; gross notional remains capped at 1.0× equity. These portfolio ceilings can prevent all 20 slots from being filled.
+- Maximum position notional: 20,000 USDT, subject to the tighter 1.0× gross portfolio exposure cap.
+- Starting risk budget per accepted position: 10 USDT, including estimated entry/exit fees and slippage. The sizing engine rejects an entry if it cannot support the full per-position budget; it never scales a trade down to consume a smaller aggregate-risk remainder. Exchange lot rounding may leave planned risk marginally below 10 USDT.
+- Portfolio aggregate open initial-stop risk remains capped at 1.00% of current virtual equity (200 USDT at initialization); gross notional remains capped at 1.0× equity. These portfolio ceilings can prevent all 20 slots from being filled.
 - Maximum aggregate open initial-stop risk: 1.00% of current virtual equity.
 - Maximum gross notional exposure: 1.0× virtual equity; no borrowing or leverage above 1× in the baseline.
 - No averaging down, martingale sizing, or adding to a losing position.
