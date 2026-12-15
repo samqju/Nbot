@@ -572,7 +572,7 @@ class PaperEngine:
             self._config.max_trade_risk_usdt,
         )
         aggregate_remaining = (
-            self._equity * self._config.aggregate_open_risk_fraction - self._active_risk()
+            self._config.starting_equity_usdt * self._config.aggregate_open_risk_fraction - self._active_risk()
         )
         # A trade is either opened at its full configured risk budget or rejected.
         # Never dilute an individual position to consume the portfolio's remainder.
