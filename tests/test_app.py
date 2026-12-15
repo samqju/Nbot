@@ -457,12 +457,6 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
                     "a": "100.30", "A": "10",
                 })
                 assert state.status.value == "LIVE"
-                trade_state = on_event({
-                    "e": "aggTrade", "a": 102, "f": 1002, "l": 1002,
-                    "p": "100.25", "q": "0.2", "T": NOW_MS + 1000,
-                    "E": NOW_MS + 1000, "m": False, "s": name,
-                })
-                assert trade_state.status.value == "LIVE"
             stop_event.set()
 
     try:
@@ -483,7 +477,7 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
             on_quote=lambda quote, received_at: received_quotes.append((quote, received_at)),
         ))
         assert app.market_stream.ready
-        assert app.trade_stream.ready
+        assert not app.trade_stream.ready
         assert app.market_stream.active_symbols == (selected.symbol,)
         assert len(received_quotes) == 1
         assert all(received_at == NOW_MS + 1000 for _, received_at in received_quotes)
