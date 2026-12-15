@@ -150,11 +150,15 @@ def test_large_event_time_gap_requires_resynchronization():
         )
 
 
-def test_stale_stream_event_is_rejected():
+def test_stale_stream_event_is_ignored_without_invalidating_fresh_rest_quote():
     manager = reconciled_book(limit=5000)
-    state = manager.ingest_payload(payload(), NOW_MS + 10000)
-    assert state.status == MarketStreamStatus.STALE
-    assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
+    state = manager.ingest_payload(
+        payload(event_time=NOW_MS - 2000, tx_time=NOW_MS - 2000),
+        NOW_MS + 4000,
+    )
+    assert state.status == MarketStreamStatus.RECONCILED
+    assert manager.quote_for("BTCUSDT", NOW_MS + 4000) is not None
+    assert not manager.ready
 
 
 def test_quiet_market_can_refresh_unchanged_quote_without_trade_or_book_events():
@@ -264,6 +268,55 @@ def test_quote_for_marks_live_stream_stale_when_not_refreshed():
     assert manager.quote_for("BTCUSDT", NOW_MS + 2000) is not None
     assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
     assert manager.states[0].status == MarketStreamStatus.STALE
+
+
+def test_pre_reconciliation_buffered_event_is_ignored_until_newer_live_event_arrives():
+    stop = asyncio.Event()
+    manager = MarketStreamBook(20, 30000)
+    manager.set_active_symbols(["BTCUSDT"])
+    quote = BookQuote(
+        "BTCUSDT", Decimal("100"), Decimal("10"),
+        Decimal("100.1"), Decimal("10"), NOW_MS,
+    )
+    buffered = payload(
+        update=100, event_time=NOW_MS - 1, tx_time=NOW_MS - 1,
+        bid="99.9", ask="100",
+    )
+    current = payload(
+        update=101, event_time=NOW_MS + 1000, tx_time=NOW_MS + 1000,
+        bid="100.1", ask="100.2",
+    )
+    connector = FakeConnector([
+        FakeSocket([
+            {"stream": "btcusdt@bookTicker", "data": buffered},
+            {"stream": "btcusdt@bookTicker", "data": current},
+        ])
+    ])
+    received = []
+    disconnected = []
+
+    def on_event(item):
+        state = manager.ingest_payload(item, NOW_MS + 2000)
+        received.append(state.status)
+        if state.status == MarketStreamStatus.LIVE:
+            stop.set()
+        return state
+
+    asyncio.run(BinanceBookTickerStreamClient(
+        connector=connector, initial_backoff_seconds=0.001,
+        maximum_backoff_seconds=0.001, stream_types=("bookTicker",),
+    ).run(
+        ["BTCUSDT"], on_event,
+        lambda: manager.reconcile_quotes({"BTCUSDT": quote}, NOW_MS),
+        lambda error: disconnected.append(error),
+        stop, max_reconnects=0,
+    ))
+
+    assert received == [MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE]
+    assert manager.ready
+    assert manager.states[0].last_update_id == 101
+    assert disconnected == [None]
+    assert len(connector.urls) == 1
 
 
 class FakeSocket:
