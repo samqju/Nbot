@@ -545,10 +545,19 @@ class _ContinuousStreamSupervisor:
                         funding = app.fetch_funding_evidence(
                             trade.symbol, trade.entry_time_ms, received_at_ms
                         )
-                        app.close_paper_trade(
+                        closed = app.close_paper_trade(
                             trade.trade_id, quote, received_at_ms, funding,
                             ExitReason.STOP, self.policy,
                         )
+                        if closed.status.value != "CLOSED":
+                            book.enter_safe_hold()
+                            LOG.error(
+                                "paper stop triggered but close is unresolved; "
+                                "position retained and account placed on safe hold "
+                                "symbol=%s trade_id=%s status=%s",
+                                trade.symbol, trade.trade_id, closed.status.value,
+                            )
+                            return
                         LOG.warning(
                             "paper stop executed symbol=%s trade_id=%s equity=%s "
                             "quote_time_ms=%s",
@@ -568,7 +577,6 @@ class _ContinuousStreamSupervisor:
                 # starts a fresh stream for the surviving positions.
                 remaining = {
                     trade.symbol for trade in book.open_trades
-                    if trade.status.value == "OPEN"
                 }
                 if remaining != subscribed:
                     LOG.info(
@@ -602,7 +610,6 @@ class _ContinuousStreamSupervisor:
                     if now >= next_rest_poll:
                         current_symbols = tuple(sorted({
                             trade.symbol for trade in app.paper_engine(self.policy).open_trades
-                            if trade.status.value == "OPEN"
                         }))
                         if not current_symbols:
                             stop_event.set()
