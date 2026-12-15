@@ -420,6 +420,9 @@ def test_rest_position_quote_poll_delivers_fresh_quotes_for_every_open_symbol():
             calls.append(symbols)
             return {symbol: quotes[symbol] for symbol in symbols}
 
+        def current_time_ms(self):
+            return 2000
+
     delivered = []
     count = asyncio.run(_poll_position_quotes(
         SimpleNamespace(market_adapter=FakeAdapter()),
@@ -428,7 +431,7 @@ def test_rest_position_quote_poll_delivers_fresh_quotes_for_every_open_symbol():
     ))
     assert count == 2
     assert calls == [("BTCUSDT", "ETHUSDT")]
-    assert delivered == [("BTCUSDT", 1000), ("ETHUSDT", 1001)]
+    assert delivered == [("BTCUSDT", 2000), ("ETHUSDT", 2000)]
 
 
 def _position_supervisor_test_app():
