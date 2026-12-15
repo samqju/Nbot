@@ -444,7 +444,7 @@ def test_application_rejects_stale_rest_snapshot_for_stream_reconciliation(tmp_p
         store.close()
 
 
-def test_application_runs_open_position_stream_with_rest_reconciliation_callback(tmp_path):
+def test_application_runs_open_position_stream_with_rest_reconciliation_callback(tmp_path, monkeypatch):
     app, store, _ = make_app(tmp_path / "app-stream-run.sqlite3")
     class FakeStreamClient:
         async def run(self, symbols, on_event, on_reconnect, on_disconnect, stop_event, max_reconnects=None):
@@ -470,6 +470,11 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
         selected = next(item for item in cycle.decisions.decisions if item.status.value == "SELECTED")
         stop_price = Decimal("95") if selected.side.value == "LONG" else Decimal("105")
         app.open_selected_paper_trade(cycle, selected.decision_id, stop_price, policy())
+        # Position reconnect must not depend on the unrelated full-universe snapshot.
+        monkeypatch.setattr(
+            app.market_adapter, "capture_snapshot",
+            lambda: pytest.fail("position reconnect must use scoped open-position quotes"),
+        )
         stop = asyncio.Event()
         received_quotes = []
         asyncio.run(app.run_market_stream(
