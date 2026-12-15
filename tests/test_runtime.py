@@ -745,3 +745,41 @@ def test_supervisor_restarts_with_exact_surviving_position_symbols_after_close(m
         assert stream_symbol_sets[:2] == [("BTCUSDT", "ETHUSDT"), ("ETHUSDT",)]
     finally:
         supervisor.close()
+
+
+def test_position_supervisor_recovers_from_rest_outage_and_resumes_closing(monkeypatch):
+    import asyncio
+    from decimal import Decimal
+    import nbot.runtime as runtime
+
+    app = _position_supervisor_test_app()
+    calls = []
+
+    async def stream(_cycle, stop_event, on_quote=None):
+        while not stop_event.is_set():
+            await asyncio.sleep(0.01)
+
+    async def flaky_rest_poll(_app, _symbols, on_quote):
+        calls.append(True)
+        if len(calls) == 1:
+            raise TimeoutError("temporary REST outage")
+        quote = SimpleNamespace(
+            symbol="BTCUSDT", bid_price=Decimal("99"),
+            ask_price=Decimal("99.1"), time_ms=203,
+        )
+        on_quote(quote, 203)
+        return 1
+
+    from types import SimpleNamespace
+    app.run_market_stream = stream
+    monkeypatch.setattr(runtime, "_poll_position_quotes", flaky_rest_poll)
+    monkeypatch.setattr(runtime, "POSITION_REST_POLL_SECONDS", 0.01)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        type("Config", (), {})(), object()
+    )
+    supervisor._run_stream(app, object())
+
+    assert len(calls) >= 2
+    assert [item[0] for item in app.closed] == ["trade-BTCUSDT"]
+    assert [item.symbol for item in app.book.open_trades] == ["ETHUSDT"]
+    assert not app.book.safe_hold
