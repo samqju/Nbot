@@ -2,8 +2,8 @@
 
 **Last reconciled:** 2026-12-15  
 **Canonical branch:** `main`  
-**Main code release baseline:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
-**Quick-installer source pin:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
+**Main code release baseline:** `e999f3e9ef0141ec51b680382709b56387013d6b`  
+**Quick-installer source pin:** `e999f3e9ef0141ec51b680382709b56387013d6b`  
 **Current documentation branch:** `main`.
 
 ## Current position at a glance
@@ -120,8 +120,8 @@ The exit simulator/research runner is an offline research tool. It compares expl
 
 ## Release and installer facts
 
-- The current main code baseline recorded for this reconciliation is `10433d5260546cf52abd2cb86754f1f8605051b8`.
-- `deploy/quick-install.sh` now pins immutable source `10433d5260546cf52abd2cb86754f1f8605051b8`; the installer does not deploy an arbitrary moving branch head.
+- The current main code baseline recorded for this reconciliation is `e999f3e9ef0141ec51b680382709b56387013d6b`.
+- `deploy/quick-install.sh` now pins immutable source `e999f3e9ef0141ec51b680382709b56387013d6b`; the installer does not deploy an arbitrary moving branch head.
 - The existing VPS has not yet been upgraded to this release. It must use the documented controlled upgrade, which preserves and verifies the paper database backup and leaves the service stopped for explicit operator approval.
 - The installed VPS release should be confirmed from the machine before any future update; do not assume the currently running code changes merely because main advances.
 - The normal installer preserves configuration and evidence. A deliberate fresh reset is destructive and should only be used when the database is explicitly disposable.
@@ -156,7 +156,7 @@ PR #85 merged after the full GitHub Actions contract suite passed (390 tests), P
 
 ## 2026-12-15 — Position WSS isolation and paper-risk policy correction
 
-PR #86 was merged to main as code release commit `10433d5260546cf52abd2cb86754f1f8605051b8`. The quick installer now pins this complete release.
+PR #86 was merged to main as code release commit `e999f3e9ef0141ec51b680382709b56387013d6b`. The quick installer now pins this complete release.
 
 - Position supervision uses a bookTicker-only WSS subscription. Reconnect readiness depends only on scoped REST book-quote reconciliation for open-position symbols; aggregate-trade history/backfill is not part of the safety-critical quote path.
 - The runtime logs successful position quote reconciliation and the first live WSS quote received for each subscribed symbol. The independent five-second REST verification/fallback remains active.
@@ -169,3 +169,8 @@ PR #86 was merged to main as code release commit `10433d5260546cf52abd2cb86754f1
 **CI acceptance for PR #86:** 394 tests passed; dependency consistency, Python compilation and deployment shell syntax checks passed; the evidence append benchmark passed with a 10,000-record integrity audit.
 
 **Operational status remains separate:** the fresh VPS must be installed from the new immutable pin and must confirm the journal's position-WSS reconciliation and first-live-quote messages, 20-cycle/latency gates, restart/backup checks and 24–72-hour soak. CI does not prove live exchange connectivity or VPS acceptance.
+
+
+## 2026-12-15 — Position WSS buffered-event recovery
+
+PR #87 merged to `main` as code release `e999f3e9ef0141ec51b680382709b56387013d6b`. It prevents buffered pre-snapshot and delayed stale `bookTicker` frames from forcing unnecessary position-stream reconnects, while retaining mandatory REST reconciliation, quote freshness expiry, and recovery on genuine sequence faults. Regression coverage includes pre-snapshot buffering, delayed stale frames, and a reconnect sequence from `RECONCILED` to `LIVE`. The PR-head GitHub Actions contract workflow completed successfully. This is a software fix only: the VPS has not yet been upgraded, and Step 7 remains IN PROGRESS pending live WSS quote confirmation, scan/latency gates, restart and backup restore checks, and the 24–72-hour soak. Paper-only controls remain unchanged; live orders remain unavailable.
