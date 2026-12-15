@@ -28,7 +28,7 @@ def test_quick_installer_pin_targets_the_audited_v6_main_release():
     bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
     match = re.search(r'^COMMIT_SHA="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
     assert match is not None
-    assert match.group(1) == "197f2ad603b815350166ae352263d75c9b1a0422"
+    assert match.group(1) == "d5c901d11f20756e49c2608d583629d46a7735f6"
 
 
 def test_vps_units_have_restart_and_safety_boundaries():
