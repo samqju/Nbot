@@ -17,7 +17,8 @@ def test_shipped_vps_example_config_is_valid():
     assert config.paper.max_gross_leverage <= 1
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
-    assert config.paper.max_position_notional_usdt == Decimal("1000")
+    assert config.paper.starting_equity_usdt == Decimal("20000")
+    assert config.paper.max_position_notional_usdt == Decimal("20000")
     assert config.paper.max_trade_risk_usdt == Decimal("10")
     assert config.paper.per_trade_risk_fraction == Decimal("0.001")
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
@@ -28,7 +29,7 @@ def test_quick_installer_pin_targets_the_audited_v6_main_release():
     bootstrap = (repo_root / "deploy" / "quick-install.sh").read_text(encoding="utf-8")
     match = re.search(r'^COMMIT_SHA="([0-9a-f]{40})"$', bootstrap, re.MULTILINE)
     assert match is not None
-    assert match.group(1) == "c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9"
+    assert match.group(1) == "79e8aad2e5c83f0a489f15c98b57f64151eb1272"
 
 
 def test_vps_units_have_restart_and_safety_boundaries():

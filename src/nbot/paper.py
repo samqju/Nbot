@@ -568,28 +568,37 @@ class PaperEngine:
             raise PaperTradeRejected("NON_POSITIVE_VIRTUAL_EQUITY")
 
         per_trade_budget = min(
-            self._equity * self._config.per_trade_risk_fraction,
+            self._config.starting_equity_usdt * self._config.per_trade_risk_fraction,
             self._config.max_trade_risk_usdt,
         )
         aggregate_remaining = (
-            self._equity * self._config.aggregate_open_risk_fraction - self._active_risk()
+            self._config.starting_equity_usdt * self._config.aggregate_open_risk_fraction - self._active_risk()
         )
-        risk_budget = min(per_trade_budget, aggregate_remaining)
+        # A trade is either opened at its full configured risk budget or rejected.
+        # Never dilute an individual position to consume the portfolio's remainder.
+        if aggregate_remaining < per_trade_budget:
+            raise PaperTradeRejected("AGGREGATE_OPEN_RISK_LIMIT")
+        risk_budget = per_trade_budget
         gross_remaining = (
             self._equity * self._config.max_gross_leverage - self._active_gross()
         )
         if risk_budget <= 0 or risk_budget < risk_per_unit * minimum_quantity:
-            raise PaperTradeRejected("AGGREGATE_OPEN_RISK_LIMIT")
+            raise PaperTradeRejected("INVALID_OR_UNTRADABLE_POSITION_RISK")
         if gross_remaining <= 0:
             raise PaperTradeRejected("GROSS_EXPOSURE_LIMIT")
 
         quantity_by_risk = risk_budget / risk_per_unit
         quantity_by_gross = gross_remaining / entry_price
         quantity_by_position_cap = self._config.max_position_notional_usdt / entry_price
-        raw_quantity = min(
-            quantity_by_risk, quantity_by_gross,
-            quantity_by_position_cap, available_quote_quantity,
-        )
+        if quantity_by_gross < quantity_by_risk:
+            raise PaperTradeRejected("GROSS_EXPOSURE_LIMIT")
+        if quantity_by_position_cap < quantity_by_risk:
+            raise PaperTradeRejected("POSITION_NOTIONAL_LIMIT")
+        if available_quote_quantity < minimum_quantity:
+            raise PaperTradeRejected("BELOW_MARKET_MINIMUM_QUANTITY")
+        if available_quote_quantity < quantity_by_risk:
+            raise PaperTradeRejected("INSUFFICIENT_BOOK_DEPTH")
+        raw_quantity = quantity_by_risk
         quantity = _round_quantity(raw_quantity, step)
         if quantity < minimum_quantity:
             raise PaperTradeRejected("BELOW_MARKET_MINIMUM_QUANTITY")

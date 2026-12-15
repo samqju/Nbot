@@ -127,7 +127,7 @@ class DecisionConfig:
 
 @dataclass(frozen=True, slots=True)
 class PaperConfig:
-    starting_equity_usdt: Decimal = Decimal("10000")
+    starting_equity_usdt: Decimal = Decimal("20000")
     reset_enabled: bool = True
     reset_threshold_fraction: Decimal = Decimal("0.70")
     taker_fee_fraction: Decimal = Decimal("0.0005")
@@ -135,7 +135,7 @@ class PaperConfig:
     quote_freshness_limit_ms: int = 30000
     max_concurrent_positions: int = 20
     max_entry_deviation_fraction: Decimal = Decimal("0.0025")
-    max_position_notional_usdt: Decimal = Decimal("1000")
+    max_position_notional_usdt: Decimal = Decimal("20000")
     max_trade_risk_usdt: Decimal = Decimal("10")
     per_trade_risk_fraction: Decimal = Decimal("0.001")
     aggregate_open_risk_fraction: Decimal = Decimal("0.01")

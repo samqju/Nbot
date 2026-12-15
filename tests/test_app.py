@@ -315,7 +315,7 @@ def test_paper_close_is_durable_and_replay_restores_realized_equity(tmp_path):
         assert closed.status.value == "CLOSED"
         restored = V6Application(config, store).paper_engine(policy())
         assert restored.trades[0].status.value == "CLOSED"
-        assert restored.equity == Decimal("10000") + closed.net_pnl
+        assert restored.equity == Decimal("20000") + closed.net_pnl
         assert restored.open_trades == ()
     finally:
         store.close()
@@ -368,7 +368,7 @@ def test_complete_m1_vertical_slice_replays_identical_paper_outcome(tmp_path):
         assert [item.record_type for item in store.iter_records()][-3:] == [
             "market.funding_history", "market.snapshot", "paper.trade.closed"
         ]
-        expected_equity = Decimal("10000") + closed.net_pnl
+        expected_equity = Decimal("20000") + closed.net_pnl
         restarted = V6Application(config, store).paper_engine(policy())
         assert restarted.trades[0].trade_id == trade.trade_id
         assert restarted.trades[0].net_pnl == closed.net_pnl
@@ -457,12 +457,6 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
                     "a": "100.30", "A": "10",
                 })
                 assert state.status.value == "LIVE"
-                trade_state = on_event({
-                    "e": "aggTrade", "a": 102, "f": 1002, "l": 1002,
-                    "p": "100.25", "q": "0.2", "T": NOW_MS + 1000,
-                    "E": NOW_MS + 1000, "m": False, "s": name,
-                })
-                assert trade_state.status.value == "LIVE"
             stop_event.set()
 
     try:
@@ -475,6 +469,10 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
             app.market_adapter, "capture_snapshot",
             lambda: pytest.fail("position reconnect must use scoped open-position quotes"),
         )
+        monkeypatch.setattr(
+            app.market_adapter, "fetch_aggregate_trades",
+            lambda *args, **kwargs: pytest.fail("position WSS must not depend on trade-history backfill"),
+        )
         stop = asyncio.Event()
         received_quotes = []
         asyncio.run(app.run_market_stream(
@@ -483,7 +481,7 @@ def test_application_runs_open_position_stream_with_rest_reconciliation_callback
             on_quote=lambda quote, received_at: received_quotes.append((quote, received_at)),
         ))
         assert app.market_stream.ready
-        assert app.trade_stream.ready
+        assert not app.trade_stream.ready
         assert app.market_stream.active_symbols == (selected.symbol,)
         assert len(received_quotes) == 1
         assert all(received_at == NOW_MS + 1000 for _, received_at in received_quotes)
@@ -519,12 +517,6 @@ def test_market_stream_keeps_open_paper_position_when_it_leaves_shortlist(tmp_pa
                     "E": NOW_MS + 1000, "T": NOW_MS + 1000,
                     "s": name, "b": "100.20", "B": "10",
                     "a": "100.30", "A": "10",
-                })
-                on_event({
-                    "e": "aggTrade", "a": 902 + index, "f": 1002 + index,
-                    "l": 1002 + index, "p": "100.25", "q": "0.2",
-                    "T": NOW_MS + 1000, "E": NOW_MS + 1000,
-                    "m": False, "s": name,
                 })
             stop_event.set()
 

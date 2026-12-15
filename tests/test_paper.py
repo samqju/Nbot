@@ -111,17 +111,13 @@ def test_each_position_is_capped_at_1000_notional_and_10_dollars_risk():
     assert trade.planned_stop_risk <= Decimal("10")
 
 
-def test_tight_stop_may_size_position_to_notional_cap_before_risk_cap():
-    config = PaperConfig(
-        max_position_notional_usdt=Decimal("1000"),
-        max_trade_risk_usdt=Decimal("10"),
-        per_trade_risk_fraction=Decimal("0.001"),
-    )
-    trade = engine(config=config).open_trade(
+def test_tight_stop_keeps_full_risk_when_portfolio_notional_allows_it():
+    trade = engine().open_trade(
         decision(), rules(), quote(), Decimal("99.90"), NOW_MS
     )
-    assert trade.gross_notional <= Decimal("1000")
+    assert trade.gross_notional > Decimal("1000")
     assert trade.planned_stop_risk <= Decimal("10")
+    assert trade.planned_stop_risk >= Decimal("9.9")
 
 
 def test_unselected_decision_cannot_open_a_paper_trade():
@@ -200,8 +196,8 @@ def test_duplicate_symbol_position_is_rejected():
         )
 
 
-def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
-    book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.009")))
+def test_aggregate_open_risk_limit_rejects_instead_of_diluting_per_trade_risk():
+    book = engine(config=PaperConfig(aggregate_open_risk_fraction=Decimal("0.0045")))
     for index in range(20):
         name = f"ALT{index}USDT"
         try:
@@ -220,13 +216,40 @@ def test_aggregate_open_risk_limit_caps_sizing_without_exceeding_budget():
     )
     assert aggregate_risk <= Decimal("90")
     assert aggregate_risk > Decimal("0")
-    assert any(trade.planned_stop_risk < Decimal("10") for trade in book.open_trades)
+    assert len(book.open_trades) == 9
+    assert all(trade.planned_stop_risk >= Decimal("9.9") for trade in book.open_trades)
+
+
+def test_twenty_full_risk_positions_fit_the_new_200_usdt_budget():
+    book = engine()
+    for index in range(20):
+        name = f"FULLRISK{index}USDT"
+        trade = book.open_trade(
+            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+        )
+        assert trade.planned_stop_risk >= Decimal("9.9")
+        assert trade.planned_stop_risk <= Decimal("10")
+    assert len(book.open_trades) == 20
+    aggregate_risk = sum(
+        (trade.planned_stop_risk for trade in book.open_trades), Decimal("0")
+    )
+    assert Decimal("198") <= aggregate_risk <= Decimal("200")
+
+
+def test_per_position_starting_risk_stays_ten_after_equity_drawdown():
+    book = engine()
+    book._equity = Decimal("15000")
+    trade = book.open_trade(
+        decision(), rules(), quote(), Decimal("95"), NOW_MS
+    )
+    assert trade.planned_stop_risk >= Decimal("9.9")
+    assert trade.planned_stop_risk <= Decimal("10")
 
 
 def test_gross_exposure_never_exceeds_virtual_equity():
     book = engine()
     trade = book.open_trade(decision(), rules(), quote(), Decimal("99.90"), NOW_MS)
-    assert trade.gross_notional <= Decimal("10000")
+    assert trade.gross_notional <= Decimal("20000")
 
 
 def test_concurrent_position_limit_allows_twenty_positions():
@@ -263,7 +286,7 @@ def test_long_close_uses_bid_slippage_fees_and_funding_evidence():
     assert closed.exit_price < Decimal("102.00")
     assert closed.exit_fee > 0
     assert closed.net_pnl == closed.gross_pnl - closed.entry_fee - closed.exit_fee - closed.funding_cost
-    assert book.equity == Decimal("10000") + closed.net_pnl
+    assert book.equity == Decimal("20000") + closed.net_pnl
     assert len(book.events) == 2
     assert book.events[-1].record_type == "paper.trade.closed"
 
@@ -327,7 +350,7 @@ def test_missing_funding_coverage_marks_trade_unresolved_and_safe_holds_book():
     )
     assert unresolved.status == TradeStatus.UNRESOLVED
     assert book.safe_hold
-    assert book.equity == Decimal("10000")
+    assert book.equity == Decimal("20000")
     with pytest.raises(PaperSafeHoldError):
         book.open_trade(
             decision(name="ETHUSDT"), rules("ETHUSDT"), quote("ETHUSDT"),
@@ -455,7 +478,7 @@ def test_paper_events_persist_before_state_and_restore_open_position(tmp_path):
         restored = PaperEngine.restore_from_store(config, policy, CONFIG_DIGEST, store)
         assert not restored.safe_hold
         assert restored.open_trades[0].trade_id == opened.trade_id
-        assert restored.equity == Decimal("10000")
+        assert restored.equity == Decimal("20000")
         assert restored.open_trades[0].planned_stop_risk == opened.planned_stop_risk
 
 
@@ -477,7 +500,7 @@ def test_closed_paper_trade_replay_restores_equity_and_history(tmp_path):
         assert not restored.safe_hold
         assert restored.open_trades == ()
         assert restored.trades[0].status == TradeStatus.CLOSED
-        assert restored.equity == Decimal("10000") + closed.net_pnl
+        assert restored.equity == Decimal("20000") + closed.net_pnl
         assert len(restored.events) == 2
 
 

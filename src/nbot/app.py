@@ -750,7 +750,7 @@ class V6Application:
             raise MarketDataError("cannot start a market stream without open paper positions")
         self.market_stream.set_active_symbols(symbols)
         self.trade_stream.set_active_symbols(symbols)
-        stream_client = client or BinanceBookTickerStreamClient()
+        stream_client = client or BinanceBookTickerStreamClient(stream_types=("bookTicker",))
 
         def current_time_ms() -> int:
             if now_ms_fn is not None:
@@ -778,30 +778,33 @@ class V6Application:
                 quotes, current_time_ms(), snapshot_id="position-wss-reconnect",
             ):
                 return False
-            server_time_ms = min(quote.time_ms for quote in quotes.values())
-            for symbol in symbols:
-                from_id = self.trade_stream.recovery_from_id(symbol)
-                start_time = None if from_id is not None else max(server_time_ms - 60_000, 0)
-                history = await asyncio.to_thread(
-                    self.market_adapter.fetch_aggregate_trades,
-                    symbol, server_time_ms,
-                    start_time_ms=start_time, from_id=from_id,
-                )
-                self.evidence_store.append(self._aggregate_trade_history_record(history))
-                if not self.trade_stream.reconcile(history):
-                    return False
+            # Position protection depends only on executable book quotes.
+            # Aggregate-trade history is research evidence and must never gate
+            # the safety-critical bookTicker subscription/reconnect path.
+            LOG.info(
+                "position WSS connected; book quotes reconciled symbols=%s",
+                ",".join(sorted(symbols)),
+            )
             return True
+
+        live_quote_symbols: set[str] = set()
 
         def on_event(payload):
             received_at_ms = current_time_ms()
             state = self.ingest_market_stream_event(payload, received_at_ms)
             if (
                 payload.get("e") == "bookTicker"
-                and on_quote is not None
                 and getattr(state.status, "value", None) == "LIVE"
                 and state.quote is not None
             ):
-                on_quote(state.quote, received_at_ms)
+                if state.symbol not in live_quote_symbols:
+                    live_quote_symbols.add(state.symbol)
+                    LOG.info(
+                        "position WSS first live quote received symbol=%s generation=%s",
+                        state.symbol, state.generation,
+                    )
+                if on_quote is not None:
+                    on_quote(state.quote, received_at_ms)
             return state
 
         try:

@@ -5,7 +5,7 @@ import pytest
 
 from nbot.config import MarketConfig
 from nbot.domain import DataStatus
-from nbot.market import BinancePublicMarketAdapter, CoverageStatus, MarketDataError
+from nbot.market import BinanceBookTickerStreamClient, BinancePublicMarketAdapter, CoverageStatus, MarketDataError
 
 
 NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
@@ -368,3 +368,21 @@ def test_bulk_position_book_quotes_fail_closed_when_an_open_symbol_is_missing():
 def test_bulk_position_book_quotes_reject_invalid_symbol_sets(symbols):
     with pytest.raises(MarketDataError):
         adapter(FakeTransport()).fetch_book_quotes(symbols)
+
+
+def test_position_stream_url_subscribes_to_book_ticker_only():
+    client = BinanceBookTickerStreamClient(
+        connector=lambda *_args, **_kwargs: None,
+        stream_types=("bookTicker",),
+    )
+    assert client._stream_url(("BTCUSDT", "ETHUSDT"), client._stream_types) == (
+        "wss://fstream.binance.com/public/stream?"
+        "streams=btcusdt@bookTicker/ethusdt@bookTicker"
+    )
+
+
+def test_stream_client_rejects_unknown_or_empty_stream_types():
+    with pytest.raises(ValueError, match="stream_types"):
+        BinanceBookTickerStreamClient(stream_types=())
+    with pytest.raises(ValueError, match="stream_types"):
+        BinanceBookTickerStreamClient(stream_types=("bookTicker", "unknown"))
