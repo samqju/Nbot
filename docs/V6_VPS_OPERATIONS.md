@@ -104,7 +104,7 @@ The included systemd timer runs the verified backup daily. Keep copies off the V
 
 ## Upgrade an existing VPS to the position-management release
 
-The merged WSS quiet-market position-management release is pinned to commit `10433d5260546cf52abd2cb86754f1f8605051b8`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
+The merged WSS quiet-market position-management release is pinned to commit `e999f3e9ef0141ec51b680382709b56387013d6b`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
 
 **Do not use the fresh-install/reset instructions for a VPS that contains paper positions.** The controlled upgrade preserves the open paper-trade ledger so the new supervisor can recover those positions on startup.
 
@@ -112,7 +112,7 @@ The merged WSS quiet-market position-management release is pinned to commit `104
 set -e
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-RELEASE="10433d5260546cf52abd2cb86754f1f8605051b8"
+RELEASE="e999f3e9ef0141ec51b680382709b56387013d6b"
 curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
 mkdir "$TMP/source"
 tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
@@ -222,3 +222,8 @@ The supervisor periodically verifies the bounded set of open-position symbols th
 On WSS reconnect, position quote reconciliation uses only the open-position symbols. It does not run the full-universe exchange metadata/ticker snapshot, so unrelated market-snapshot failures cannot block restoration of position quotes. The position connection subscribes only to bookTicker; aggregate-trade history/backfill is not part of this safety-critical path and cannot prevent quote subscription or reconnection. A valid REST quote may leave a symbol in the reconciled state until its next WSS bookTicker event; both reconciled and live quotes are eligible only while their verified quote timestamp remains within the freshness limit.
 
 Operational checks should confirm: (1) WSS reconnect succeeds when the full-market snapshot endpoint is unavailable but position quote endpoints work; (2) a symbol with no trades and unchanged bid/ask remains valid across repeated REST verification; (3) stale, missing, future-dated, or invalid quotes are rejected; (4) disconnect invalidates prior stream state; and (5) a failed verification does not close or discard an open paper position.
+
+
+## 2026-12-15 — Position WSS buffered-event recovery
+
+PR #87 was merged to `main` as immutable code release `e999f3e9ef0141ec51b680382709b56387013d6b`. It fixes reconnect churn when buffered or delayed individual `bookTicker` frames arrive around REST quote reconciliation. Pre-snapshot frames are ignored while retaining a fresh reconciled REST quote; delayed stale frames do not poison a fresh quote; the stream remains connected while a symbol awaits its first valid WSS update. REST reconciliation, quote expiry, and recovery for genuine sequence regressions, gaps, invalid data, and failed reconciliation remain in force. CI passed on the PR head. This does not replace the required VPS runtime verification: confirm first live quote events, no repeated reconciliation disconnects, and the full operational soak before accepting Step 7.
