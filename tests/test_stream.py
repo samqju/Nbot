@@ -9,7 +9,7 @@ import pytest
 from nbot.config import MarketConfig
 from nbot.market import (
     BinanceBookTickerStreamClient, BinancePublicMarketAdapter, CoverageStatus,
-    MarketDataError, MarketStreamBook, MarketStreamStatus,
+    BookQuote, MarketDataError, MarketStreamBook, MarketStreamStatus,
 )
 
 
@@ -155,6 +155,51 @@ def test_stale_stream_event_is_rejected():
     state = manager.ingest_payload(payload(), NOW_MS + 10000)
     assert state.status == MarketStreamStatus.STALE
     assert manager.quote_for("BTCUSDT", NOW_MS + 10000) is None
+
+
+def test_quiet_market_can_refresh_unchanged_quote_without_trade_or_book_events():
+    manager = MarketStreamBook(20, 30000)
+    manager.set_active_symbols(["BTCUSDT"])
+    unchanged = BookQuote(
+        "BTCUSDT", Decimal("100"), Decimal("10"),
+        Decimal("100.1"), Decimal("10"), NOW_MS,
+    )
+    # A quiet market lasting several minutes is valid when periodic REST
+    # verification confirms the unchanged executable bid/ask.
+    for minute in range(0, 5):
+        verified_at = NOW_MS + minute * 60000
+        quote = BookQuote(
+            unchanged.symbol, unchanged.bid_price, unchanged.bid_quantity,
+            unchanged.ask_price, unchanged.ask_quantity, verified_at,
+        )
+        assert manager.reconcile_quotes(
+            {"BTCUSDT": quote}, verified_at,
+        )
+        assert manager.quote_for("BTCUSDT", verified_at + 1000) == quote
+        assert manager.ready
+    assert manager.quote_for("BTCUSDT", NOW_MS + 5 * 60000 + 1) is None
+
+
+def test_rest_reconciliation_rejects_missing_future_and_stale_quotes():
+    manager = MarketStreamBook(20, 30000)
+    manager.set_active_symbols(["BTCUSDT"])
+    valid = BookQuote(
+        "BTCUSDT", Decimal("100"), Decimal("10"),
+        Decimal("100.1"), Decimal("10"), NOW_MS,
+    )
+    assert not manager.reconcile_quotes({}, NOW_MS)
+    assert manager.quote_for("BTCUSDT", NOW_MS) is None
+    future = BookQuote(
+        "BTCUSDT", valid.bid_price, valid.bid_quantity,
+        valid.ask_price, valid.ask_quantity, NOW_MS + 5000,
+    )
+    assert not manager.reconcile_quotes({"BTCUSDT": future}, NOW_MS)
+    stale = BookQuote(
+        "BTCUSDT", valid.bid_price, valid.bid_quantity,
+        valid.ask_price, valid.ask_quantity, NOW_MS - 60000,
+    )
+    assert not manager.reconcile_quotes({"BTCUSDT": stale}, NOW_MS)
+    assert manager.quote_for("BTCUSDT", NOW_MS) is None
 
 
 def test_disconnect_invalidates_quotes_until_fresh_rest_reconciliation():
