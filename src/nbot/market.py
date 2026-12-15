@@ -1185,9 +1185,7 @@ class MarketStreamBook:
     @property
     def ready(self) -> bool:
         return bool(self._active_symbols) and all(
-            self._states[name].status in {MarketStreamStatus.RECONCILED, MarketStreamStatus.LIVE}
-            and self._states[name].quote is not None
-            for name in self._active_symbols
+            self._states[name].status == MarketStreamStatus.LIVE for name in self._active_symbols
         )
 
     def set_active_symbols(self, symbols: list[str] | tuple[str, ...]) -> None:
