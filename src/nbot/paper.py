@@ -594,6 +594,8 @@ class PaperEngine:
             raise PaperTradeRejected("GROSS_EXPOSURE_LIMIT")
         if quantity_by_position_cap < quantity_by_risk:
             raise PaperTradeRejected("POSITION_NOTIONAL_LIMIT")
+        if available_quote_quantity < minimum_quantity:
+            raise PaperTradeRejected("BELOW_MARKET_MINIMUM_QUANTITY")
         if available_quote_quantity < quantity_by_risk:
             raise PaperTradeRejected("INSUFFICIENT_BOOK_DEPTH")
         raw_quantity = quantity_by_risk
