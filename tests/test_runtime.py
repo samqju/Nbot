@@ -429,3 +429,144 @@ def test_rest_position_quote_poll_delivers_fresh_quotes_for_every_open_symbol():
     assert count == 2
     assert calls == [("BTCUSDT", "ETHUSDT")]
     assert delivered == [("BTCUSDT", 1000), ("ETHUSDT", 1001)]
+
+
+def _position_supervisor_test_app():
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    def trade(symbol, side, stop):
+        return SimpleNamespace(
+            trade_id=f"trade-{symbol}", symbol=symbol,
+            side=SimpleNamespace(value=side), status=SimpleNamespace(value="OPEN"),
+            stop_price=Decimal(stop), entry_time_ms=100,
+        )
+
+    class Book:
+        def __init__(self):
+            self.open_trades = [trade("BTCUSDT", "LONG", "100"), trade("ETHUSDT", "SHORT", "110")]
+            self.safe_hold = False
+            self.equity = Decimal("10000")
+
+        def enter_safe_hold(self):
+            self.safe_hold = True
+
+    class App:
+        def __init__(self):
+            self.book = Book()
+            self.closed = []
+
+        def paper_engine(self, _policy):
+            return self.book
+
+        def fetch_funding_evidence(self, symbol, start, end):
+            return (symbol, start, end)
+
+        def close_paper_trade(self, trade_id, quote, timestamp, funding, reason, policy):
+            self.closed.append((trade_id, quote.symbol, timestamp, reason))
+            self.book.open_trades = [
+                item for item in self.book.open_trades if item.trade_id != trade_id
+            ]
+
+    return App()
+
+
+def test_position_supervisor_restarts_stream_when_wss_stop_closes_a_position(monkeypatch):
+    import asyncio
+    from decimal import Decimal
+    import nbot.runtime as runtime
+
+    app = _position_supervisor_test_app()
+    runs = []
+
+    async def no_rest_poll(_app, _symbols, _on_quote):
+        await asyncio.sleep(0)
+        return 0
+
+    async def stream(_cycle, stop_event, on_quote=None):
+        runs.append(True)
+        quote = type("Quote", (), {
+            "symbol": "BTCUSDT", "bid_price": Decimal("99"),
+            "ask_price": Decimal("99.1"), "time_ms": 200,
+        })()
+        on_quote(quote, 200)
+        while not stop_event.is_set():
+            await asyncio.sleep(0.01)
+
+    app.run_market_stream = stream
+    monkeypatch.setattr(runtime, "_poll_position_quotes", no_rest_poll)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        type("Config", (), {})(), object()
+    )
+    supervisor._run_stream(app, object())
+
+    assert len(runs) == 1
+    assert [item[0] for item in app.closed] == ["trade-BTCUSDT"]
+    assert [item.symbol for item in app.book.open_trades] == ["ETHUSDT"]
+    assert not app.book.safe_hold
+
+
+def test_position_supervisor_uses_same_close_path_for_rest_fallback(monkeypatch):
+    import asyncio
+    from decimal import Decimal
+    import nbot.runtime as runtime
+
+    app = _position_supervisor_test_app()
+
+    async def stream(_cycle, stop_event, on_quote=None):
+        while not stop_event.is_set():
+            await asyncio.sleep(0.01)
+
+    async def rest_poll(_app, _symbols, on_quote):
+        quote = type("Quote", (), {
+            "symbol": "BTCUSDT", "bid_price": Decimal("99"),
+            "ask_price": Decimal("99.1"), "time_ms": 201,
+        })()
+        on_quote(quote, 201)
+        return 1
+
+    app.run_market_stream = stream
+    monkeypatch.setattr(runtime, "_poll_position_quotes", rest_poll)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        type("Config", (), {})(), object()
+    )
+    supervisor._run_stream(app, object())
+
+    assert [item[0] for item in app.closed] == ["trade-BTCUSDT"]
+    assert [item.symbol for item in app.book.open_trades] == ["ETHUSDT"]
+    assert not app.book.safe_hold
+
+
+def test_position_supervisor_retains_open_positions_during_rest_outage(monkeypatch):
+    import asyncio
+    import threading
+    import time
+    import nbot.runtime as runtime
+
+    app = _position_supervisor_test_app()
+    stream_started = threading.Event()
+
+    async def stream(_cycle, stop_event, on_quote=None):
+        stream_started.set()
+        while not stop_event.is_set():
+            await asyncio.sleep(0.01)
+
+    async def failed_rest_poll(_app, _symbols, _on_quote):
+        raise TimeoutError("simulated REST outage")
+
+    app.run_market_stream = stream
+    monkeypatch.setattr(runtime, "_poll_position_quotes", failed_rest_poll)
+    supervisor = runtime._ContinuousStreamSupervisor(
+        type("Config", (), {})(), object()
+    )
+    worker = threading.Thread(target=supervisor._run_stream, args=(app, object()))
+    worker.start()
+    assert stream_started.wait(2)
+    time.sleep(0.1)
+    supervisor._stop.set()
+    worker.join(3)
+
+    assert not worker.is_alive()
+    assert app.closed == []
+    assert {item.symbol for item in app.book.open_trades} == {"BTCUSDT", "ETHUSDT"}
+    assert not app.book.safe_hold
