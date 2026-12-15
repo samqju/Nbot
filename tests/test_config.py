@@ -16,6 +16,7 @@ def test_defaults_match_frozen_research_baseline():
     assert config.paper.adverse_slippage_fraction == Decimal("0.0002")
     assert config.paper.per_trade_risk_fraction == Decimal("0.001")
     assert config.paper.aggregate_open_risk_fraction == Decimal("0.01")
+    assert config.paper.starting_equity_usdt * config.paper.aggregate_open_risk_fraction == Decimal("200")
     assert config.paper.max_gross_leverage == Decimal("1.0")
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
