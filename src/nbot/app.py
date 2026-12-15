@@ -1,6 +1,7 @@
 """V6 application orchestration: capture, classify, decide, persist, then publish."""
 
 from dataclasses import dataclass
+import logging
 import asyncio
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,9 @@ from .structure import StructureEvidence, StructurePolicy, StructureScanner
 from .paper import (
     ExitReason, FundingEvidence, FundingEvent, PaperEngine, PaperExecutionPolicy, PaperTrade, PaperTradeRejected,
 )
+
+
+LOG = logging.getLogger("nbot.app")
 
 
 @dataclass(frozen=True, slots=True)
@@ -753,8 +757,15 @@ class V6Application:
                 return now_ms_fn()
             return self.market_adapter.current_time_ms()
 
-        def on_disconnect(_error) -> None:
+        def on_disconnect(error) -> None:
             self.mark_market_stream_disconnected()
+            if error is None:
+                LOG.info("position WebSocket stream stopped")
+            else:
+                LOG.warning(
+                    "position WebSocket disconnected; reconnect will be attempted: %s: %s",
+                    type(error).__name__, error,
+                )
 
         async def on_reconnect() -> bool:
             snapshot = self.market_adapter.capture_snapshot()
