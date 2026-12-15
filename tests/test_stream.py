@@ -180,6 +180,20 @@ def test_quiet_market_can_refresh_unchanged_quote_without_trade_or_book_events()
     assert manager.quote_for("BTCUSDT", NOW_MS + 5 * 60000 + 1) is None
 
 
+def test_unverified_quiet_quote_is_invalidated_after_freshness_deadline():
+    manager = MarketStreamBook(20, 30000)
+    manager.set_active_symbols(["BTCUSDT"])
+    quote = BookQuote(
+        "BTCUSDT", Decimal("100"), Decimal("10"),
+        Decimal("100.1"), Decimal("10"), NOW_MS,
+    )
+    assert manager.reconcile_quotes({"BTCUSDT": quote}, NOW_MS)
+    assert manager.expire_stale_quotes(NOW_MS + 30001) == ("BTCUSDT",)
+    assert manager.states[0].status == MarketStreamStatus.STALE
+    assert manager.states[0].quote is None
+    assert not manager.ready
+
+
 def test_rest_reconciliation_rejects_missing_future_and_stale_quotes():
     manager = MarketStreamBook(20, 30000)
     manager.set_active_symbols(["BTCUSDT"])
