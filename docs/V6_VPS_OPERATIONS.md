@@ -112,7 +112,7 @@ The merged WSS quiet-market position-management release is pinned to commit `104
 set -e
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-RELEASE="c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9"
+RELEASE="10433d5260546cf52abd2cb86754f1f8605051b8"
 curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
 mkdir "$TMP/source"
 tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
