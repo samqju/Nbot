@@ -116,10 +116,14 @@ RELEASE="d5c901d11f20756e49c2608d583629d46a7735f6"
 curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
 mkdir "$TMP/source"
 tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
-sudo bash "$TMP/source/deploy/upgrade.sh" "$TMP/source"
+if [[ $EUID -eq 0 ]]; then
+  bash "$TMP/source/deploy/upgrade.sh" "$TMP/source"
+else
+  sudo bash "$TMP/source/deploy/upgrade.sh" "$TMP/source"
+fi
 ```
 
-The upgrade script intentionally leaves production stopped and disabled after promotion. Review its printed backup path and preflight result. Only then explicitly start the updated service and its timers:
+The upgrade script intentionally leaves production stopped and disabled after promotion. Review its printed backup path and preflight result. Only then explicitly start the updated service and its timers. If you are already in a root shell, omit `sudo` from the following commands:
 
 ```bash
 sudo systemctl enable --now nbot.service nbot-healthcheck.timer nbot-backup.timer
