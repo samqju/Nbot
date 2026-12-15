@@ -17,7 +17,8 @@ def test_shipped_vps_example_config_is_valid():
     assert config.paper.max_gross_leverage <= 1
     assert config.paper.max_concurrent_positions == 20
     assert config.paper.max_entry_deviation_fraction == Decimal("0.0025")
-    assert config.paper.max_position_notional_usdt == Decimal("1000")
+    assert config.paper.starting_equity_usdt == Decimal("20000")
+    assert config.paper.max_position_notional_usdt == Decimal("20000")
     assert config.paper.max_trade_risk_usdt == Decimal("10")
     assert config.paper.per_trade_risk_fraction == Decimal("0.001")
     assert config.storage.sqlite_path == "/var/lib/nbot/nbot.sqlite3"
