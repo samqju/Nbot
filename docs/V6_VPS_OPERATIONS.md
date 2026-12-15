@@ -158,3 +158,25 @@ with EvidenceStore(config.storage) as store:
 ```
 
 The archive is therefore a checked replay source, not an untrusted replacement for the live ledger. If the live prefix is missing, has diverged, or has a sequence gap, replay stops with an error. This intentionally means that archive-backed replay does **not yet permit ledger pruning**: the live database must still contain the full prefix. A future checkpointed-ledger migration must define and verify the retained chain anchor before replay can support a pruned live database.
+
+## Current V6 rollout record (2026-12-14)
+
+The current rollout is tracked separately from M0–M5 in [the V6 Progress Ledger](V6_PROGRESS_LEDGER.md). The two tracks must not be conflated: M0–M3 software acceptance is complete, M3 empirical qualification is still WAIT, M4 has not started, and M5 is deferred.
+
+**Step 6 — VPS selection, preparation and initial deployment: completed.**  
+**Step 7 — deployment acceptance and operational soak: in progress.**
+
+The first reported VPS installation used Ubuntu 24.04.5 LTS and system mode. The service was enabled and active. The first observation cycle completed with 520 eligible symbols, 1,040 independent LONG/SHORT decisions, a 20-symbol shortlist and 16 opened paper positions. Some selected candidates did not open because of duplicate-open-symbol, aggregate-risk or entry-deviation safeguards. These are not evidence that the 20-position ceiling must be filled.
+
+The configured scan interval was 600 seconds. The first observation starts immediately after service startup; there is no additional ten-minute startup warm-up. Ten minutes is the cadence for subsequent scheduled scans. The first successful cycle is only an initial smoke check, not VPS acceptance.
+
+To check the service and recent logs:
+
+```bash
+systemctl status nbot.service --no-pager
+journalctl -u nbot.service --since yesterday -l --no-pager
+```
+
+For acceptance, also inspect the health file and verify the database and backup/restore path. Do not mark Step 7 complete until all of the following are evidenced: 20 consecutive successful cycles; at least 95% of the rolling 20 successful scan durations under 180 seconds (scheduled wait excluded); no overlapping scans or unexplained data/rate-limit failures; service/heartbeat/reboot recovery; a verified off-host backup restored to a new database with integrity checks; and a 24–72-hour soak without unexplained crashes, disk exhaustion, evidence-integrity failures or loss of WSS open-position supervision.
+
+Keep the service running during the soak. A healthy systemd status, one successful scan, or passing CI is not a substitute for these operational checks. The soak is a reliability test, not a profitability or model-qualification test.
