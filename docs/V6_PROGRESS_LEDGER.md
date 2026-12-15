@@ -2,8 +2,8 @@
 
 **Last reconciled:** 2026-12-15  
 **Canonical branch:** `main`  
-**Main HEAD at reconciliation:** `d5c901d11f20756e49c2608d583629d46a7735f6`  
-**Quick-installer source pin:** `d5c901d11f20756e49c2608d583629d46a7735f6`  
+**Main HEAD at reconciliation:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
+**Quick-installer source pin:** `10433d5260546cf52abd2cb86754f1f8605051b8`  
 **Current documentation branch:** `release/v6-position-manager-installer-pin` (installer and VPS upgrade handoff; pending review/merge).
 
 ## Current position at a glance
@@ -121,7 +121,7 @@ The exit simulator/research runner is an offline research tool. It compares expl
 ## Release and installer facts
 
 - The current main code baseline recorded for this reconciliation is `928655cefe24964109cade41f56383a1611c0b29`.
-- `deploy/quick-install.sh` now pins immutable source `d5c901d11f20756e49c2608d583629d46a7735f6`; the installer does not deploy an arbitrary moving branch head.
+- `deploy/quick-install.sh` now pins immutable source `10433d5260546cf52abd2cb86754f1f8605051b8`; the installer does not deploy an arbitrary moving branch head.
 - The existing VPS has not yet been upgraded to this release. It must use the documented controlled upgrade, which preserves and verifies the paper database backup and leaves the service stopped for explicit operator approval.
 - The installed VPS release should be confirmed from the machine before any future update; do not assume the currently running code changes merely because main advances.
 - The normal installer preserves configuration and evidence. A deliberate fresh reset is destructive and should only be used when the database is explicitly disposable.
