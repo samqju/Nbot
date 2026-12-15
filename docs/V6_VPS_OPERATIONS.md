@@ -104,7 +104,7 @@ The included systemd timer runs the verified backup daily. Keep copies off the V
 
 ## Upgrade an existing VPS to the position-management release
 
-The merged WSS quiet-market position-management release is pinned to commit `c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
+The merged WSS quiet-market position-management release is pinned to commit `10433d5260546cf52abd2cb86754f1f8605051b8`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
 
 **Do not use the fresh-install/reset instructions for a VPS that contains paper positions.** The controlled upgrade preserves the open paper-trade ledger so the new supervisor can recover those positions on startup.
 
