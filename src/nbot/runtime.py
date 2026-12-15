@@ -26,6 +26,7 @@ LOG = logging.getLogger("nbot.runtime")
 HEALTH_STAGE_MAX_SECONDS = 1800
 SCAN_ACCEPTANCE_LIMIT_SECONDS = 180.0
 SCAN_ACCEPTANCE_WINDOW = 20
+POSITION_REST_POLL_SECONDS = 5.0
 
 
 class CycleAcceptanceTracker:
@@ -478,6 +479,17 @@ def _run_stream_window(app: V6Application, cycle, policy: PaperExecutionPolicy, 
     asyncio.run(supervise())
 
 
+async def _poll_position_quotes(app: V6Application, symbols: tuple[str, ...], on_quote) -> int:
+    """Fetch one bounded REST quote snapshot without blocking the WSS event loop."""
+    quotes = await asyncio.to_thread(app.market_adapter.fetch_book_quotes, symbols)
+    # Compare the exchange-time quote timestamp with local receive time so a
+    # slow REST response cannot make an old snapshot appear instantaneously fresh.
+    received_at_ms = app.market_adapter.current_time_ms()
+    for symbol in symbols:
+        on_quote(quotes[symbol], received_at_ms)
+    return len(quotes)
+
+
 class _ContinuousStreamSupervisor:
     """Own a separate SQLite connection and keep position WSS active across scans."""
 
@@ -502,9 +514,17 @@ class _ContinuousStreamSupervisor:
             self._refresh.set()
 
     def _run_stream(self, app: V6Application, cycle) -> None:
+        """Manage every recovered open position until its subscription set changes.
+
+        WSS is the primary quote source. A bounded bulk REST poll is an independent
+        fallback. Both sources use the same serialized quote-to-position transition
+        path, so one quote cannot race itself into duplicate close accounting.
+        """
         subscribed = {
             trade.symbol for trade in app.paper_engine(self.policy).open_trades
         }
+        if not subscribed:
+            return
 
         async def supervise() -> None:
             stop_event = asyncio.Event()
@@ -529,41 +549,103 @@ class _ContinuousStreamSupervisor:
                         funding = app.fetch_funding_evidence(
                             trade.symbol, trade.entry_time_ms, received_at_ms
                         )
-                        app.close_paper_trade(
+                        closed = app.close_paper_trade(
                             trade.trade_id, quote, received_at_ms, funding,
                             ExitReason.STOP, self.policy,
                         )
+                        if closed.status.value != "CLOSED":
+                            book.enter_safe_hold()
+                            LOG.error(
+                                "paper stop triggered but close is unresolved; "
+                                "position retained and account placed on safe hold "
+                                "symbol=%s trade_id=%s status=%s",
+                                trade.symbol, trade.trade_id, closed.status.value,
+                            )
+                            return
                         LOG.warning(
-                            "paper stop executed symbol=%s trade_id=%s equity=%s",
-                            trade.symbol, trade.trade_id, book.equity,
+                            "paper stop executed symbol=%s trade_id=%s equity=%s "
+                            "quote_time_ms=%s",
+                            trade.symbol, trade.trade_id, book.equity, quote.time_ms,
                         )
                     except Exception:
                         book.enter_safe_hold()
                         LOG.exception(
-                            "paper stop could not be reconciled; account placed on safe hold trade_id=%s",
+                            "paper stop could not be reconciled; account placed on safe hold "
+                            "trade_id=%s",
                             trade.trade_id,
                         )
                         return
-                remaining = {trade.symbol for trade in book.open_trades}
+
+                # A close changes the exact WSS subscription set. Stop this
+                # stream cleanly; the outer worker reloads the durable book and
+                # starts a fresh stream for the surviving positions.
+                remaining = {
+                    trade.symbol for trade in book.open_trades
+                }
                 if remaining != subscribed:
-                    # Reconnect with the exact surviving open-position set.
+                    LOG.info(
+                        "paper position set changed; refreshing stream subscriptions "
+                        "previous=%s current=%s",
+                        ",".join(sorted(subscribed)),
+                        ",".join(sorted(remaining)),
+                    )
                     stop_event.set()
 
             stream_task = asyncio.create_task(
                 app.run_market_stream(cycle, stop_event, on_quote=on_quote)
             )
+            loop = asyncio.get_running_loop()
+            next_rest_poll = loop.time()
             try:
                 while not self._stop.is_set():
                     if self._refresh.is_set():
+                        LOG.info("position supervisor refresh requested by observation worker")
                         stop_event.set()
+                        break
+                    if stop_event.is_set():
+                        break
                     if stream_task.done():
                         await stream_task
-                        return
-                    await asyncio.sleep(0.2)
+                        if stop_event.is_set():
+                            break
+                        raise RuntimeError("position WebSocket stream stopped unexpectedly")
+
+                    now = loop.time()
+                    if now >= next_rest_poll:
+                        current_symbols = tuple(sorted({
+                            trade.symbol for trade in app.paper_engine(self.policy).open_trades
+                        }))
+                        if not current_symbols:
+                            stop_event.set()
+                            break
+                        try:
+                            # Blocking urllib I/O must not stall the asyncio WSS reader.
+                            quote_count = await _poll_position_quotes(
+                                app, current_symbols, on_quote
+                            )
+                            LOG.info(
+                                "position REST quote fallback ok symbols=%s interval_seconds=5",
+                                quote_count,
+                            )
+                        except Exception:
+                            LOG.exception(
+                                "position REST quote fallback failed; retaining open positions "
+                                "and continuing WebSocket supervision"
+                            )
+                        next_rest_poll = loop.time() + POSITION_REST_POLL_SECONDS
+                        if stop_event.is_set():
+                            break
+
+                    # Do not busy-loop; WSS continues independently between REST polls.
+                    await asyncio.sleep(min(0.25, max(0.05, next_rest_poll - loop.time())))
             finally:
                 stop_event.set()
                 if not stream_task.done():
-                    await stream_task
+                    try:
+                        await asyncio.wait_for(stream_task, timeout=12)
+                    except asyncio.TimeoutError:
+                        stream_task.cancel()
+                        await asyncio.gather(stream_task, return_exceptions=True)
 
         asyncio.run(supervise())
 
@@ -571,11 +653,10 @@ class _ContinuousStreamSupervisor:
         retry_delay = 1.0
         while not self._stop.is_set():
             with self._lock:
+                # A cycle is not required to manage recovered positions:
+                # run_market_stream derives subscriptions from the durable paper
+                # book. This lets restart recovery begin before the first scan.
                 cycle = self._cycle
-            if cycle is None:
-                self._refresh.wait(0.5)
-                self._refresh.clear()
-                continue
             store = None
             try:
                 # A dedicated connection prevents SQLite's thread-affinity
@@ -587,11 +668,19 @@ class _ContinuousStreamSupervisor:
                 app = V6Application(self.config, store)
                 engine = app.paper_engine(self.policy)
                 if not engine.open_trades:
+                    LOG.info("position supervisor ready; no open paper positions to monitor")
                     store.close()
                     store = None
-                    self._refresh.wait(0.5)
+                    # No open positions means no quote loop is needed. Sleep
+                    # until the scanner announces a new entry or shutdown.
+                    self._refresh.wait()
                     self._refresh.clear()
                     continue
+                LOG.info(
+                    "position supervisor starting; open_positions=%s symbols=%s",
+                    len(engine.open_trades),
+                    ",".join(sorted({trade.symbol for trade in engine.open_trades})),
+                )
                 self._run_stream(app, cycle)
                 retry_delay = 1.0
             except Exception:
