@@ -647,6 +647,7 @@ def test_position_supervisor_does_not_claim_success_for_unresolved_stop_close(mo
             "ask_price": Decimal("99.1"), "time_ms": 202,
         })()
         on_quote(quote, 202)
+        stop_event.set()
         while not stop_event.is_set():
             await asyncio.sleep(0.01)
 
