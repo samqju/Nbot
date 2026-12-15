@@ -1719,12 +1719,20 @@ class BinanceBookTickerStreamClient:
         connector=None,
         initial_backoff_seconds: float = 1.0,
         maximum_backoff_seconds: float = 30.0,
+        stream_types: tuple[str, ...] = ("bookTicker", "aggTrade"),
     ) -> None:
         if initial_backoff_seconds <= 0 or maximum_backoff_seconds < initial_backoff_seconds:
             raise ValueError("stream reconnect backoff settings are invalid")
+        if (
+            not isinstance(stream_types, tuple) or not stream_types
+            or len(set(stream_types)) != len(stream_types)
+            or any(item not in {"bookTicker", "aggTrade"} for item in stream_types)
+        ):
+            raise ValueError("stream_types must be a non-empty tuple of supported stream names")
         self._connector = connector or self._default_connector
         self._initial_backoff = initial_backoff_seconds
         self._maximum_backoff = maximum_backoff_seconds
+        self._stream_types = stream_types
 
     @staticmethod
     def _default_connector(url: str, **kwargs):
@@ -1735,11 +1743,14 @@ class BinanceBookTickerStreamClient:
         return connect(url, **kwargs)
 
     @staticmethod
-    def _stream_url(symbols: tuple[str, ...]) -> str:
+    def _stream_url(
+        symbols: tuple[str, ...],
+        stream_types: tuple[str, ...] = ("bookTicker", "aggTrade"),
+    ) -> str:
         streams = "/".join(
-            stream
+            f"{symbol.lower()}@{stream_type}"
             for symbol in symbols
-            for stream in (f"{symbol.lower()}@bookTicker", f"{symbol.lower()}@aggTrade")
+            for stream_type in stream_types
         )
         return f"wss://fstream.binance.com/public/stream?streams={streams}"
 
@@ -1770,7 +1781,7 @@ class BinanceBookTickerStreamClient:
             raise ValueError("stop_event must be an asyncio.Event")
 
         normalized = tuple(sorted(symbols))
-        url = self._stream_url(normalized)
+        url = self._stream_url(normalized, self._stream_types)
         attempts = 0
         while not stop_event.is_set():
             try:
