@@ -614,6 +614,15 @@ class _ContinuousStreamSupervisor:
                             break
                         raise RuntimeError("position WebSocket stream stopped unexpectedly")
 
+                    expired_symbols = app.market_stream.expire_stale_quotes(
+                        app.market_adapter.current_time_ms()
+                    )
+                    if expired_symbols:
+                        LOG.error(
+                            "position quotes expired without successful verification; "
+                            "waiting for safe stream reconciliation symbols=%s",
+                            ",".join(expired_symbols),
+                        )
                     now = loop.time()
                     if now >= next_rest_poll:
                         current_symbols = tuple(sorted({
