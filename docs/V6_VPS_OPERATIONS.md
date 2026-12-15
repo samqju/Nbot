@@ -2,7 +2,7 @@
 
 ## Scope and safety
 
-The installed service scans the public market on its configured cadence. A separate position supervisor keeps WebSocket market-data monitoring active across scans whenever paper positions are open, and subscribes only to those open positions. New entries use fresh symbol-specific REST book quotes; WSS is used for continuous open-position supervision. The service automatically opens eligible simulated paper positions and monitors their protective stops. It never sends exchange orders and must not be given exchange API credentials. Only completed candle history, decision evidence, trade lifecycle events, funding evidence, reset events, and compact one-minute `market.stream_quote_window` summaries are persisted. Raw WSS quote/trade ticks remain in bounded in-memory state and are discarded when their window/trade is finalized; raw tick sequences are not written to SQLite. A VPS soak is a runtime reliability test, not evidence of profitability or model qualification.
+The installed service scans the public market on its configured cadence. A separate position supervisor recovers persisted open positions immediately at service startup, before the first observation scan completes. It monitors every open-position symbol using WSS plus a five-second bulk REST quote fallback, shares one serialized stop-management path across both sources, and refreshes subscriptions whenever positions open or close. REST outages retain open positions and retry; an unreconciled stop close places the paper account on safe hold. New entries use fresh symbol-specific REST book quotes. The service automatically opens eligible simulated paper positions and monitors their protective stops. It never sends exchange orders and must not be given exchange API credentials. Only completed candle history, decision evidence, trade lifecycle events, funding evidence, reset events, and compact one-minute `market.stream_quote_window` summaries are persisted. Raw WSS quote/trade ticks remain in bounded in-memory state and are discarded when their window/trade is finalized; raw tick sequences are not written to SQLite. A VPS soak is a runtime reliability test, not evidence of profitability or model qualification.
 
 ## Requirements
 
@@ -101,6 +101,37 @@ The working cache does not replace WSS. WSS book quotes continue to provide curr
 ## Backups
 
 The included systemd timer runs the verified backup daily. Keep copies off the VPS too. Test restoration to a separate database and run `--verify-db`. The sample script retains 14 days locally; adjust as required. A local backup does not protect against disk or host loss.
+
+## Upgrade an existing VPS to the position-management release
+
+The verified position-management release is pinned to commit `d5c901d11f20756e49c2608d583629d46a7735f6`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
+
+**Do not use the fresh-install/reset instructions for a VPS that contains paper positions.** The controlled upgrade preserves the open paper-trade ledger so the new supervisor can recover those positions on startup.
+
+```bash
+set -e
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+RELEASE="d5c901d11f20756e49c2608d583629d46a7735f6"
+curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
+mkdir "$TMP/source"
+tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
+if [[ $EUID -eq 0 ]]; then
+  bash "$TMP/source/deploy/upgrade.sh" "$TMP/source"
+else
+  sudo bash "$TMP/source/deploy/upgrade.sh" "$TMP/source"
+fi
+```
+
+The upgrade script intentionally leaves production stopped and disabled after promotion. Review its printed backup path and preflight result. Only then explicitly start the updated service and its timers. If you are already in a root shell, omit `sudo` from the following commands:
+
+```bash
+sudo systemctl enable --now nbot.service nbot-healthcheck.timer nbot-backup.timer
+sudo systemctl status nbot.service --no-pager
+sudo journalctl -u nbot.service -n 40 --no-pager
+```
+
+After startup, confirm the journal reports the position supervisor starting with the recovered open-position count and symbols, then confirm REST fallback success and WSS activity. Do not consider position management verified from a green service status alone. Retain the pre-upgrade database backup until restart recovery and the VPS soak checks have passed.
 
 ## Stop and update
 
