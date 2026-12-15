@@ -220,6 +220,32 @@ def test_aggregate_open_risk_limit_rejects_instead_of_diluting_per_trade_risk():
     assert all(trade.planned_stop_risk >= Decimal("9.9") for trade in book.open_trades)
 
 
+def test_twenty_full_risk_positions_fit_the_new_200_usdt_budget():
+    book = engine()
+    for index in range(20):
+        name = f"FULLRISK{index}USDT"
+        trade = book.open_trade(
+            decision(name=name), rules(name), quote(name), Decimal("50"), NOW_MS
+        )
+        assert trade.planned_stop_risk >= Decimal("9.9")
+        assert trade.planned_stop_risk <= Decimal("10")
+    assert len(book.open_trades) == 20
+    aggregate_risk = sum(
+        (trade.planned_stop_risk for trade in book.open_trades), Decimal("0")
+    )
+    assert Decimal("198") <= aggregate_risk <= Decimal("200")
+
+
+def test_per_position_starting_risk_stays_ten_after_equity_drawdown():
+    book = engine()
+    book._equity = Decimal("15000")
+    trade = book.open_trade(
+        decision(), rules(), quote(), Decimal("95"), NOW_MS
+    )
+    assert trade.planned_stop_risk >= Decimal("9.9")
+    assert trade.planned_stop_risk <= Decimal("10")
+
+
 def test_gross_exposure_never_exceeds_virtual_equity():
     book = engine()
     trade = book.open_trade(decision(), rules(), quote(), Decimal("99.90"), NOW_MS)
