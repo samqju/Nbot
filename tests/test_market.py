@@ -346,3 +346,25 @@ def test_inconsistent_ticker_24h_range_is_invalid():
     observation = next(item for item in snapshot.observations if item.symbol == "BTCUSDT")
     assert observation.status.value == "INVALID"
     assert "24h high/low range is inconsistent" in observation.reason_code
+
+
+def test_bulk_position_book_quotes_return_only_requested_symbols_with_server_time():
+    fake = FakeTransport()
+    quotes = adapter(fake).fetch_book_quotes(("BTCUSDT", "ETHUSDT"))
+    assert set(quotes) == {"BTCUSDT", "ETHUSDT"}
+    assert quotes["BTCUSDT"].bid_price == Decimal("100.20")
+    assert quotes["ETHUSDT"].ask_price == Decimal("100.30")
+    assert all(quote.time_ms == NOW_MS for quote in quotes.values())
+    assert fake.calls == ["/fapi/v1/time", "/fapi/v1/ticker/bookTicker"]
+
+
+def test_bulk_position_book_quotes_fail_closed_when_an_open_symbol_is_missing():
+    fake = FakeTransport(book_tickers=[book_ticker("BTCUSDT")])
+    with pytest.raises(MarketDataError, match="omitted open positions"):
+        adapter(fake).fetch_book_quotes(("BTCUSDT", "ETHUSDT"))
+
+
+@pytest.mark.parametrize("symbols", [(), ("BTCUSDT", "BTCUSDT"), ("bad-symbol",), tuple(f"X{i}USDT" for i in range(21))])
+def test_bulk_position_book_quotes_reject_invalid_symbol_sets(symbols):
+    with pytest.raises(MarketDataError):
+        adapter(FakeTransport()).fetch_book_quotes(symbols)
