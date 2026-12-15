@@ -104,7 +104,7 @@ The included systemd timer runs the verified backup daily. Keep copies off the V
 
 ## Upgrade an existing VPS to the position-management release
 
-The candidate WSS quiet-market position-management release in this branch is pinned to commit `ee6debc26c51aae4f3603eaa8d347696ec56e97a`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
+The candidate WSS quiet-market position-management release in this branch is pinned to commit `c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9`. Updating GitHub `main` does not change an already installed VPS. For an existing system-mode installation, use the controlled upgrade script below. It tests the candidate in a staging directory, stops the service only after candidate tests and preflight pass, creates and verifies a database/evidence-chain backup, preserves the existing config and database, promotes the new source, and deliberately leaves the service stopped for operator review.
 
 **Do not use the fresh-install/reset instructions for a VPS that contains paper positions.** The controlled upgrade preserves the open paper-trade ledger so the new supervisor can recover those positions on startup.
 
@@ -112,7 +112,7 @@ The candidate WSS quiet-market position-management release in this branch is pin
 set -e
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-RELEASE="ee6debc26c51aae4f3603eaa8d347696ec56e97a"
+RELEASE="c9d4fb473f70fd84bfc866dd6c8b3f0d84d48fb9"
 curl -fsSL "https://codeload.github.com/samqju/Nbot/tar.gz/$RELEASE" -o "$TMP/nbot.tar.gz"
 mkdir "$TMP/source"
 tar -xzf "$TMP/nbot.tar.gz" --strip-components=1 -C "$TMP/source"
